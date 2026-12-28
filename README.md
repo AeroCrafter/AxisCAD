@@ -2,7 +2,7 @@
 
 A native mechanical CAD workbench for Apple silicon. Learn parametric modeling, inspect the geometry code, and contribute to familiar desktop CAD workflows. The current interface is in Simplified Chinese.
 
-AxisCAD 是一款可在 Mac 本地运行的机械 CAD。你可以画草图、做特征、回改尺寸、装配零件和导出工程图。当前版本为 0.3，仍在开发中。
+AxisCAD 是一款可在 Mac 本地运行的机械 CAD。你可以画草图、做特征、回改尺寸、装配零件和导出工程图。当前版本为 0.3.1，仍在开发中。
 
 **[Community license / 社区许可](LICENSE)** · Noncommercial use and collaboration only. No Anthropic or Claude use or processing. 本项目源码可见，允许非商业学习、使用、修改、协作与按相同条件分享。禁止商用，禁止 Anthropic 或 Claude 使用、训练或处理项目代码。第三方依赖按各自许可使用。
 

@@ -7,8 +7,8 @@
 <key>CFBundleDisplayName</key><string>AxisCAD</string>
 <key>CFBundleIconFile</key><string>AxisCAD.icns</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-<key>CFBundleVersion</key><string>300</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>301</string>
+<key>CFBundleShortVersionString</key><string>0.3.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>

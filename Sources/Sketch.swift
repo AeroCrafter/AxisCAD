@@ -35,7 +35,6 @@ struct SketchView:View {
     @State private var started=false
     @State private var controlPoint:Int?
     @State private var reference=Path()
-    @State private var scaleStart:Double?
     var snap:Bool{s.snap}
     @State var pointDrag:Int?
     func update(_ p:CGPoint,_ start:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
@@ -204,31 +203,30 @@ struct SketchView:View {
         s.draft=f
         dimensionKey="";s.show("尺寸已更新")
     }
-    func inputEvent(_ event:DragGesture.Value,_ end:Bool,_ scale:Double,_ mid:CGPoint){
+    func inputEvent(_ first:CGPoint,_ current:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
         if !dimensionKey.isEmpty{return}
         if !started {
-            NSApp.keyWindow?.makeFirstResponder(nil)
             started=true
             if !s.smartDimension && !s.sketchTool.isEmpty && s.sketchAnchor==nil{s.rememberSketch()}
         }
         defer{if end{started=false}}
-        if s.smartDimension {if end{startDimension(event.location,scale,mid)};return}
+        if s.smartDimension {if end{startDimension(current,scale,mid)};return}
         let mode=Int(s.draft?.p["profile"] ?? 0)
         if s.sketchTool.isEmpty && (mode<3 || !started || pointDrag==nil) {
-            if !end && pointDrag==nil{s.selectNearestContour(event.startLocation,scale,mid)}
+            if !end && pointDrag==nil{s.selectNearestContour(first,scale,mid)}
             guard let f=s.draft,Int(f.p["profile"] ?? 0)>=3 else{return}
             let o=f.sketchOffset
-            let pt=event.startLocation
+            let pt=first
             guard f.points.contains(where:{hypot(mid.x+($0[0]+o.x)*scale-pt.x,mid.y-($0[1]+o.y)*scale-pt.y)<10}) else{return}
             if pointDrag==nil{s.rememberSketch()}
         }
-        let distance=hypot(event.translation.width,event.translation.height)
+        let distance=hypot(current.x-first.x,current.y-first.y)
         if mode<3 && s.sketchAnchor==nil && distance<3{
-            if end{s.sketchAnchor=event.startLocation;s.show("指定第二点。")}
+            if end{s.sketchAnchor=first;s.show("指定第二点。")}
             return
         }
-        let start=s.sketchAnchor ?? event.startLocation
-        update(event.location,start,end,scale,mid)
+        let start=s.sketchAnchor ?? first
+        update(current,start,end,scale,mid)
         if end{
             s.sketchAnchor=nil
             if mode<3 || (mode==5 && s.draft?.points.count==3){s.sketchTool=""}
@@ -260,21 +258,12 @@ struct SketchView:View {
                 .onChange(of:scale,initial:true){_,_ in reference=s.projectEdges(scale,mid)}
                 .onChange(of:mid){_,_ in reference=s.projectEdges(scale,mid)}
                 .onChange(of:s.planeName){_,_ in reference=s.projectEdges(scale,mid)}
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance:0).onChanged{inputEvent($0,false,scale,mid)}.onEnded{inputEvent($0,true,scale,mid)})
-                .simultaneousGesture(MagnifyGesture().onChanged{v in
-                    if scaleStart==nil{scaleStart=zoom}
-                    zoom=min(40,max(0.05,(scaleStart ?? 1)*v.magnification))
-                }.onEnded{_ in scaleStart=nil})
-                .onContinuousHover{phase in
-                    if case .active(let p)=phase,let a=s.sketchAnchor,!started{update(p,a,false,scale,mid)}
-                }
-                .contextMenu{
-                    Button("选择"){s.sketchTool="";s.smartDimension=false}
-                    Button("智能尺寸"){s.trigger("smart")}
-                    Button("退出草图"){s.apply()}
-                    Button("取消草图"){s.cancel()}
-                }
+                .allowsHitTesting(false)
+                SketchPointer(s:s,point:{a,b,end in
+                    inputEvent(a,b,end,scale,mid)
+                },hover:{point in
+                    if let a=s.sketchAnchor,!started{update(point,a,false,scale,mid)}
+                }).frame(width:g.size.width,height:g.size.height)
                 if s.ribbonVisible {
                     HStack(spacing:7){
                         Text(s.planeName)

@@ -49,17 +49,15 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
                   e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
             return s.handleKey(e,window:w) ? nil:e
         }
-        if let file=pending{studio.open(file);pending=nil}else{
-            #if AXIS_TEST
-            if ProcessInfo.processInfo.environment["AXIS_SMOKE"] != nil {studio.openSample(0)}
-            else {studio.newDocument(false)}
-            #else
-            studio.newDocument(false)
-            #endif
-        }
+        // The initial Project is already empty. An asynchronous empty rebuild
+        // would lose the Finder open event while the kernel reports busy.
+        if let file=pending {pending=nil;studio.open(file);return}
         #if AXIS_TEST
-        if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{smoke(studio,folder:folder)}
+        if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
+            studio.openSample(0);smoke(studio,folder:folder);return
+        }
         #endif
+        studio.show("选择基准面或绘制草图")
     }
     func application(_ application:NSApplication,open urls:[URL]){
         if let url=urls.first{if let s{s.open(url)}else{pending=url}}

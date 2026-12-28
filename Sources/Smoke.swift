@@ -5,6 +5,11 @@ private func findView(_ v:NSView)->OrbitView? {
     for c in v.subviews{if let n=findView(c){return n}}
     return nil
 }
+private func findSketchInput(_ v:NSView)->SketchPointerView?{
+    if let target=v as? SketchPointerView{return target}
+    for child in v.subviews{if let found=findSketchInput(child){return found}}
+    return nil
+}
 private func record(_ dir:URL,_ key:String){
     guard let w=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),let v=w.contentView?.superview ?? w.contentView else{print("no window");return}
     v.layoutSubtreeIfNeeded()
@@ -264,9 +269,27 @@ func smoke(_ s:Studio,folder:String){
                 s.dirty=false;s.newDocument(false)
             case 41:
                 s.choosePlane(.top);s.trigger("sketch");s.trigger("centerRect")
+                i=49;proceed();return
+            case 49:
+                guard let window=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}),
+                      let root=window.contentView,let input=findSketchInput(root) else{exit(42)}
+                let scale=min(input.bounds.width/144,input.bounds.height/118)
+                let mid=CGPoint(x:input.bounds.midX,y:input.bounds.midY)
+                let corner=CGPoint(x:mid.x+40*scale,y:mid.y-20*scale)
+                func click(_ p:CGPoint){
+                    let location=input.convert(p,to:nil)
+                    for kind in [NSEvent.EventType.leftMouseDown,.leftMouseUp]{
+                        let event=NSEvent.mouseEvent(with:kind,location:location,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+                        window.sendEvent(event)
+                    }
+                }
+                click(mid)
+                precondition(s.sketchAnchor != nil)
+                click(corner)
+                precondition(!s.sketchBlank && s.draft?.p["w"]==80 && s.draft?.p["h"]==40)
+                print("PASS window event dispatch creates a centered 80 by 40 rectangle")
                 let canvas=SketchView(s:s)
-                canvas.update(CGPoint(x:40,y:20),.zero,true,1,.zero)
-                s.sketchTool=""
+                i=41
                 s.trigger("circle")
                 canvas.update(CGPoint(x:-10,y:0),CGPoint(x:-15,y:0),true,1,.zero)
                 s.sketchTool=""

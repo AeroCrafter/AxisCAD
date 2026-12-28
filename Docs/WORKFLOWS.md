@@ -14,6 +14,14 @@ Baseline for interaction comparisons is the desktop 2024 release. This is an ind
 | 交换 | .axis 工程，STEP/IGES/BREP，STL 输出 | Mac 端无 SLDPRT、SLDASM、SLDDRW 读写。可选 Windows 端尚未实机验收 |
 | 分析 | 最短距离、材质、质量与质心、低分辨率流场示例 | 生产级 FEA、CFD 及工程安全验证 |
 
+## 实现顺序与验收
+
+按日常使用频率安排。每项对照都要记录基准版本、具体操作、鼠标键与修饰键、屏幕响应、文件结果和仍然存在的差异。仅有相似界面不能算作完成。
+
+1. **每天建模**。优先检验新建、打开、草图、尺寸、选择、拉伸、切除、圆角、阵列与保存重开。补齐草图修剪、转换实体引用、孔型库、端面终止、边与面过滤和多选编辑。用带孔支架逐项核验尺寸和特征依赖。
+2. **常用装配和出图**。补原生文档互操作、外部零件引用、子装配、拖动配合、爆炸步骤、剖面、工程图标注、BOM 和图框。交换后分别检查几何、材料、装配位置、引用关系和可编辑性。
+3. **专项工具**。扩展高级曲面、钣金、焊件、模具、布线、设计表、动画与仿真。各模块需要独立的参考样例及数值验证。宏、插件接口和数据管理还需逐项定义兼容性测试。
+
 ## Good first contributions
 
 - Add a regression test for switching from a circle to an ellipse while a dimension editor is open. Check Escape, Undo, and a save/reopen round trip.
