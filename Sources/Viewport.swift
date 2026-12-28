@@ -1,0 +1,284 @@
+import SwiftUI
+import SceneKit
+import Cocoa
+
+private func surface(_ verts:Data,_ norm:Data?=nil,_ col:NSColor)->SCNGeometry {
+    let count=verts.count/12
+    func source(_ v:Data,_ type:SCNGeometrySource.Semantic)->SCNGeometrySource{
+        SCNGeometrySource(data:v,semantic:type,vectorCount:count,usesFloatComponents:true,componentsPerVector:3,bytesPerComponent:4,dataOffset:0,dataStride:12)
+    }
+    var list=[source(verts,.vertex)]
+    if let norm{list.append(source(norm,.normal))}
+    let primitive=SCNGeometryElement(data:nil,primitiveType:norm==nil ? .line:.triangles,primitiveCount:count/(norm==nil ? 2:3),bytesPerIndex:4)
+    let geo=SCNGeometry(sources:list,elements:[primitive])
+    let mat=SCNMaterial();mat.diffuse.contents=col
+    mat.lightingModel=norm==nil ? .constant:.blinn
+    mat.specular.contents=NSColor(white:0.36,alpha:1);mat.shininess=0.28;mat.isDoubleSided=true
+    geo.materials=[mat];return geo
+}
+extension SCNVector3 {
+    init(_ v:[Double]){self.init(v[0],v[1],v[2])}
+    var array:[Double]{[Double(x),Double(y),Double(z)]}
+}
+final class OrbitView:SCNView {
+    let cameraNode=SCNNode(),stage=SCNNode(),floorGrid=SCNNode(),sun=SCNNode()
+    weak var studio:Studio?
+    var stateID = -1, fitID = -1
+    var eye=0.66,lift=0.65,radius=90.0,focusPoint=SCNVector3(),last=NSPoint.zero,dragged=false
+    var didPan=false, lastShow="",lastExp = -1.0
+    var partNodes=[String:SCNNode](),renderMemo=[String:Piece]()
+    let arrow=SCNNode(),highlight=SCNNode(),hoverNode=SCNNode(),preview=SCNNode(),wires=SCNNode()
+    let guides=ViewGuides()
+    var wireKey="",previewID = -1
+    var depthDrag:DepthHandle?
+    var hover:Pick?
+    var tracking:NSTrackingArea?
+    override func updateTrackingAreas(){
+        super.updateTrackingAreas()
+        if let tracking{removeTrackingArea(tracking)}
+        let area=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect],owner:self,userInfo:nil)
+        addTrackingArea(area);tracking=area
+    }
+    override var acceptsFirstResponder:Bool{true}
+    override init(frame:CGRect,options:[String:Any]?=nil){
+        super.init(frame:frame,options:options)
+        let s=SCNScene();scene=s
+        let sky=NSImage(size:NSSize(width:8,height:1024))
+        sky.lockFocus()
+        NSGradient(colors:[.white,rgb("F4F6FA"),rgb("C8D4E4")])?.draw(in:NSRect(x:0,y:0,width:8,height:1024),angle:90)
+        sky.unlockFocus()
+        s.background.contents=sky
+        backgroundColor=rgb("E6EBF1");antialiasingMode = .multisampling4X
+        guides.viewport=self;guides.frame=bounds;guides.autoresizingMask=[.width,.height];addSubview(guides)
+        allowsCameraControl=false;autoenablesDefaultLighting=false;isPlaying=false
+        cameraNode.camera=SCNCamera();cameraNode.camera?.usesOrthographicProjection=true
+        cameraNode.camera?.automaticallyAdjustsZRange=false
+        cameraNode.camera?.orthographicScale=120
+        cameraNode.camera?.zNear=0.01;cameraNode.camera?.zFar=1e6
+        for n in [stage,cameraNode,floorGrid,arrow,highlight,hoverNode,preview,wires]{s.rootNode.addChildNode(n)}
+        pointOfView=cameraNode
+        for (type,lightness,x,y,z) in [(SCNLight.LightType.ambient,385.0,0.0,0.0,0.0),(.directional,740.0,-1.1,0.35,-0.42),(.directional,325.0,1.1,-0.78,0.0),(.directional,265.0,0.1,1.7,2.9)]{
+            let n=SCNNode(),l=SCNLight();l.type=type;l.intensity=lightness;n.light=l
+            n.eulerAngles=SCNVector3(x,y,z);cameraNode.addChildNode(n)
+        }
+        let main=SCNLight();main.type = .directional;main.intensity=410;sun.light=main;sun.eulerAngles=SCNVector3(-0.32,-0.5,0.25);cameraNode.addChildNode(sun)
+    }
+    required init?(coder:NSCoder){fatalError()}
+    func orient(_ i:Int){
+        if i==8,let n=studio?.planeNormal{
+            let eyeDir=SIMD3(sin(eye)*cos(lift),-cos(eye)*cos(lift),sin(lift))
+            let d=simd_dot(eyeDir,n)>0.999999 ? -n:n
+            eye=hypot(d.x,d.y)<1e-8 ? 0:atan2(d.x,-d.y)
+            lift=min(1.57079,max(-1.57079,asin(min(1,max(-1,d.z)))))
+        }else if i != 5{
+            let views:[(Double,Double)]=[(Double.pi/4,asin(1/sqrt(3.0))),(0,Double.pi*0.5-0.0001),(0,0),(Double.pi/2,0),(0,-Double.pi/2+0.0001),(0,0),(Double.pi,0),(-Double.pi/2,0)]
+            (eye,lift)=views[min(views.count-1,max(0,i))]
+        }
+        let pieces=Array(renderMemo.values)+(studio?.visibleSketches ?? [])
+        var low=[Double](repeating:Double.infinity,count:3),high=low.map{-$0}
+        for p in pieces{for i in 0...2{low[i]=min(low[i],p.lo[i]);high[i]=max(high[i],p.hi[i])}}
+        if pieces.isEmpty{low=[-50,-40,0];high=[50,40,5]}
+        focusPoint=SCNVector3(zip(low,high).map{($0+$1)*0.5})
+        radius=max(1,sqrt(zip(low,high).map{($0-$1)*($0-$1)}.reduce(0,+))/2)
+        let span=radius*1.16*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
+        cameraNode.camera?.orthographicScale=span
+        cameraNode.camera?.zFar=1000*radius;cameraNode.camera?.zNear=0.0001*radius
+        let pitch=pow(10.0,floor(log10(radius/3.0)))
+        let step=radius/pitch>15 ? pitch*5:pitch
+        var grid=[Float]()
+        let z=Float(low[2]-max(radius*0.065,0.02))
+        let x0=(low[0]+high[0])/2,y0=(low[1]+high[1])/2
+        let size=Float(step*22)
+        for j in -22...22{
+            let d=Float(Double(j)*step)
+            grid += [d,-size,z,d,size,z,-size,d,z,size,d,z]
+        }
+        let data=grid.withUnsafeBytes{Data($0)}
+        floorGrid.geometry=surface(data,nil,rgb("DDE7EF"));floorGrid.position=SCNVector3(round(x0/step)*step,round(y0/step)*step,0)
+        locate()
+    }
+    func centerOrigin(){focusPoint=SCNVector3();locate()}
+    func locate(){
+        let dist=radius*6
+        cameraNode.position=SCNVector3(focusPoint.x+dist*sin(eye)*cos(lift),focusPoint.y-dist*cos(eye)*cos(lift),focusPoint.z+dist*sin(lift))
+        cameraNode.look(at:focusPoint,up:SCNVector3(0,0,1),localFront:SCNVector3(0,0,-1))
+        needsDisplay=true;guides.needsDisplay=true
+    }
+    func update(_ s:Studio){
+        guides.needsDisplay=true;studio=s;s.orbit=self;let isNew=stateID != s.viewID
+        if isNew {
+            hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
+            renderMemo.removeAll();partNodes.removeAll()
+            for p in s.showing{
+                let node=SCNNode();node.name=p.id
+                let verts=p.surf["verts"] as! Data,n=p.surf["normals"] as! Data
+                if !verts.isEmpty{node.geometry=surface(verts,n,rgb(p.color))}
+                if let el=p.surf["lines"] as? Data,!el.isEmpty{
+                    let line=SCNNode(geometry:surface(el,nil,rgb("263D4B")));line.name="edges";line.renderingOrder=7
+                    line.geometry?.firstMaterial?.writesToDepthBuffer=false;node.addChildNode(line)
+                }
+                partNodes[p.id]=node;renderMemo[p.id]=p;stage.addChildNode(node)
+            }
+        }
+        if fitID != s.fitRequest || stateID==0 && isNew || lastExp==0 && s.exploded>0 || lastExp>0 && s.exploded==0 {
+            fitID=s.fitRequest;orient(s.orientation)
+        }
+        let newKey="\(s.viewID)"+s.visibleSketches.map(\.id).joined()+String(describing:s.selectedFeature)
+        if wireKey != newKey{
+            wireKey=newKey
+            wires.childNodes.forEach{$0.removeFromParentNode()}
+            for sketch in s.visibleSketches{
+                if let lines=sketch.surf["lines"] as? Data,!lines.isEmpty {
+                    let node=SCNNode(geometry:surface(lines,nil,rgb(sketch.id==s.selectedFeature ? "0068FF":"344A84")))
+                    node.name=sketch.id;wires.addChildNode(node)
+                }
+            }
+        }
+        if s.previewMesh==nil {preview.geometry=nil;previewID = -1}
+        else if previewID != s.previewID,let data=s.previewMesh,let verts=data["verts"] as? Data,let normals=data["normals"] as? Data,!verts.isEmpty{
+            previewID=s.previewID
+            preview.geometry=surface(verts,normals,rgb("FFD138"))
+            preview.geometry?.firstMaterial?.writesToDepthBuffer=false
+            preview.opacity=0.57;preview.renderingOrder=20
+        }
+        floorGrid.isHidden = !s.grid
+        let key="\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
+        if key != lastShow || isNew || s.exploded != lastExp {
+            lastShow=key;lastExp=s.exploded
+            arrow.geometry=nil;highlight.geometry=nil
+            for (id,n) in partNodes{
+                guard let p=renderMemo[id] else{continue}
+                let on=s.focus?.id==id,other=s.second?.id==id
+                let lo=p.lo,hi=p.hi
+                var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}
+                if s.exploded != 0{
+                    if off.reduce(0,{$0+abs($1)})<0.001{off[2]+=radius*0.35}
+                    n.position=SCNVector3(off.map{$0*s.exploded*1.4})
+                }else{n.position=SCNVector3()}
+                n.opacity=s.ghost && !on && !other ? 0.24:1
+                n.geometry?.firstMaterial?.diffuse.contents=rgb(other ? "FA8950":(on && s.focus?.face == -1 || s.boxIDs.contains(id)) ? "4A9BE9":p.color)
+                n.geometry?.firstMaterial?.colorBufferWriteMask=s.wireframe ? []:.all
+                n.geometry?.firstMaterial?.writesToDepthBuffer = !s.wireframe
+                if on {tintFace(s.focus,node:highlight,color:"348AFF")}
+                if let e=n.childNodes.first {
+                    e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
+                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"243D4B")
+                    e.opacity = n.geometry==nil ? 1:0.91
+                }
+                if on,let data=s.info["edgeData"] as? Data,!data.isEmpty{
+                    arrow.geometry=surface(data,nil,rgb("FF8122"));arrow.position=n.position
+                    arrow.geometry?.firstMaterial?.readsFromDepthBuffer=false;arrow.renderingOrder=90
+                }
+            }
+        }
+        needsDisplay=true
+    }
+    func local(_ e:NSEvent)->NSPoint{convert(e.locationInWindow,from:nil)}
+    func tintFace(_ pick:Pick?,node:SCNNode,color:String){
+        node.geometry=nil
+        guard let pick,let p=renderMemo[pick.id],let ends=p.surf["ends"] as? [Int],ends.indices.contains(pick.face),
+              let vertices=p.surf["verts"] as? Data,let normals=p.surf["normals"] as? Data else{return}
+        let start=pick.face==0 ? 0:ends[pick.face-1]*36
+        let end=ends[pick.face]*36
+        guard start<end,end<=vertices.count,end<=normals.count else{return}
+        node.geometry=surface(vertices.subdata(in:start..<end),normals.subdata(in:start..<end),rgb(color))
+        node.position=partNodes[pick.id]?.position ?? SCNVector3()
+        node.renderingOrder=10;node.opacity=node===highlight ? 0.87:0.48
+        node.geometry?.firstMaterial?.writesToDepthBuffer=false
+        needsDisplay=true
+    }
+    override func mouseMoved(with e:NSEvent){
+        guard studio?.busy==false else{return}
+        let pick=hit(local(e))
+        if pick?.id != hover?.id || pick?.face != hover?.face {
+            hover=pick;tintFace(pick,node:hoverNode,color:"FF9B2D")
+        }
+    }
+    override func mouseExited(with e:NSEvent){hover=nil;hoverNode.geometry=nil}
+    override func mouseDown(with e:NSEvent){
+        window?.makeFirstResponder(self);last=local(e);dragged=false;didPan=e.modifierFlags.contains(.option)
+        hover=nil;hoverNode.geometry=nil
+        if let h=depthHandle,hypot(last.x-h.tip.x,last.y-h.tip.y)<18 {depthDrag=h}
+    }
+    override func mouseUp(with e:NSEvent){
+        if depthDrag != nil{depthDrag=nil;return}
+        guard let s=studio else{return}
+        let adding = !e.modifierFlags.intersection([.shift,.control]).isEmpty
+        if dragged {completeWindow(adding:adding);return}
+        let p=hit(local(e))
+        s.select(p,pair:adding)
+        if e.clickCount>=2,p != nil,!s.hasCommand{s.trigger("dim")}
+    }
+    func drag(_ e:NSEvent,pan:Bool){
+        let pt=local(e),dx=Double(pt.x-last.x),dy=Double(pt.y-last.y)
+        if !dragged && abs(dx)+abs(dy)<2{return}
+        dragged=true;last=pt
+        if pan{
+            let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(bounds.height,1)
+            let q=cameraNode.convertVector(SCNVector3(-dx*scale,-dy*scale,0),to:nil)
+            focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
+        }else{eye-=dx*0.01;lift=min(1.5707,max(-1.5707,lift-dy*0.01))}
+        locate()
+    }
+    override func mouseDragged(with e:NSEvent){
+        if let h=depthDrag{
+            studio?.draft?.p["depth"]=h.depth(local(e));guides.needsDisplay=true;return
+        }
+        if didPan{drag(e,pan:false);return}
+        let point=local(e)
+        if hypot(point.x-last.x,point.y-last.y)>3{dragged=true}
+        if dragged{beginWindow(point)}
+    }
+    override func rightMouseDown(with e:NSEvent){
+        last=local(e);dragged=false;window?.makeFirstResponder(self)
+    }
+    override func rightMouseUp(with e:NSEvent){
+        defer{guides.wheel=nil;guides.active=nil;guides.needsDisplay=true}
+        guard let s=studio else{return}
+        if dragged {
+            if let i=guides.active{s.goView(guides.actions[i])}
+            return
+        }
+        if e.modifierFlags.contains(.control){mouseUp(with:e);return}
+        if let p=hit(last),!s.hasCommand,!s.boxIDs.contains(p.id){s.select(p)}
+        s.popup("context")
+    }
+    override func rightMouseDragged(with e:NSEvent){
+        let p=local(e),dx=p.x-last.x,dy=p.y-last.y
+        let distance=hypot(dx,dy)
+        if distance>6{dragged=true;guides.wheel=last}
+        guides.active=distance<26 ? nil:(abs(dx)>abs(dy) ? (dx>0 ? 0:2):(dy>0 ? 1:3))
+        guides.needsDisplay=true
+    }
+    override func otherMouseDown(with e:NSEvent){last=local(e);dragged=false}
+    override func otherMouseUp(with e:NSEvent){if e.buttonNumber==2 && e.clickCount==2 && !dragged{orient(5)}}
+    override func otherMouseDragged(with e:NSEvent){
+        guard e.buttonNumber==2 else{return}
+        if e.modifierFlags.contains(.shift){
+            let p=local(e);zoom(Double(p.y-last.y)*0.012);last=p;dragged=true
+        }else{drag(e,pan:e.modifierFlags.contains(.control))}
+    }
+    func nudge(_ code:UInt16,pan:Bool,quarter:Bool){
+        let dx:Double=code==123 ? -1:code==124 ? 1:0,dy:Double=code==125 ? -1:code==126 ? 1:0
+        if pan{
+            let u=(cameraNode.camera?.orthographicScale ?? 1)*0.08
+            let q=cameraNode.convertVector(SCNVector3(-dx*u,-dy*u,0),to:nil)
+            focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
+        }else{
+            let step=Double.pi/(quarter ? 2:12)
+            eye-=dx*step;lift=min(1.57079,max(-1.57079,lift-dy*step))
+        }
+        locate()
+    }
+    func zoom(_ amount:Double){
+        if let c=cameraNode.camera{c.orthographicScale=min(radius*100,max(radius/500,c.orthographicScale*exp(-amount)))}
+        needsDisplay=true;guides.needsDisplay=true
+    }
+    override func scrollWheel(with e:NSEvent){anchoredZoom(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 0.011:0.08),local(e))}
+    override func magnify(with e:NSEvent){anchoredZoom(e.magnification,local(e))}
+}
+struct Stage:NSViewRepresentable{
+    @ObservedObject var studio:Studio
+    func makeNSView(context:Context)->OrbitView{OrbitView(frame:CGRect(x:0,y:0,width:850,height:640))}
+    func updateNSView(_ nsView:OrbitView,context:Context){nsView.update(studio)}
+}

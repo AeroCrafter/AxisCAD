@@ -1,0 +1,309 @@
+#if AXIS_TEST
+import AppKit
+private func findView(_ v:NSView)->OrbitView? {
+    if let n=v as? OrbitView{return n}
+    for c in v.subviews{if let n=findView(c){return n}}
+    return nil
+}
+private func record(_ dir:URL,_ key:String){
+    guard let w=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),let v=w.contentView?.superview ?? w.contentView else{print("no window");return}
+    v.layoutSubtreeIfNeeded()
+    // SCNView renders into a Metal layer. Freeze only that layer for the
+    // offscreen window capture, so SwiftUI controls and AppKit guides stay on top.
+    let snapshot=NSImageView()
+    if let stage=findView(v){
+        snapshot.frame=stage.bounds
+        snapshot.imageScaling = .scaleAxesIndependently
+        snapshot.image=stage.snapshot()
+        stage.addSubview(snapshot,positioned:.below,relativeTo:stage.guides)
+    }
+    defer{snapshot.removeFromSuperview()}
+    if let r=v.bitmapImageRepForCachingDisplay(in:v.bounds){
+        v.cacheDisplay(in:v.bounds,to:r)
+        let pic=NSImage(size:v.bounds.size)
+        pic.lockFocus()
+        // Provide an opaque background when the window is inactive.
+        NSColor(calibratedRed:0.90,green:0.94,blue:0.96,alpha:1).setFill();v.bounds.fill()
+        NSImage(cgImage:r.cgImage!,size:v.bounds.size).draw(in:v.bounds,from:.zero,operation:.sourceOver,fraction:1)
+        pic.unlockFocus()
+        if let data=pic.tiffRepresentation,let bit=NSBitmapImageRep(data:data){
+            try? bit.representation(using:.png,properties:[:])?.write(to:dir.appendingPathComponent(key+".png"))
+        }
+    }
+}
+func smoke(_ s:Studio,folder:String){
+    let dir=URL(fileURLWithPath:folder,isDirectory:true)
+    var i=0
+    func proceed(){
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
+            if s.busy{proceed();return}
+            print("SMOKE",i,s.parts.count,s.status,s.problem);fflush(stdout)
+            if !s.problem.isEmpty{exit(Int32(50+i))}
+            switch i{
+            case 0:
+                guard s.parts.count==1 else{exit(10)}
+                record(dir,"plate")
+                guard let window=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),
+                      let stage=findView(window.contentView!) else{exit(44)}
+                window.makeFirstResponder(stage)
+                func mouse(_ type:NSEvent.EventType,_ point:NSPoint)->NSEvent{
+                    NSEvent.mouseEvent(with:type,location:stage.convert(point,to:nil),modifierFlags:[],timestamp:1,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                }
+                let a=CGPoint(x:2,y:2),b=CGPoint(x:stage.bounds.width-2,y:stage.bounds.height-2)
+                let oldAngle=stage.eye
+                stage.mouseDown(with:mouse(.leftMouseDown,a))
+                stage.mouseDragged(with:mouse(.leftMouseDragged,b))
+                stage.mouseUp(with:mouse(.leftMouseUp,b))
+                precondition(s.selectedBodies==["base"] && stage.eye==oldAngle)
+                s.clearSelection()
+                stage.rightMouseDown(with:mouse(.rightMouseDown,a))
+                stage.rightMouseDragged(with:mouse(.rightMouseDragged,CGPoint(x:90,y:2)))
+                stage.rightMouseUp(with:mouse(.rightMouseUp,CGPoint(x:90,y:2)))
+                precondition(s.orientation==3 && stage.guides.wheel==nil)
+                print("PASS AppKit mouse window and right gesture")
+                func key(_ c:String,_ code:UInt16,_ flags:NSEvent.ModifierFlags=[])->Bool{
+                    let ev=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:1,windowNumber:window.windowNumber,context:nil,characters:c,charactersIgnoringModifiers:c,isARepeat:false,keyCode:code)!
+                    return s.handleKey(ev,window:window)
+                }
+                for (j,id) in [2,6,7,3,1,4,0].enumerated(){
+                    precondition(key(String(j+1),Studio.numberCodes[j],.control) && s.orientation==id)
+                }
+                s.info=["basis":[0.0,0,0, 1,0,0, 0,1,0]]
+                precondition(key("8",28,.command) && s.orientation==8)
+                stage.orient(8);precondition(abs(stage.lift)>1.57);s.clearSelection()
+                precondition(key("f",3) && s.orientation==5 && s.draft==nil)
+                precondition(s.shortcutMenu("views").numberOfItems==9 && s.shortcutMenu("commands").numberOfItems>=12)
+                precondition(key("l",37) && s.choosingPlane && !s.sketching)
+                s.choosePlane(.front)
+                precondition(s.sketching && s.draft?.p["profile"]==3 && s.draft?.p["axis"]==1)
+                precondition(key("D",2,.shift) && s.quick)
+                precondition(key("",53) && s.sketching && key("",53) && s.draft==nil)
+                precondition(key("",101) && !s.treeVisible && key("",101) && s.treeVisible)
+                precondition(key("",109) && !s.ribbonVisible && key("",109) && s.ribbonVisible)
+                let input=NSTextView(frame:.zero)
+                window.contentView?.addSubview(input);window.makeFirstResponder(input)
+                precondition(!key("f",3) && !key("s",1) && !key("z",6,.control))
+                window.makeFirstResponder(stage);input.removeFromSuperview()
+                precondition(!key("q",12,.command))
+                s.orient(0)
+                print("PASS Windows keys, normal, menus, text focus and Mac passthrough")
+                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip())] {
+                    try! JSONEncoder().encode(pr).write(to:dir.appendingPathComponent(name+".axis"),options:.atomic)
+                }
+                s.edit(s.doc.features[0]);s.quick=true;s.draft?.p["w"]=108
+            case 1:record(dir,"quick");s.apply()
+            case 2:
+                guard abs(s.visibleSize[0]-108)<0.01 else{exit(11)}
+                s.historyStep(false)
+            case 3:guard abs(s.visibleSize[0]-94)<0.01 else{exit(12)};s.historyStep(true)
+            case 4:
+                let project=dir.appendingPathComponent("demo.axis")
+                s.url=project;s.save();s.open(project)
+            case 5:
+                guard abs(s.visibleSize[0]-108)<0.01 else{exit(13)}
+                let o=s.kernel.request(["action":"export","keys":["base"],"format":"drawing"])
+                guard let views=o["views"] as? Drawing else{exit(14)}
+                try! printViews(views,"Test",s.visibleSize,dir.appendingPathComponent("test.pdf"))
+                let hole=s.doc.features[2]
+                s.edit(hole);s.draft?.p["d"]=7;s.apply()
+            case 6:s.dirty=false;s.openSample(3)
+            case 7:s.trigger("flat")
+            case 8:
+                guard abs(s.visibleSize[0]-115.3097)<0.02 else{exit(15)}
+                s.dirty=false;s.openSample(2)
+            case 9:s.tab=1;s.edit(s.doc.features[0])
+            case 10:record(dir,"loft");s.cancel();s.dirty=false;s.openSample(1)
+            case 11:
+                guard abs(s.visibleSize[2]-28)<0.001 else{exit(16)}
+                s.open(dir.appendingPathComponent("fixture.step"))
+            case 12:
+                record(dir,"fixture")
+                guard s.parts.count==2 else{exit(17)}
+                let path=dir.appendingPathComponent("fixture.axis");s.url=path;s.save();s.open(path)
+            case 13:
+                guard s.parts.count==2 else{exit(18)}
+                let group=dir.appendingPathComponent("sw")
+                try? FileManager.default.createDirectory(at:group,withIntermediateDirectories:true)
+                let keys=Array(s.parts.prefix(2).map{$0.id})
+                let r=s.kernel.request(["action":"export","format":"assembly","name":"Axis_pair","file":group.appendingPathComponent("Pair.STEP").path,"keys":keys])
+                guard r["verified"] as? Int==2 else{exit(19)}
+                let batch=s.kernel.request(["action":"export","format":"native","file":group.path,"keys":keys,"assembly":true])
+                guard batch["counts"] as? [Int]==[1,1] else{exit(24)}
+                do { _=try NativeRequest.endpoint(group);exit(25) }catch{}
+                s.dirty=false;s.openSample(4)
+            case 14:
+                record(dir,"new-part")
+                s.choosePlane(.top);s.trigger("sketch");s.trigger("circle")
+                s.draft?.p["d"]=72;s.sketchBlank=false
+            case 15:record(dir,"sketch");s.apply()
+            case 16:
+                precondition(s.parts.isEmpty && s.visibleSketches.count==1 && s.selectedSketch != nil)
+                s.trigger("pad");s.draft?.p["depth"]=12
+                i=99;proceed();return
+            case 99:
+                precondition(s.previewMesh != nil && s.parts.isEmpty)
+                record(dir,"boss-preview")
+                guard let handle=s.orbit?.depthHandle else{exit(41)}
+                let dragged=CGPoint(x:handle.tip.x+handle.vector.dx*6,y:handle.tip.y+handle.vector.dy*6)
+                precondition(handle.depth(dragged)==18)
+                s.apply()
+                i=100;proceed();return
+            case 100:
+                guard abs(s.visibleSize[0]-72)<0.001,abs(s.visibleSize[2]-12)<0.001,s.visibleSketches.isEmpty else{exit(20)}
+                i=16
+                print("PASS free sketch, linked extrusion and preview")
+                s.dirty=false;s.open(dir.appendingPathComponent("fixture.axis"))
+            case 17:
+                guard let plate=s.parts.first(where:{$0.name.hasSuffix("· 1")}) else{exit(21)}
+                for ix in 0..<min((plate.surf["ends"] as? [Int] ?? []).count,50) {
+                    s.select(Pick(id:plate.id,face:ix))
+                    if let b=s.info["basis"] as? [Double],abs(b[2])<1e-4 {break}
+                }
+                s.trigger("dim")
+                guard s.quick && s.draft?.kind=="push" else{exit(22)}
+                s.cancel();s.dirty=false;s.openSample(0)
+            case 18:
+                s.select(Pick(id:"base"))
+                s.simulate(20,500,0,0.2)
+            case 19:
+                guard s.panelData["pixels"] != nil else{exit(23)}
+                s.openSample(5)
+            case 20:
+                s.edit(s.doc.features[0]);s.trigger("dim")
+                s.draft?.relations?[4].goal=98
+                s.solveDraft();guard s.sketchFreedom==0 else{exit(26)}
+                s.sketching=true
+            case 21:
+                record(dir,"dimensions");s.apply()
+            case 22:
+                guard abs(s.visibleSize[0]-98)<0.001 else{exit(27)}
+                s.dirty=false;s.openSample(6)
+            case 23:
+                let stats=s.mateInfo["stats"] as? Dict
+                guard stats?["dof"] as? Int==6 && abs(s.visibleSize[2]-36)<0.001 else{exit(28)}
+                record(dir,"mate");s.tab=3
+                s.tab=4;s.openSample(0)
+            case 24:
+                s.simulate3(1.8,100,10,0.62)
+            case 25:
+                guard let g=GasField(s.panelData),g.dims==[50,30,30],g.sample(0,0,0.5) != nil,g.sample(1,2,0.5) != nil,g.sample(2,1,0.3) != nil else{exit(29)}
+                try! g.vtk().write(to:dir.appendingPathComponent("sample.vtk"))
+                try! g.csv().write(to:dir.appendingPathComponent("sample.csv"),atomically:true,encoding:.utf8)
+                s.tab=2;s.openSample(7)
+            case 26:
+                try! s.doc.features[0].stripDXF().write(to:dir.appendingPathComponent("unfold.dxf"),atomically:true,encoding:.ascii)
+                record(dir,"strip");s.trigger("flat")
+            case 27:
+                guard abs(s.visibleSize[0]-s.doc.features[0].unfolded.0)<0.0001 else{exit(30)}
+                if let window=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}){
+                    window.setContentSize(NSSize(width:940,height:650))
+                }
+                s.dirty=false;s.openSample(5);s.tab=0
+            case 28:
+                s.edit(s.doc.features[0]);s.sketching=true;s.trigger("dim")
+            case 29:
+                record(dir,"compact")
+                s.cancel();s.dirty=false;s.openSample(7);s.tab=2
+            case 30:
+                s.edit(s.doc.features[0])
+            case 31:
+                record(dir,"compact-strip")
+                s.name="法兰安装板-左右对称安装孔与中心凸台-装配尺寸校核-修订版-2026"
+                s.dirty=true
+            case 32:
+                record(dir,"compact-title")
+                if let window=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}){
+                    window.setContentSize(NSSize(width:1360,height:862))
+                }
+                s.cancel();s.dirty=false;s.newDocument(false)
+            case 33:
+                s.trigger("pad")
+                precondition(s.choosingPlane)
+                s.choosePlane(.front);s.trigger("centerRect")
+                s.sketchBlank=false;s.draft?.p["w"]=60;s.draft?.p["h"]=40
+                s.apply()
+                precondition(s.draft?.kind=="pad" && s.doc.features.isEmpty)
+                s.draft?.p["midplane"]=1
+                s.draft?.p["depth"]=16
+            case 34:
+                precondition(s.previewMesh != nil)
+                s.apply()
+            case 35:
+                precondition(s.parts.count==1 && s.doc.features.count==2 && abs(s.parts[0].lo[1]+8)<0.001 && abs(s.parts[0].hi[1]-8)<0.001)
+                s.editSketch(s.doc.features[1]);s.draft?.p["w"]=96;s.apply()
+            case 36:
+                precondition(abs(s.visibleSize[0]-96)<0.001 && s.doc.features[1].p["w"]==96)
+                s.url=dir.appendingPathComponent("linked.axis");s.save();s.open(s.url)
+            case 37:
+                precondition(s.doc.features[1].sketchID==s.doc.features[0].id && abs(s.visibleSize[0]-96)<0.001)
+                s.change(0,delete:true)
+                precondition(!s.problem.isEmpty && s.doc.features.count==2 && !s.busy)
+                s.show("OK")
+                s.choosePlane(.front);s.trigger("cut");s.trigger("circle");s.sketchBlank=false;s.draft?.p["d"]=10;s.apply();s.apply()
+            case 38:
+                let id=s.parts[0].id
+                s.select(Pick(id:id))
+                let volume=s.info["volume"] as? Double ?? 0
+                precondition(abs(volume-16*(96*40-25*Double.pi))<0.01)
+                s.clearSelection()
+                guard let stage=s.orbit else{exit(40)}
+                let rect=stage.bounds.insetBy(dx:1,dy:1)
+                precondition(stage.windowHits(rect,crossing:false)==[id])
+                precondition(OrbitView.intersects(CGRect(x:0,y:0,width:30,height:20),CGPoint(x:-10,y:5),CGPoint(x:40,y:5)))
+                precondition(!OrbitView.intersects(CGRect(x:0,y:0,width:30,height:20),CGPoint(x:-10,y:5),CGPoint(x:0,y:40)))
+                s.historyStep(false)
+            case 39:
+                precondition(s.doc.features.count==2)
+                s.historyStep(true)
+            case 40:
+                precondition(s.doc.features.count==4)
+                let saved=s.doc
+                s.choosePlane(.right);s.trigger("pad");s.trigger("circle");s.sketchBlank=false;s.apply();s.cancel()
+                precondition(s.doc==saved && s.previewMesh==nil)
+                print("PASS plane-first, boss-first, midplane, parent edit, reopen, dependency rollback, through cut volume, window selection, undo, redo and cancel")
+                s.dirty=false;s.newDocument(false)
+            case 41:
+                s.choosePlane(.top);s.trigger("sketch");s.trigger("centerRect")
+                let canvas=SketchView(s:s)
+                canvas.update(CGPoint(x:40,y:20),.zero,true,1,.zero)
+                s.sketchTool=""
+                s.trigger("circle")
+                canvas.update(CGPoint(x:-10,y:0),CGPoint(x:-15,y:0),true,1,.zero)
+                s.sketchTool=""
+                s.trigger("circle")
+                canvas.update(CGPoint(x:20,y:0),CGPoint(x:15,y:0),true,1,.zero)
+                s.sketchTool=""
+                precondition(s.draft?.contours?.count==2)
+                s.selectNearestContour(CGPoint(x:40,y:0),1,.zero)
+                precondition(s.draft?.p["w"]==80 && s.draft?.p["h"]==40)
+            case 42:
+                record(dir,"multiple-contours")
+                s.trigger("pad");s.draft?.p["depth"]=8;s.apply()
+            case 43:
+                precondition(s.parts.count==1)
+                s.configure("加厚",create:true)
+            case 44:
+                s.edit(s.doc.features[1]);s.draft?.p["depth"]=14;s.apply()
+            case 45:
+                precondition(abs(s.visibleSize[2]-14)<0.001)
+                s.url=dir.appendingPathComponent("configs.axis");s.save();s.open(s.url)
+            case 46:
+                precondition(s.doc.configurationName=="加厚")
+                s.configure("默认")
+            case 47:
+                precondition(abs(s.visibleSize[2]-8)<0.001)
+                let r=s.kernel.request(["action":"mass","keys":s.parts.map(\.id)])
+                precondition(abs((r["volume"] as? Double ?? 0)-8*(3200-50*Double.pi))<0.001)
+                print("PASS multiple profiles, sketch picking, depth handle, configuration save and switch")
+                s.manager=0
+            case 48:
+                record(dir,"two-holes")
+                print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
+            default:exit(21)
+            }
+            i+=1;proceed()
+        }
+    }
+    proceed()
+}
+#endif

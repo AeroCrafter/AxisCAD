@@ -1,0 +1,756 @@
+// Open CASCADE 7.8.1. All model geometry is double precision and in millimetres.
+// OCCT operations run serially. The view receives immutable snapshots, never OCCT pointers.
+#import "Kernel.h"
+#include <TopoDS.hxx>
+#include <BRepLib.hxx>
+#include <gp_Lin.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Solid.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepTools.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_MakeFilling.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Section.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Elips.hxx>
+#include <gp_Pln.hxx>
+#include <Bnd_Box.hxx>
+#include <STEPControl_Reader.hxx>
+#include <STEPControl_Writer.hxx>
+#include <IGESControl_Reader.hxx>
+#include <IGESControl_Writer.hxx>
+#include <StlAPI_Writer.hxx>
+#include <Interface_Static.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <vector>
+#include <string>
+#include <stdexcept>
+#include <sstream>
+#include <unordered_map>
+#include <fstream>
+using namespace std;
+using Shape=TopoDS_Shape;
+using D=NSDictionary*;
+using P=gp_Pnt;
+using V=gp_Vec;
+static string str(NSString*s){return s?string(s.UTF8String):"";}
+static NSString* ns(const string&s){return [NSString stringWithUTF8String:s.c_str()]?:@"?";}
+static void need(bool ok, const char*why){if(!ok)throw runtime_error(why);}
+static double val(D p,NSString*k,double d=0){double a=p[k]?[p[k] doubleValue]:d;need(isfinite(a)&&abs(a)<1e7,"尺寸过大或无效");return a;}
+static double pos(D p,NSString*k,double d=1){double a=val(p,k,d);need(a>=.0005,"该尺寸必须为正数");return a;}
+static NSArray* vec(P p){return @[@(p.X()),@(p.Y()),@(p.Z())];}
+static NSArray* dir(gp_Dir p){return @[@(p.X()),@(p.Y()),@(p.Z())];}
+static P point(NSArray *a){need(a.count>=3,"没有坐标");return P([a[0] doubleValue],[a[1] doubleValue],[a[2] doubleValue]);}
+static double vol(const Shape&s){GProp_GProps g;BRepGProp::VolumeProperties(s,g,1.e-6,true);return abs(g.Mass());}
+static double area(const Shape&s){GProp_GProps g;BRepGProp::SurfaceProperties(s,g,1.e-6);return g.Mass();}
+static int countOf(const Shape&s,TopAbs_ShapeEnum t){int j=0;for(TopExp_Explorer i(s,t);i.More();i.Next())j++;return j;}
+static Shape at(const Shape&s,TopAbs_ShapeEnum t,int k){
+    if(k>=0)for(TopExp_Explorer i(s,t);i.More();i.Next())if(k--==0)return i.Current();
+    throw runtime_error("选中的面或边已改变，请重新选取");
+}
+static TopoDS_Compound compound(const vector<Shape>&v){
+    BRep_Builder b;TopoDS_Compound c;b.MakeCompound(c);for(auto&s:v)b.Add(c,s);return c;
+}
+static Bnd_Box boxOf(const Shape&s){Bnd_Box b;BRepBndLib::AddOptimal(s,b,false,false);need(!b.IsVoid(),"几何为空");return b;}
+static Shape move(const Shape&s,V v){gp_Trsf t;t.SetTranslation(v);return BRepBuilderAPI_Transform(s,t,false).Shape();}
+static Shape rotate(const Shape&s,P c,gp_Dir a,double d){if(abs(d)<1.e-9)return s;gp_Trsf t;t.SetRotation(gp_Ax1(c,a),d);return BRepBuilderAPI_Transform(s,t,false).Shape();}
+static Shape clean(const Shape&s){
+    ShapeUpgrade_UnifySameDomain u(s,true,true,false);u.Build();return u.Shape();
+}
+static Shape booleanOp(const Shape&a,const Shape&b,string type){
+    need(countOf(a,TopAbs_SOLID)>0&&countOf(b,TopAbs_SOLID)>0,"布尔运算需要两个实体");
+    Shape o;
+    if(type=="union")o=BRepAlgoAPI_Fuse(a,b).Shape();
+    else if(type=="common")o=BRepAlgoAPI_Common(a,b).Shape();
+    else o=BRepAlgoAPI_Cut(a,b).Shape();
+    need(!o.IsNull()&&countOf(o,TopAbs_SOLID)>0,"没有剩余实体，请调整位置或深度");
+    if(type=="cut")need(vol(o)+.00000001<vol(a),"刀具没有切到选中实体，请检查平面、方向和位置");
+    return clean(o);
+}
+struct Plane{
+    P o;V u,v,n;
+    Plane(D f){
+        D p=f[@"p"];int ax=val(p,@"axis");o=P(val(p,@"x"),val(p,@"y"),val(p,@"z"));
+        u=ax==2?V(0,1,0):V(1,0,0);v=ax==0?V(0,1,0):V(0,0,1);
+        if([f[@"basis"] count]==9){
+            NSArray*b=f[@"basis"];
+            o=point([b subarrayWithRange:NSMakeRange(0,3)]).Translated(V(o.X(),o.Y(),o.Z()));
+            u=V(point([b subarrayWithRange:NSMakeRange(3,3)]).XYZ());v=V(point([b subarrayWithRange:NSMakeRange(6,3)]).XYZ());
+        }
+        n=u.Crossed(v);need(n.Magnitude()>.001,"无效草图基准");n.Normalize();u.Normalize();v=n.Crossed(u);o=o.Translated(val(p,@"du")*u+val(p,@"dv")*v);
+    }
+    P pt(double a,double b,double z=0)const{return o.Translated(a*u+b*v+z*n);}
+};
+static TopoDS_Wire circle(P c,V n,double r){
+    need(r>.0002,"半径必须大于零");
+    return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(c,n),r)).Edge()).Wire();
+}
+static TopoDS_Wire polygon(vector<P>ps,bool close){
+    BRepBuilderAPI_MakePolygon b;for(auto&p:ps)b.Add(p);if(close)b.Close();need(b.IsDone(),"无效轮廓");return b.Wire();
+}
+static TopoDS_Wire pathOf(Plane pl,NSArray*path,int mode,bool close){
+    vector<P> ps;
+    for(NSArray*t in path){
+        need(t.count>=2,"缺少轮廓坐标");P a=pl.pt([t[0] doubleValue],[t[1] doubleValue],t.count>2?[t[2] doubleValue]:0);
+        if(ps.empty()||ps.back().Distance(a)>1e-6)ps.push_back(a);
+    }
+    if(ps.size()>1&&ps.back().Distance(ps[0])<1.e-6)ps.pop_back();
+    need(ps.size()>=(close?3:2),"请补充不同的草图点");
+    if(mode==1&&ps.size()>2){
+        Handle(TColgp_HArray1OfPnt) a=new TColgp_HArray1OfPnt(1,int(ps.size()));
+        for(int i=1;i<=int(ps.size());i++)a->SetValue(i,ps[i-1]);
+        GeomAPI_Interpolate cr(a,close,1e-7);cr.Perform();need(cr.IsDone(),"样条插值失败");
+        return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(cr.Curve()).Edge()).Wire();
+    }
+    if(mode==2){
+        need(ps.size()==3,"圆弧需要起点、弧上点、终点");GC_MakeArcOfCircle a(ps[0],ps[1],ps[2]);need(a.IsDone(),"圆弧三点不可共线");
+        BRepBuilderAPI_MakeWire w;w.Add(BRepBuilderAPI_MakeEdge(a.Value()).Edge());
+        if(close)w.Add(BRepBuilderAPI_MakeEdge(ps[2],ps[0]).Edge());return w.Wire();
+    }
+    return polygon(ps,close);
+}
+static TopoDS_Wire profile(Plane pl,D f){
+    D p=f[@"p"];int type=val(p,@"profile");
+    if(type>=3)return pathOf(pl,f[@"points"],type-3,true);
+    if(type==1)return circle(pl.o,pl.n,pos(p,@"d",20)/2);
+    double a=pos(p,@"w",60)/2,b=pos(p,@"h",40)/2;
+    if(type==2){
+        auto e=gp_Elips(gp_Ax2(pl.o,pl.n,(a>=b?pl.u:pl.v)),max(a,b),min(a,b));
+        return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(e).Edge()).Wire();
+    }
+    return polygon({pl.pt(-a,-b),pl.pt(a,-b),pl.pt(a,b),pl.pt(-a,b)},true);
+}
+static Shape sheet(Plane pl,D p){
+    double l=pos(p,@"w",50),w=pos(p,@"h",35),t=pos(p,@"t",1.5),r=pos(p,@"r",2),fl=pos(p,@"leg",18);
+    double a=pos(p,@"angle",90)*M_PI/180, k=val(p,@"k",.4);
+    need(a<M_PI-.00001&&k>=0&&k<=1,"折弯角须小于 180°，K 系数应在 0 到 1 之间");
+    int bends=val(p,@"bends",1)>1?2:1;double len=l+bends*(fl+a*(r+k*t));
+    if(val(p,@"flat")&&bends==1)pl.o=pl.o.Translated((len-l)*.5*pl.u);
+    if(val(p,@"flat"))return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon({pl.pt(-len/2,-w/2),pl.pt(len/2,-w/2),pl.pt(len/2,w/2),pl.pt(-len/2,w/2)},true)).Face(),t*pl.n).Shape();
+    BRepBuilderAPI_MakeWire wr;
+    auto line=[&](P x,P y){wr.Add(BRepBuilderAPI_MakeEdge(x,y).Edge());};
+    auto arc=[&](P x,P y,P z){wr.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(x,y,z).Value()).Edge());};
+    auto q=[&](double hand,double rad,double phi,double add){return pl.pt(hand*(l/2+rad*sin(phi)+add*cos(phi)),-w/2,r+t-rad*cos(phi)+add*sin(phi));};
+    line(q(-1,r+t,0,0),q(1,r+t,0,0));
+    auto bend=[&](int s){
+        double R=s>0?r+t:r,S=s>0?r:r+t;
+        arc(q(s,R,0,0),q(s,R,a/2,0),q(s,R,a,0));line(q(s,R,a,0),q(s,R,a,fl));
+        line(q(s,R,a,fl),q(s,S,a,fl));line(q(s,S,a,fl),q(s,S,a,0));
+        arc(q(s,S,a,0),q(s,S,a/2,0),q(s,S,0,0));
+    };
+    bend(1);line(q(1,r,0,0),q(-1,r,0,0));
+    if(bends==2)bend(-1);else line(q(-1,r,0,0),q(-1,r+t,0,0));
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wr.Wire()).Face(),w*pl.v).Shape();
+}
+static bool valid(const Shape&);
+#include "Fold.hpp"
+static Shape makeShape(NSString *kind,D f){
+    string type=str(kind);D p=f[@"p"];Plane pl(f);
+    double depth=val(p,@"depth",5);
+    if(type=="sphere")return BRepPrimAPI_MakeSphere(pl.o,pos(p,@"d",20)/2).Shape();
+    if(type=="sheet")return sheet(pl,p);
+    if(type=="strip")return foldedStrip(pl,f);
+    if(type=="loft"){
+        BRepOffsetAPI_ThruSections b(val(p,@"solid",1)!=0,val(p,@"ruled")!=0,1e-6);
+        b.CheckCompatibility(true);double last=-1.e15;int count=0;
+        for(NSArray*a in f[@"points"]){
+            need(a.count>=5,"放样截面数据不完整");double z=[a[0] doubleValue],x=[a[1] doubleValue],y=[a[2] doubleValue];
+            double w=[a[3] doubleValue],h=[a[4] doubleValue];
+            need(z>last&&w>0&&h>0,"放样高度应递增，截面长宽需为正");last=z;
+            Plane sec=pl;sec.o=pl.pt(x,y,z);
+            int form=a.count>5?[a[5] intValue]:2;
+            if(form==0)b.AddWire(profile(sec,@{@"p":@{@"w":@(w),@"h":@(h)}}));
+            else if(abs(w-h)<.000001)b.AddWire(circle(sec.o,sec.n,w/2));
+            else b.AddWire(profile(sec,@{@"p":@{@"profile":@2,@"w":@(w),@"h":@(h)}}));
+            count++;
+        }
+        need(count>=2,"放样需至少两个截面");b.Build();need(b.IsDone(),"截面无法放样");return b.Shape();
+    }
+    if(type=="sweep"||type=="curve"){
+        TopoDS_Wire w=pathOf(pl,f[@"points"],val(p,@"spline",1),false);
+        if(type=="curve")return w;
+        BRepAdaptor_Curve curve(TopoDS::Edge(at(w,TopAbs_EDGE,0)));P a;V tangent;curve.D1(curve.FirstParameter(),a,tangent);
+        auto sec=circle(a,tangent,pos(p,@"d",4)/2);
+        Shape prof=val(p,@"solid",1)?Shape(BRepBuilderAPI_MakeFace(sec).Face()):Shape(sec);
+        return BRepOffsetAPI_MakePipe(w,prof).Shape();
+    }
+    if(type=="hole"){
+        double r=pos(p,@"d",4)/2;
+        auto cutter=[&](P a){
+            V n=val(p,@"reverse")?pl.n:-pl.n;
+            bool through=val(p,@"through",1);
+            P st=a.Translated((through?-50000.:-.01)*n);
+            Shape tool=BRepPrimAPI_MakeCylinder(gp_Ax2(st,n),r,through?100000.:pos(p,@"depth",5)+.01).Shape();
+            double R=val(p,@"head")/2;
+            if(R>r){
+                gp_Ax2 ax(a.Translated(-.01*n),n);
+                Shape cb=val(p,@"cone")? BRepPrimAPI_MakeCone(ax,R+.01,r,R-r+.01).Shape():BRepPrimAPI_MakeCylinder(ax,R,pos(p,@"recess",2)+.01).Shape();
+                tool=BRepAlgoAPI_Fuse(tool,cb).Shape();
+            }
+            return tool;
+        };
+        if(val(p,@"four")){
+            vector<Shape> tools;
+            for(int i:{-1,1})for(int j:{-1,1})tools.push_back(cutter(pl.pt(i*pos(p,@"px",37)/2,j*pos(p,@"py",17)/2)));
+            return compound(tools);
+        }
+        return cutter(pl.o);
+    }
+    Shape wire=profile(pl,f);
+    NSArray *loops=f[@"contours"];
+    Shape face;
+    if(loops.count){
+        need(loops.count<=100,"单草图最多支持 101 个闭合轮廓");
+        vector<Shape> wires{wire};
+        for(D loop in loops){
+            Plane frame(loop);
+            need(frame.n.IsEqual(pl.n,1e-7,1e-7) && abs(V(pl.o,frame.o).Dot(pl.n))<1e-6,"轮廓必须在同一平面上");
+            auto next=profile(frame,loop);
+            for(auto &other:wires){
+                BRepExtrema_DistShapeShape gap(other,next);
+                need(gap.IsDone() && gap.Value()>1e-6,"轮廓相交或相切，请分开绘制");
+            }
+            wires.push_back(next);
+        }
+        wire=compound(wires);
+        // Disjoint boundaries form a containment forest. Use one common plane
+        // to normalize winding. Even depths are filled, odd depths are holes.
+        const gp_Pln support(pl.o,pl.n);
+        vector<TopoDS_Face> regions;
+        vector<double> sizes;
+        for(auto &item:wires){
+            auto region=BRepBuilderAPI_MakeFace(support,TopoDS::Wire(item),true).Face();
+            need(valid(region),"无效的闭合轮廓");
+            regions.push_back(region);
+            sizes.push_back(area(region));
+        }
+        int n=int(wires.size());
+        vector<int> parent(n,-1);
+        for(int i=0;i<n;i++){
+            P sample=BRep_Tool::Pnt(TopoDS::Vertex(at(wires[i],TopAbs_VERTEX,0)));
+            for(int j=0;j<n;j++){
+                if(sizes[j]<=sizes[i] || (parent[i]!=-1 && sizes[parent[i]]<=sizes[j]))continue;
+                BRepClass_FaceClassifier test(regions[j],sample,1e-7);
+                if(test.State()==TopAbs_IN)parent[i]=j;
+            }
+        }
+        vector<Shape> filled;
+        for(int i=0;i<n;i++){
+            int depth=0;
+            for(int j=parent[i];j>=0;j=parent[j])++depth;
+            if(depth%2)continue;
+            BRepBuilderAPI_MakeFace builder(regions[i]);
+            for(int j=0;j<n;j++)if(parent[j]==i){
+                auto hole=TopoDS::Wire(at(regions[j],TopAbs_WIRE,0));
+                hole.Reverse();builder.Add(hole);
+            }
+            filled.push_back(builder.Face());
+        }
+        need(!filled.empty(),"无法识别草图轮廓");
+        face=filled.size()==1?filled[0]:Shape(compound(filled));
+    }else face=BRepBuilderAPI_MakeFace(TopoDS::Wire(wire)).Face();
+    need(BRepCheck_Analyzer(face).IsValid(),"轮廓自交或未闭合");
+    if(type=="sketch")return wire;
+    if(type=="revolve"){
+        double a=pos(p,@"angle",360)*M_PI/180;need(a<=M_PI*2+1e-10,"旋转角超过一周");
+        Shape v=val(p,@"solid",1)?face:wire;
+        return BRepPrimAPI_MakeRevol(v,gp_Ax1(pl.pt(val(p,@"pivot"),0),pl.v),a,true).Shape();
+    }
+    need(abs(depth)>.0001,"拉伸长度不能为零");
+    if(val(p,@"midplane")){
+        Shape seed=type=="surface"?Shape(wire):Shape(face);
+        return BRepPrimAPI_MakePrism(move(seed,-0.5*depth*pl.n),depth*pl.n).Shape();
+    }
+    if(type=="surface")return BRepPrimAPI_MakePrism(wire,depth*pl.n).Shape();
+    if(type=="cut"&&val(p,@"through",1))return BRepPrimAPI_MakePrism(move(face,-50000.*pl.n),100000.*pl.n).Shape();
+    return BRepPrimAPI_MakePrism(face,depth*pl.n).Shape();
+}
+
+struct Item{Shape s;string name;string color;};
+using Model=map<string,Item>;
+static Item get(const Model&m,const string&key){
+    auto it=m.find(key);need(it!=m.end(),"请先在视图中选中目标实体，或恢复上游特征");return it->second;
+}
+static TopTools_IndexedMapOfShape allEdges(const Shape&s){
+    TopTools_IndexedMapOfShape es;TopExp::MapShapes(s,TopAbs_EDGE,es);return es;
+}
+static Shape edgeOf(const Shape&s,int k){
+    auto es=allEdges(s);need(k>=1&&k<=es.Extent(),"请在边附近单击选择一条边");return es(k);
+}
+static vector<P> samples(const TopoDS_Edge&e){
+    vector<P> a;if(BRep_Tool::Degenerated(e))return a;BRepAdaptor_Curve c(e);
+    if(c.GetType()==GeomAbs_Line){a.push_back(c.Value(c.FirstParameter()));a.push_back(c.Value(c.LastParameter()));return a;}
+    try{GCPnts_TangentialDeflection g(c,.13,.025,4);for(int i=1;i<=g.NbPoints();i++)a.push_back(g.Value(i));}catch(...){}
+    return a;
+}
+static Shape adjust(Shape s,NSString*what,D f){
+    D p=f[@"p"];string kind=str(what);Plane pl(f);
+    if(kind=="push"||kind=="resize"){
+        auto face=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"face",-1)));
+        BRepAdaptor_Surface a(face);
+        need(countOf(s,TopAbs_SOLID)>0,"直接改面需要一个实体");
+        if(kind=="push"){
+            need(a.GetType()==GeomAbs_Plane,"请在三维模型上选择一个平面");
+            V n(a.Plane().Axis().Direction());if(face.Orientation()==TopAbs_REVERSED)n.Reverse();
+            double h=val(p,@"distance",1);need(abs(h)>.00001,"偏移量不能为零");
+            Shape ext=BRepPrimAPI_MakePrism(face,h*n,true).Shape();
+            return booleanOp(s,ext,h>0?"union":"cut");
+        }
+        need(a.GetType()==GeomAbs_Cylinder,"请在完整圆柱形孔壁或外壁上选取");
+        double u0,u1,v0,v1;BRepTools::UVBounds(face,u0,u1,v0,v1);
+        need(abs(u1-u0-2*M_PI)<1.e-4,"只支持完整圆柱面。分割面建议重新打孔。");
+        gp_Cylinder c=a.Cylinder();V n(c.Axis().Direction());
+        P base=c.Location().Translated(n*v0);
+        double radius=c.Radius(),r=pos(p,@"d")/2.0;
+        need(abs(r-radius)>1.e-5,"请输入新的直径");
+        gp_Ax2 ax(base,n);
+        Shape hi=BRepPrimAPI_MakeCylinder(ax,max(radius,r),v1-v0).Shape();
+        Shape lo=BRepPrimAPI_MakeCylinder(ax,min(radius,r),v1-v0).Shape();
+        Shape ring=BRepAlgoAPI_Cut(hi,lo).Shape();
+        bool inner=face.Orientation()==TopAbs_REVERSED;
+        return booleanOp(s,ring,(r>radius)==inner?"cut":"union");
+    }
+    if(kind=="move"){
+        Bnd_Box b=boxOf(s);P c=b.CornerMin().Translated(.5*V(b.CornerMin(),b.CornerMax()));
+        for(auto kv:{make_pair(@"rx",gp::DX()),make_pair(@"ry",gp::DY()),make_pair(@"rz",gp::DZ())})
+            s=rotate(s,c,kv.second,val(p,kv.first)*M_PI/180.);
+        return move(s,V(pl.o.XYZ()));
+    }
+    if(kind=="mirror"){gp_Trsf t;t.SetMirror(gp_Ax2(pl.o,pl.n));return BRepBuilderAPI_Transform(s,t,true).Shape();}
+    if(kind=="offset"){
+        BRepOffsetAPI_MakeOffsetShape o;o.PerformByJoin(s,val(p,@"t",1.),1e-5);need(o.IsDone(),"曲面偏移失败");return o.Shape();
+    }
+    if(kind=="shell"){
+        TopTools_ListOfShape list;list.Append(at(s,TopAbs_FACE,val(p,@"face",-1)));
+        BRepOffsetAPI_MakeThickSolid tool;tool.MakeThickSolidByJoin(s,list,-pos(p,@"t"),1e-4);
+        need(tool.IsDone(),"抽壳失败，请减小厚度");return tool.Shape();
+    }
+    if(kind=="section"){
+        BRepAlgoAPI_Section tool(s,gp_Pln(pl.o,pl.n),false);tool.Approximation(true);tool.Build();need(tool.IsDone()&&countOf(tool.Shape(),TopAbs_EDGE)>0,"剖切面没有穿过模型");return tool.Shape();
+    }
+    auto es=allEdges(s);vector<TopoDS_Edge> selected;int selector=val(p,@"edges");
+    if(selector==0){selected.push_back(TopoDS::Edge(edgeOf(s,val(p,@"edge"))));}
+    else if(selector==2){
+        for(TopExp_Explorer j(at(s,TopAbs_FACE,val(p,@"face",-1)),TopAbs_EDGE);j.More();j.Next())selected.push_back(TopoDS::Edge(j.Current()));
+    }else for(int j=1;j<=es.Extent();j++){
+        auto e=TopoDS::Edge(es(j));
+        if(selector==1){
+            BRepAdaptor_Curve c(e);
+            if(c.GetType()!=GeomAbs_Line||!c.Line().Direction().IsParallel(pl.n,1.e-5))continue;
+        }
+        selected.push_back(e);
+    }
+    need(!selected.empty(),"没有匹配的边");double r=pos(p,@"r",1);
+    if(kind=="fillet"){
+        BRepFilletAPI_MakeFillet a(s);for(auto&e:selected)a.Add(r,e);a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return a.Shape();
+    }
+    BRepFilletAPI_MakeChamfer a(s);for(auto&e:selected)a.Add(r,e);a.Build();need(a.IsDone(),"倒角失败，请减小尺寸或改选边");return a.Shape();
+}
+static Shape mate(const Shape&sh,const Shape&ref,D p){
+    auto f1=TopoDS::Face(at(sh,TopAbs_FACE,val(p,@"face",-1))),f2=TopoDS::Face(at(ref,TopAbs_FACE,val(p,@"ref",-1)));
+    BRepAdaptor_Surface a(f1),b(f2);gp_Dir u,v;P o,r;bool cyl=false;
+    if(a.GetType()==GeomAbs_Plane&&b.GetType()==GeomAbs_Plane){
+        u=a.Plane().Axis().Direction();v=b.Plane().Axis().Direction();o=a.Plane().Location();r=b.Plane().Location();
+        if(f1.Orientation()==TopAbs_REVERSED)u.Reverse();if(f2.Orientation()==TopAbs_REVERSED)v.Reverse();
+    }else if(a.GetType()==GeomAbs_Cylinder&&b.GetType()==GeomAbs_Cylinder){
+        cyl=true;u=a.Cylinder().Axis().Direction();v=b.Cylinder().Axis().Direction();
+        o=a.Cylinder().Location();r=b.Cylinder().Location();
+    }else throw runtime_error("配合需两个平面或两个圆柱面");
+    gp_Dir target=cyl?(u.Dot(v)<0?v.Reversed():v):v.Reversed();if(val(p,@"flip"))target.Reverse();
+    if(!cyl){
+        GProp_GProps cg;BRepGProp::SurfaceProperties(f1,cg);o=cg.CentreOfMass();
+    }
+    Shape out=sh;
+    if(!u.IsEqual(target,1e-7)){
+        V axis=V(u).Crossed(V(target));
+        if(axis.Magnitude()<1e-7)axis=V(u).Crossed(abs(u.X())<.8?V(1,0,0):V(0,1,0));
+        out=rotate(sh,o,axis,u.Angle(target));
+    }
+    V dr(o,r);double along=dr.Dot(V(v));double gap=val(p,@"gap");
+    return move(out,cyl?dr-along*V(v)+gap*V(v):(along+gap)*V(v));
+}
+static Shape readCAD(NSString *file){
+    const char*path=file.fileSystemRepresentation;
+    NSString *ext=file.pathExtension.lowercaseString;Shape s;
+    if([ext isEqual:@"brep"]){
+        BRep_Builder bb;need(BRepTools::Read(s,path,bb),"BREP 读取失败");
+    }else if([ext hasPrefix:@"ig"]){
+        IGESControl_Reader in;need(in.ReadFile(path)==IFSelect_RetDone,"IGES 读取失败");in.TransferRoots();s=in.OneShape();
+    }else{
+        STEPControl_Reader in;need(in.ReadFile(path)==IFSelect_RetDone,"STEP 读取失败，检查格式与文件完整性");
+        in.TransferRoots();s=in.OneShape();
+    }
+    need(!s.IsNull(),"导入文件中没有实体");return s;
+}
+static bool valid(const Shape&s){return !s.IsNull()&&BRepCheck_Analyzer(s).IsValid();}
+static void build(Model&m,D f){
+    string key=str(f[@"id"]),kind=str(f[@"kind"]),a=str(f[@"target"]),b=str(f[@"other"]);
+    D p=f[@"p"];if([f[@"skip"] boolValue])return;
+    auto put=[&](string id,Shape s,string name,string c){need(!s.IsNull(),"运算没有返回实体");m[id]={s,name,c};};
+    string title=str(f[@"name"]),col=str(f[@"color"]);
+    if(kind=="import"){
+        Shape all=readCAD(f[@"file"]);int j=0;const char*palette[]={"5A879F","71B3A3","DF9B51","95A6B8","49747C","8498BC","B87054"};
+        // Keep separately selectable solids and all surface / curve components.
+        for(auto typ:{TopAbs_SOLID,TopAbs_SHELL,TopAbs_FACE,TopAbs_WIRE,TopAbs_EDGE}){
+            TopAbs_ShapeEnum skip=typ==TopAbs_SOLID?TopAbs_SHAPE:TopAbs_ShapeEnum(int(typ)-1);
+            for(TopExp_Explorer e(all,typ,skip);e.More();e.Next()){
+                string c=palette[(j/3)%7];
+                string id=j?key+"_"+to_string(j):key;
+                put(id,e.Current(),title+" · "+to_string(j+1),c);++j;
+                need(j<=15000,"单次导入限制为 15000 个体");
+            }
+        }
+        need(j>0,"未读到曲面或实体");return;
+    }
+    if(kind=="delete"){get(m,a);m.erase(a);return;}
+    if(kind=="paint"){Item old=get(m,a);put(a,old.s,old.name,col);return;}
+    if(kind=="linear"||kind=="radial"){
+        Item old=get(m,a);Plane pl(f);int n=val(p,@"count",4);need(n>=2&&n<=300,"阵列数量为 2 到 300");
+        int ny=kind=="linear"?val(p,@"rows",1):1;need(ny>=1&&ny*n<=400,"阵列实例不能超过 400");
+        for(int y=0;y<ny;y++)for(int x=0;x<n;x++){
+            if(!x&&!y)continue;
+            double span=val(p,@"angle",360)*M_PI/180.;
+            Shape v=kind=="linear"?move(old.s,x*V(val(p,@"dx",30),val(p,@"dy"),val(p,@"dz"))+y*pl.v*val(p,@"pitch",25)):
+                rotate(old.s,pl.o,pl.n,span*x/(abs(span-2*M_PI)<.0001?n:n-1));
+            put(key+"_"+to_string(y*n+x),v,title+" · "+to_string(y*n+x+1),old.color);
+        }
+        return;
+    }
+    Shape out;bool replace=false;
+    if(kind=="mate"){out=mate(get(m,a).s,get(m,b).s,p);replace=true;}
+    else if(kind=="boolean"){
+        need(a!=b,"请选择两个不同的实体");
+        int op=val(p,@"op");out=booleanOp(get(m,a).s,get(m,b).s,op==0?"union":op==1?"cut":"common");m.erase(b);replace=true;
+    }else if(kind=="push"||kind=="resize"||kind=="move"||kind=="mirror"||kind=="offset"||kind=="shell"||kind=="section"||kind=="fillet"||kind=="chamfer"){
+        out=adjust(get(m,a).s,f[@"kind"],f);
+        replace=kind!="section"&&!(kind=="mirror"||val(p,@"copy"));
+    }else{
+        out=makeShape(f[@"kind"],f);
+        bool subtract=kind=="cut"||kind=="hole"||val(p,@"subtract");
+        if(subtract||val(p,@"merge")){
+            out=booleanOp(get(m,a).s,out,subtract?"cut":"union");replace=true;
+        }
+    }
+    need(valid(out),"几何无效，请检查相交、曲率和特征尺寸");
+    if(replace){Item old=get(m,a);put(a,out,old.name,old.color);}else put(key,out,title,col);
+}
+struct Vertex{float x,y,z;Vertex(P p):x(p.X()),y(p.Y()),z(p.Z()){}};
+static NSData* stream(const vector<Vertex>&v){return [NSData dataWithBytes:v.data() length:v.size()*sizeof(Vertex)];}
+static D tessellate(const Shape&s){
+    Bnd_Box bb=boxOf(s);
+    BRepMesh_IncrementalMesh mesh(s,.045,false,.24,false);
+    vector<Vertex> tri,norm,edge;NSMutableArray*ends=[NSMutableArray array];
+    for(TopExp_Explorer ex(s,TopAbs_FACE);ex.More();ex.Next()){
+        auto f=TopoDS::Face(ex.Current());TopLoc_Location l;auto t=BRep_Tool::Triangulation(f,l);
+        if(!t.IsNull()){
+            if(!t->HasNormals())t->ComputeNormals();
+            const auto&xf=l.Transformation();bool rev=f.Orientation()==TopAbs_REVERSED;
+            for(int j=1;j<=t->NbTriangles();j++){
+                int a,b,c;t->Triangle(j).Get(a,b,c);if(rev)swap(b,c);
+                for(int k:{a,b,c}){
+                    tri.emplace_back(t->Node(k).Transformed(xf));
+                    auto n=t->Normal(k).Transformed(xf);if(rev)n.Reverse();
+                    norm.emplace_back(P(n.XYZ()));
+                }
+            }
+        }
+        [ends addObject:@(tri.size()/3)];
+    }
+    auto es=allEdges(s);
+    for(int i=1;i<=es.Extent();i++){
+        auto pts=samples(TopoDS::Edge(es(i)));
+        for(size_t j=1;j<pts.size();j++){edge.emplace_back(pts[j-1]);edge.emplace_back(pts[j]);}
+    }
+    return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,@"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
+}
+static D details(const Shape&s,int face,P p){
+    NSMutableDictionary*d=[NSMutableDictionary dictionary];d[@"volume"]=@(vol(s));d[@"area"]=@(area(s));
+    if(face<0)return d;
+    auto f=TopoDS::Face(at(s,TopAbs_FACE,face));BRepAdaptor_Surface a(f);
+    if(a.GetType()==GeomAbs_Plane){
+        gp_Dir n=a.Plane().Axis().Direction();if(f.Orientation()==TopAbs_REVERSED)n.Reverse();
+        V guide=abs(n.X())<.93?V(1,0,0):V(0,1,0);
+        V v=V(n).Crossed(guide).Normalized();V u=v.Crossed(V(n));
+        GProp_GProps cg;BRepGProp::SurfaceProperties(f,cg);P q=cg.CentreOfMass();
+        NSMutableArray *ax=[vec(q) mutableCopy];[ax addObjectsFromArray:dir(u)];[ax addObjectsFromArray:dir(v)];
+        d[@"basis"]=ax;d[@"type"]=@"平面";
+    }else if(a.GetType()==GeomAbs_Cylinder){
+        d[@"diameter"]=@(a.Cylinder().Radius()*2);d[@"type"]=@"圆柱面";
+    }else if(a.GetType()==GeomAbs_Sphere){
+        d[@"diameter"]=@(a.Sphere().Radius()*2);d[@"type"]=@"球面";
+    }else d[@"type"]=@"曲面";
+    d[@"faceArea"]=@(area(f));
+    auto es=allEdges(s);double best=1e100;int pick=0;
+    for(TopExp_Explorer e(f,TopAbs_EDGE);e.More();e.Next()){
+        if(BRep_Tool::Degenerated(TopoDS::Edge(e.Current())))continue;
+        BRepExtrema_DistShapeShape b(BRepBuilderAPI_MakeVertex(p).Vertex(),e.Current());
+        if(b.IsDone()&&b.Value()<best){pick=es.FindIndex(e.Current());best=b.Value();}
+    }
+    if(pick){
+        d[@"edge"]=@(pick);auto e=TopoDS::Edge(es(pick));GProp_GProps g;BRepGProp::LinearProperties(e,g);d[@"length"]=@(g.Mass());
+        vector<Vertex>edge;auto pts=samples(e);
+        for(size_t i=1;i<pts.size();i++){edge.emplace_back(pts[i-1]);edge.emplace_back(pts[i]);}
+        d[@"edgeData"]=stream(edge);
+    }
+    return d;
+}
+
+// Orthographic hidden-line extraction. Drawing curves are sampled for display and PDF only.
+static NSArray* projections(const Shape&s){
+    NSMutableArray *views=[NSMutableArray array];
+    for(int i=0;i<3;i++){
+        Handle(HLRBRep_Algo) algo=new HLRBRep_Algo();
+        algo->Add(s);
+        gp_Ax2 ax(P(0,0,0),i==0?gp::DZ():i==1?gp_Dir(0,-1,0):gp::DX(),i==2?gp::DY():gp::DX());
+        algo->Projector(HLRAlgo_Projector(ax));algo->Update();algo->Hide();HLRBRep_HLRToShape hl(algo);
+        NSMutableArray *paths=[NSMutableArray array];int pass=0;
+        for(auto q:{hl.VCompound(),hl.OutLineVCompound(),hl.HCompound(),hl.OutLineHCompound()}){
+            if(!q.IsNull()){
+                BRepLib::BuildCurves3d(q);
+                for(TopExp_Explorer j(q,TopAbs_EDGE);j.More();j.Next()){
+                    auto e=TopoDS::Edge(j.Current());if(BRep_Tool::Degenerated(e))continue;
+                    BRepAdaptor_Curve curve(e);
+                    NSMutableArray*pts=[NSMutableArray arrayWithObject:@(pass>1?1:0)];
+                    if(curve.GetType()==GeomAbs_Circle&&abs(curve.LastParameter()-curve.FirstParameter()-M_PI*2)<1.e-6){
+                        auto c=curve.Circle();[pts addObjectsFromArray:@[@(c.Location().X()),@(c.Location().Y()),@(c.Radius())]];
+                    }else for(auto a:samples(e)){[pts addObject:@(a.X())];[pts addObject:@(a.Y())];}
+                    if(pts.count>=4)[paths addObject:pts];
+                }
+            }
+            pass++;
+        }
+        [views addObject:paths];
+    }
+    return views;
+}
+static Shape united(const Model&m,NSArray *keys){
+    vector<Shape> group;for(NSString*k in keys)group.push_back(get(m,str(k)).s);need(!group.empty(),"没有可导出的可见几何");
+    return group.size()==1?group[0]:compound(group);
+}
+#include "Exchange.hpp"
+static D writeOut(const Model&m,D args){
+    NSString *file=args[@"file"],*type=args[@"format"];NSArray *keys=args[@"keys"];Shape body=united(m,keys);
+    if([type isEqual:@"drawing"]){
+        need(countOf(body,TopAbs_FACE)<3500,"工程图请先选择单件或少量实体");
+        return @{@"views":projections(body)};
+    }
+    if([type isEqual:@"native"])return exchangeParts(m,args);
+    if([type isEqual:@"stl"]){
+        BRepMesh_IncrementalMesh mesh(body,.035,false,.17,false);StlAPI_Writer w;w.ASCIIMode()=false;need(w.Write(body,file.fileSystemRepresentation),"STL 导出失败");
+    }else if([type isEqual:@"brep"]){
+        need(BRepTools::Write(body,file.fileSystemRepresentation),"BREP 导出失败");
+    }else if([type isEqual:@"iges"]){
+        IGESControl_Writer w("MM",0);w.AddShape(body);need(w.Write(file.fileSystemRepresentation),"IGES 导出失败");
+    }else {
+        int count=exportChecked(m,keys,args[@"name"],file,[type isEqual:@"assembly"]);
+        return @{@"ok":@YES,@"verified":@(count)};
+    }
+    return @{@"ok":@YES};
+}
+// D2Q9 isothermal BGK, lattice units. Periodic outer sides, Zou-He velocity inlet,
+// copied downstream populations at outlet, link bounce-back at stationary solids.
+static D flow(const Shape&body,D args){
+    int nx=276,ny=132,N=nx*ny,loops=clamp(int(val(args,@"steps",1000)),100,6000);
+    double re=val(args,@"re",30);need(re>=2&&re<=100,"雷诺数范围 2 至 100");
+    auto bb=boxOf(body);auto a=bb.CornerMin(),b=bb.CornerMax();
+    int plane=int(val(args,@"plane",0));int ix=plane==2?1:0,iy=plane==0?1:2,iz=3-ix-iy;
+    double size=max(b.Coord(ix+1)-a.Coord(ix+1),b.Coord(iy+1)-a.Coord(iy+1));need(size>1e-5,"截面太小");
+    double mid[3];for(int k=0;k<3;k++)mid[k]=.5*(a.Coord(k+1)+b.Coord(k+1));
+    mid[iz]+=(val(args,@"fraction",.5)-.5)*(b.Coord(iz+1)-a.Coord(iz+1));
+    double dx=size/34.;vector<uint8_t> is(N,0);int occupied=0;
+    need(countOf(body,TopAbs_SOLID)>0&&countOf(body,TopAbs_FACE)<1800,"截面分析请选取单个封闭实体");
+    BRepClass3d_SolidClassifier cls(body);
+    for(int y=ny/2-18;y<=ny/2+18;y++)for(int x=55;x<=91;x++){
+        double xyz[3]={mid[0],mid[1],mid[2]};
+        xyz[ix]+=(x-73+.5)*dx;xyz[iy]+=(y-ny/2+.5)*dx;
+        cls.Perform(P(xyz[0],xyz[1],xyz[2]),1e-7);
+        if(cls.State()==TopAbs_IN||cls.State()==TopAbs_ON){is[x+y*nx]=1;occupied++;}
+    }
+    need(occupied>4,"该平面未穿过有效实体，请改截面或位置");
+    const int qx[]={0,1,0,-1,0,1,-1,-1,1},qy[]={0,0,1,0,-1,1,1,-1,-1},opp[]={0,3,4,1,2,7,8,5,6};
+    const float w[]={4.f/9,1.f/9,1.f/9,1.f/9,1.f/9,1.f/36,1.f/36,1.f/36,1.f/36};
+    const float u0=.045,omega=1./(.5+3*u0*34./re);vector<float> f(N*9),g(N*9),speed(N);
+    vector<int> next(N*9);
+    for(int i=0;i<N;i++)for(int k=0;k<9;k++){
+        int x=i%nx+qx[k],y=(i/nx+qy[k]+ny)%ny;int j=(x+nx)%nx+y*nx;
+        next[9*i+k]=is[j]?9*i+opp[k]:9*j+k;
+        float dot=qx[k]*u0;f[i*9+k]=w[k]*(1+3*dot+4.5*dot*dot-1.5*u0*u0);
+    }
+    double change=0,peak=0;
+    for(int it=0;it<loops;it++){
+        double diff=0,norm=0;peak=0;
+        for(int i=0;i<N;i++){
+            if(is[i]){speed[i]=-1;continue;}
+            auto z=&f[i*9];float rho=z[0]+z[1]+z[2]+z[3]+z[4]+z[5]+z[6]+z[7]+z[8];
+            float u=(z[1]-z[3]+z[5]-z[6]-z[7]+z[8])/rho,v=(z[2]-z[4]+z[5]+z[6]-z[7]-z[8])/rho;
+            float vv=u*u+v*v;
+            if(!(rho>.6f&&rho<1.4f&&vv<.25f))throw runtime_error("流场发散，请降低 Re 或调整截面");
+            if(it%50==0||it==loops-1){
+                float cur=sqrtf(vv)/u0;diff+=abs(cur-speed[i]);norm+=cur;speed[i]=cur;peak=max(peak,double(cur));
+            }
+            for(int k=0;k<9;k++){
+                float dot=qx[k]*u+qy[k]*v,eq=rho*w[k]*(1+3*dot+4.5f*dot*dot-1.5f*vv);
+                g[next[i*9+k]]=z[k]+omega*(eq-z[k]);
+            }
+        }
+        for(int y=0;y<ny;y++){
+            float* r=&g[y*nx*9];float rho=(r[0]+r[2]+r[4]+2*(r[3]+r[6]+r[7]))/(1-u0);
+            r[1]=r[3]+rho*u0*2/3;r[5]=r[7]+.5f*(r[4]-r[2])+rho*u0/6;r[8]=r[6]+.5f*(r[2]-r[4])+rho*u0/6;
+            float* e=&g[(nx-1+y*nx)*9];for(int k:{3,6,7})e[k]=e[k-9];
+        }
+        if(norm>0)change=diff/norm;
+        swap(f,g);
+    }
+    vector<unsigned char> pix(N*4);
+    int stops[][3]={{25,38,76},{29,76,158},{11,156,175},{95,197,157},{247,211,111},{237,103,64}};
+    for(int i=0;i<N;i++){
+        auto c=&pix[((ny-1-i/nx)*nx+i%nx)*4];double a=clamp(2.65*speed[i],0.,4.999);int k=int(a);
+        for(int j=0;j<3;j++)c[j]=is[i]?247:stops[k][j]+(a-k)*(stops[k+1][j]-stops[k][j]);c[3]=255;
+    }
+    return @{@"pixels":[NSData dataWithBytes:pix.data() length:pix.size()],@"speed":[NSData dataWithBytes:speed.data() length:speed.size()*4],@"width":@(nx),@"height":@(ny),@"peak":@(peak),@"delta":@(change),@"cell":@(dx),@"occupied":@(occupied)};
+}
+#include "Constraints.hpp"
+#include "VolumeFlow.hpp"
+@implementation AxisKernel {
+    Model _current;
+    std::atomic_bool _stopFlow;
+    vector<string> _keys;
+    vector<Model> _steps;
+    map<string,pair<Shape,NSDictionary*>> _mesh;
+}
+- (void)cancelFlow {_stopFlow.store(true);}
+- (NSDictionary<NSString*,id>*)request:(NSDictionary<NSString*,id>*)args {
+    @autoreleasepool {
+        try{
+            NSString* action=args[@"action"];
+            if([action isEqual:@"sketch"])return solve::sketch(args);
+            // Tessellate the tool alone. Never touch the committed shape or rebuild cache.
+            if([action isEqual:@"preview"]){
+                D f=args[@"feature"];
+                Shape shape=makeShape(f[@"kind"],f);
+                need(valid(shape),"请检查预览尺寸");
+                return @{@"mesh":tessellate(shape)};
+            }
+            if([action isEqual:@"build"]){
+                NSArray*fs=args[@"features"];
+                vector<string> k;vector<Model> steps;size_t i=0;
+                bool same=true;
+                for(D f in fs){
+                    NSData*js=[NSJSONSerialization dataWithJSONObject:f options:NSJSONWritingSortedKeys error:nullptr];
+                    need(js!=nil,"特征参数无效");string code((const char*)js.bytes,js.length);k.push_back(code);
+                    same=same&&i<_keys.size()&&_keys[i]==code;
+                    if(same)steps.push_back(_steps[i]);else{
+                        Model m=i?steps.back():Model{};
+                        if(![f[@"kind"] isEqual:@"mate"])build(m,f);
+                        steps.push_back(std::move(m));
+                    }i++;
+                }
+                NSMutableArray* bodies=[NSMutableArray array];
+                map<string,pair<Shape,NSDictionary*>> next;
+                Model adjusted=i?steps.back():Model{};
+                D report=solve::assembly(adjusted,fs);
+                if(i)for(auto &[id,entry]:adjusted){
+                    auto old=_mesh.find(id);
+                    D surf=(old!=_mesh.end()&&old->second.first.IsSame(entry.s))?old->second.second:tessellate(entry.s);
+                    next[id]={entry.s,surf};
+                    [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
+                }
+                _steps.swap(steps);_keys.swap(k);_mesh.swap(next);_current.swap(adjusted);
+                return @{@"bodies":bodies,@"mates":report};
+            }
+            need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
+            if([action isEqual:@"export"])return writeOut(m,args);
+            if([action isEqual:@"mass"]){
+                double volume=0,surface=0;
+                gp_XYZ moment(0,0,0);
+                for(NSString *key in args[@"keys"]){
+                    auto shape=get(m,str(key)).s;
+                    for(TopExp_Explorer ex(shape,TopAbs_SOLID);ex.More();ex.Next()){
+                        GProp_GProps props;
+                        BRepGProp::VolumeProperties(ex.Current(),props,1e-6,true);
+                        double v=abs(props.Mass());
+                        volume+=v;
+                        surface+=area(ex.Current());
+                        moment+=props.CentreOfMass().XYZ()*v;
+                    }
+                }
+                need(volume>1e-9,"请选择具有体积的实体");
+                return @{@"volume":@(volume),@"area":@(surface),@"center":vec(P(moment/volume))};
+            }
+            auto a=get(m,str(args[@"id"])).s;
+            if([action isEqual:@"info"])return details(a,val(args,@"face",-1),point(args[@"point"]));
+            if([action isEqual:@"flow3"]){_stopFlow.store(false);return volumeFlow(a,args,_stopFlow);}
+            if([action isEqual:@"flow"])return flow(a,args);
+            auto b=get(m,str(args[@"other"])).s;
+            if([action isEqual:@"measure"]){
+                int x=val(args,@"face",-1),y=val(args,@"ref",-1);
+                if(x>=0)a=at(a,TopAbs_FACE,x);if(y>=0)b=at(b,TopAbs_FACE,y);
+                BRepExtrema_DistShapeShape dist(a,b);need(dist.IsDone(),"不能确定最小距离");
+                NSMutableDictionary *info=[@{@"distance":@(dist.Value()),@"a":vec(dist.PointOnShape1(1)),@"b":vec(dist.PointOnShape2(1))} mutableCopy];
+                if(x>=0&&y>=0){
+                    BRepAdaptor_Surface f(TopoDS::Face(a)),g(TopoDS::Face(b));
+                    if(f.GetType()==GeomAbs_Cylinder&&g.GetType()==GeomAbs_Cylinder)
+                        info[@"axisDistance"]=@(gp_Lin(f.Cylinder().Axis()).Distance(gp_Lin(g.Cylinder().Axis())));
+                    if(f.GetType()==GeomAbs_Plane&&g.GetType()==GeomAbs_Plane){
+                        double angle=f.Plane().Axis().Direction().Angle(g.Plane().Axis().Direction())*180/M_PI;
+                        info[@"angle"]=@(min(angle,180-angle));
+                    }
+                }
+                return info;
+            }
+            if([action isEqual:@"collision"]){
+                need(countOf(a,TopAbs_SOLID)&&countOf(b,TopAbs_SOLID),"请选择两个实体");
+                BRepAlgoAPI_Common overlap(a,b);need(overlap.IsDone(),"干涉计算失败");
+                return @{@"volume":@(vol(overlap.Shape()))};
+            }
+            throw runtime_error("未知指令");
+        }catch(const Standard_Failure&e){return @{@"error":ns(e.GetMessageString()?e.GetMessageString():"OCCT error")};}
+        catch(const exception&e){return @{@"error":ns(e.what())};}catch(...){return @{@"error":@"内核未完成操作"};}
+    }
+}
+@end

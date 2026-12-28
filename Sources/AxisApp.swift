@@ -1,0 +1,104 @@
+import UniformTypeIdentifiers
+import SwiftUI
+import AppKit
+
+struct QuickEdit:View {
+    @ObservedObject var s:Studio
+    @Binding var op:Feature
+    var body:some View{
+        VStack(spacing:7){
+            Text(op.name+"   /   mm").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
+            if op.constrained,let rel=op.relations{
+                ForEach(Array(rel.enumerated().filter{[3,4,5,9,14,15].contains($0.element.type)}),id:\.element.id){i,r in
+                    Scalar(title:r.description,value:Binding(get:{op.relations?.first(where:{$0.id==r.id})?.goal ?? 0},set:{v in if op.relations?.indices.contains(i)==true{op.relations?[i].goal=v;s.sketchFreedom=nil}}))
+                }
+                Button("求解标注"){s.solveDraft()}
+            }
+            if op.dims.isEmpty && !op.constrained{Text("在完整属性中编辑控制点").font(.callout)}
+            ForEach(op.dims.filter{op.sketchID==nil || !profileKeys.contains($0)},id:\.self){key in
+                Scalar(title:dimNames[key] ?? key,value:Binding(get:{op.p[key] ?? 0},set:{op.p[key]=$0}))
+            }
+        }.padding(14)
+    }
+}
+struct Workspace:View{
+    @ObservedObject var s:Studio
+    var body:some View{
+        LayoutBody(s:s).disabled(s.busy).foregroundStyle(ink).frame(minWidth:920,minHeight:638).tint(teal).preferredColorScheme(.light)
+        .navigationTitle(s.basename+(s.dirty ? " *":"")+" — AxisCAD")
+        .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}})){
+            if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="new"{NewDocument(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}else{DrawingPanel(s:s)}
+        }
+        .onDrop(of:[UTType.fileURL.identifier],isTargeted:nil){providers in
+            guard let item=providers.first else{return false}
+            item.loadDataRepresentation(forTypeIdentifier:UTType.fileURL.identifier){data,_ in
+                if let data,let u=URL(dataRepresentation:data,relativeTo:nil){DispatchQueue.main.async{s.open(u)}}
+            };return true
+        }
+    }
+}
+final class AppDelegate:NSObject,NSApplicationDelegate{
+    weak var s:Studio?
+    var monitor:Any?
+    var pending:URL?
+    func bind(_ studio:Studio){
+        if s != nil{return}
+        s=studio
+        monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] e in
+            guard let s=self?.s,let w=NSApp.keyWindow,w===NSApp.mainWindow,
+                  e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
+            return s.handleKey(e,window:w) ? nil:e
+        }
+        if let file=pending{studio.open(file);pending=nil}else{
+            #if AXIS_TEST
+            if ProcessInfo.processInfo.environment["AXIS_SMOKE"] != nil {studio.openSample(0)}
+            else {studio.newDocument(false)}
+            #else
+            studio.newDocument(false)
+            #endif
+        }
+        #if AXIS_TEST
+        if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{smoke(studio,folder:folder)}
+        #endif
+    }
+    func application(_ application:NSApplication,open urls:[URL]){
+        if let url=urls.first{if let s{s.open(url)}else{pending=url}}
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
+        guard let s else{return .terminateNow}
+        if s.busy{return .terminateCancel}
+        if s.canDiscard(){try? FileManager.default.removeItem(at:s.temp);return .terminateNow}
+        return .terminateCancel
+    }
+}
+@main struct AxisApp:App{
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject var studio=Studio()
+    @AppStorage("AxisDirectD") var directD=false
+    var body:some Scene{
+        Window("AxisCAD",id:"workspace"){
+            Workspace(s:studio).onAppear{delegate.bind(studio)}
+        }.defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
+        .commands{
+            CommandGroup(replacing:.newItem){
+                Button("新建…"){studio.panel="new"}.keyboardShortcut("n")
+                Button("打开项目或模型…"){studio.open()}.keyboardShortcut("o")
+                Button("插入零件…"){studio.open(append:true)}.keyboardShortcut("i")
+            }
+            CommandGroup(replacing:.saveItem){
+                Button("保存项目"){studio.save()}.keyboardShortcut("s")
+                Button("另存为…"){studio.save(asCopy:true)}.keyboardShortcut("s",modifiers:[.command,.shift])
+            }
+            CommandGroup(replacing:.undoRedo){
+                Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(studio.sketching ? studio.sketchUndo.isEmpty:studio.history.isEmpty)
+                Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(studio.sketching ? studio.sketchRedo.isEmpty:studio.future.isEmpty)
+            }
+            CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}}}
+            CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
+                Button("线框叠加"){studio.drawEdges.toggle()}
+                Button("爆炸 / 还原"){studio.trigger("explode")}}
+            CommandGroup(replacing:.help){Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}
+        }
+    }
+}

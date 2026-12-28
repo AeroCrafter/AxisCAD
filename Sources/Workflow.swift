@@ -1,0 +1,286 @@
+import AppKit
+import SwiftUI
+import SceneKit
+
+enum ReferencePlane: Int, CaseIterable, Identifiable {
+    case front = 1, top = 0, right = 2
+    var id: Int { rawValue }
+    var title: String { ["上视基准面","前视基准面","右视基准面"][rawValue] }
+    var normal: SIMD3<Double> { [SIMD3(0,0,1), SIMD3(0,-1,0), SIMD3(1,0,0)][rawValue] }
+}
+
+let sketchTools = ["rect":0,"centerRect":0,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5]
+let profileCommands = ["pad","cut","revolve","surface"]
+let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center"]
+
+extension Feature {
+    var planeTitle:String {
+        if !basis.isEmpty { return "所选平面" }
+        return ReferencePlane(rawValue:Int(p["axis"] ?? 0))?.title ?? "基准面"
+    }
+    mutating func useSketch(_ sketch:Feature) {
+        for key in profileKeys { p[key]=sketch.p[key] }
+        contours=sketch.contours
+        points=sketch.points
+        relations=sketch.relations
+        basis=sketch.basis
+        sketchID=sketch.id
+    }
+}
+
+extension Project {
+    // Only earlier, enabled sketches can drive a feature. Save resolved values with
+    // the feature as well, so older project readers still see its last dimensions.
+    mutating func resolveSketch(at index:Int) throws {
+        try features[index].validateContours()
+        if let source=features[index].sketchID {
+            guard features[index].kind != "sketch",
+                  let sketch=features[..<index].first(where:{$0.id==source && $0.kind=="sketch" && !$0.skip}) else {
+                throw StatusError("缺少驱动草图或草图已被压缩，未更改模型。")
+            }
+            features[index].useSketch(sketch)
+        } else {
+            _=try features[index].solveSketch()
+        }
+    }
+    var absorbed:Set<String> { Set(features.compactMap{$0.skip ? nil:$0.sketchID}) }
+}
+
+extension Studio {
+    var hasCommand:Bool { draft != nil || choosingPlane }
+    var planeName:String { draft?.planeTitle ?? selectedPlane?.title ?? "" }
+    var activeFeature:Feature? { doc.features.first{$0.id==selectedFeature} }
+    var selectedSketch:Feature? { activeFeature.flatMap{$0.kind=="sketch" && !$0.skip ? $0:nil} }
+    var selectedBodies:Set<String> {
+        boxIDs.union([focus?.id,second?.id].compactMap{$0})
+    }
+    var visibleSketches:[Piece]{
+        let hidden=doc.absorbed.union(doc.hidden)
+        return outlines.filter{(!hidden.contains($0.id) || $0.id==selectedFeature) && solo.isEmpty}
+    }
+    func newDocument(_ assembly:Bool) {
+        guard canDiscard() else{return}
+        rebuild(Project(assembly:assembly),mode:3,fit:true){
+            self.url=nil
+            self.name=assembly ? "装配体1":"零件1"
+            self.tab=assembly ? 3:0
+            self.show(assembly ? "插入零部件以开始装配":"选择基准面或绘制草图")
+        }
+    }
+    func selectFeature(_ feature:Feature) {
+        guard !hasCommand else{return}
+        clearSelection()
+        if feature.kind != "sketch", !feature.skip {
+            if parts.contains(where:{$0.id==feature.id}){select(Pick(id:feature.id))}
+            else if parts.contains(where:{$0.id==feature.target}){select(Pick(id:feature.target))}
+        }
+        selectedFeature=feature.id
+        show(feature.name + "    " + feature.summary)
+    }
+    func choosePlane(_ plane:ReferencePlane) {
+        guard !busy,draft==nil else{return}
+        clearSelection()
+        selectedPlane=plane
+        if choosingPlane { beginSketch() }
+        else { show(plane.title+" 已选中") }
+    }
+    func startProfile(_ command:String,toolID:String?=nil) {
+        if ["cut","revolveCut"].contains(command) && parts.isEmpty { notice("请先建立需要切除的实体。");return }
+        if let feature=selectedSketch {
+            if command=="sketch" {editSketch(feature);if let toolID{chooseTool(toolID)}}
+            else {makeProfileFeature(command,from:feature)}
+            return
+        }
+        if focus?.face ?? -1 >= 0 && info["basis"]==nil {notice("请选择平面或基准面。");return}
+        pendingFeature=command=="sketch" ? nil:command
+        pendingTool=toolID
+        if selectedPlane != nil || info["basis"] != nil {beginSketch()}
+        else {
+            choosingPlane=true
+            treeVisible=true
+            manager=0
+            show("请选择基准面或模型上的平面。")
+        }
+    }
+    func beginSketch() {
+        guard selectedPlane != nil || info["basis"] != nil else{return}
+        let axis=Double(selectedPlane?.rawValue ?? 0)
+        let id=focus?.id ?? (parts.count==1 ? parts[0].id:"")
+        var f=Feature("sketch",nextName("草图"),["axis":axis,"x":0,"y":0,"z":0,"w":45,"h":28,"d":20,"profile":0],id)
+        f.basis=info["basis"] as? [Double] ?? []
+        choosingPlane=false
+        draft=f
+        editing=nil
+        sketching=true
+        sketchBlank=true
+        sketchTool=""
+        sketchZoom=1
+        quick=false
+        tab=6
+        manager=1
+        treeVisible=true
+        selectedFeature=nil
+        show("选择草图工具并绘制轮廓。")
+        if let pendingTool {chooseTool(pendingTool)}
+        pendingTool=nil
+    }
+    func nextName(_ stem:String)->String {
+        var i=1
+        let names=Set(doc.features.map(\.name))
+        while names.contains(stem+String(i)){i+=1}
+        return stem+String(i)
+    }
+    func chooseTool(_ id:String) {
+        guard let mode=sketchTools[id] else{return}
+        if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
+        if draft==nil {startProfile("sketch",toolID:id);return}
+        guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
+        if !sketchBlank && !sketchTool.isEmpty && sketchTool==id && mode>=3{return}
+        if !sketchBlank {
+            guard checkSketch(),let solved=draft else{return}
+            f=solved
+            rememberSketch()
+            var contours=f.contours ?? []
+            contours.append(SketchContour(f))
+            f.contours=contours
+            f.setPlaneOrigin()
+        }
+        f.points=[]
+        f.relations=nil
+        sketchFreedom=nil
+        sketchBlank=true
+        f.p["profile"]=Double(mode)
+        f.p["center"]=id=="centerRect" ? 1:0
+        draft=f
+        sketchTool=id
+        smartDimension=false
+        sketchAnchor=nil
+        quick=false
+        show(mode>=3 ? "单击放置点，拖动调整。":"单击起点和终点，或按住左键拖动。")
+    }
+    func rememberSketch(){
+        guard let draft,sketching else{return}
+        if sketchUndo.last?.0 != draft || sketchUndo.last?.1 != sketchBlank{
+            sketchUndo.append((draft,sketchBlank))
+            if sketchUndo.count>60 {sketchUndo.removeFirst()}
+        }
+        sketchRedo=[]
+    }
+    func undoSketch(_ redo:Bool) {
+        guard let draft,let item=redo ? sketchRedo.popLast():sketchUndo.popLast() else{return}
+        if redo {sketchUndo.append((draft,sketchBlank))} else {sketchRedo.append((draft,sketchBlank))}
+        self.draft=item.0
+        sketchBlank=item.1
+        sketchAnchor=nil
+        sketchFreedom=nil
+        sketchTool=""
+    }
+    func editSketch(_ f:Feature) {
+        guard !busy,!hasCommand,f.isProfile else{return}
+        let source=doc.features.first{$0.id==f.sketchID} ?? f
+        edit(source)
+        sketching=true
+        sketchBlank=false
+        sketchTool=""
+        tab=6
+        sketchZoom=1
+        show("编辑草图 · "+source.planeTitle)
+    }
+    func checkSketch()->Bool {
+        if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
+        guard var f=draft, !sketchBlank,sketchAnchor==nil else {notice("请完成草图轮廓。");return false}
+        do {
+            _=try f.solveSketch()
+            let mode=Int(f.p["profile"] ?? 0)
+            if mode>=3 && (f.points.count<3 || (mode==5 && f.points.count != 3)){throw StatusError("请完成封闭轮廓。")}
+            draft=f
+            return true
+        }catch{notice(error.localizedDescription);return false}
+    }
+    func makeProfileFeature(_ command:String,from sketch:Feature) {
+        let kind=command=="revolveCut" ? "revolve":command
+        let target=sketch.target.isEmpty ? (parts.count==1 ? parts[0].id:""):sketch.target
+        guard !["cut","revolveCut"].contains(command) || !target.isEmpty else{notice("在要切除的零件平面上绘制草图，或先选择该实体。");return}
+        let title=["pad":"凸台-拉伸","cut":"切除-拉伸","revolve":"旋转","surface":"曲面-拉伸"][kind] ?? kind
+        var f=Feature(kind,nextName(title),["depth":kind=="cut" ? -10:10,"angle":360,"solid":1,"pivot":-30,"through":kind=="cut" ? 1:0],target)
+        if command=="revolveCut"{f.p["subtract"]=1;f.name=nextName("旋转切除")}
+        f.useSketch(sketch)
+        if !doc.features.contains(where:{$0.id==sketch.id}) { stagedSketch=sketch }
+        if !target.isEmpty && kind=="pad" && !sketch.basis.isEmpty {f.p["merge"]=1}
+        editing=nil
+        pendingFeature=nil
+        sketching=false
+        choosingPlane=false
+        quick=false
+        tab=kind=="surface" ? 1:0
+        treeVisible=true
+        manager=1
+        draft=f
+        show(tool(kind).title+" · 输入尺寸并确认")
+    }
+    func finishSketch(_ kind:String?=nil) {
+        guard sketching,checkSketch(),let current=draft else{return}
+        if current.kind=="sketch",let action=kind ?? pendingFeature {
+            if editing != nil {
+                commitDraft { self.makeProfileFeature(action,from:current) }
+            }else{makeProfileFeature(action,from:current)}
+        }else if current.kind != "sketch" && editing==nil {
+            sketching=false;tab=0;quick=false;refreshPreview()
+        }else{
+            commitDraft {
+                if current.kind=="sketch" {self.selectedFeature=current.id}
+                self.tab=0
+            }
+        }
+    }
+    func resetCommand() {
+        if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
+        draft=nil
+        editing=nil
+        choosingPlane=false
+        pendingFeature=nil
+        pendingTool=nil
+        stagedSketch=nil
+        sketching=false
+        sketchBlank=false
+        sketchTool=""
+        smartDimension=false
+        sketchAnchor=nil
+        sketchUndo=[];sketchRedo=[]
+        sketchFreedom=nil
+        quick=false
+        manager=0
+        floatingBar=""
+        previewMesh=nil
+    }
+    func escapeCommand() {
+        if !floatingBar.isEmpty {floatingBar="";return}
+        if sketching && (smartDimension || !sketchTool.isEmpty) {
+            if sketchAnchor != nil {undoSketch(false)}
+            if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
+            smartDimension=false;sketchTool="";sketchAnchor=nil;show("选择草图实体");return
+        }
+        if hasCommand {cancel()}else{clearSelection();cancel()}
+    }
+    func refreshPreview() {
+        previewJob?.cancel()
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) else{previewMesh=nil;return}
+        var q=f
+        // A finite tool keeps the preview legible even for a through-all cut.
+        if q.kind=="cut" && q.p["through"]==1 {
+            q.p["through"]=0;q.p["midplane"]=1
+            q.p["depth"]=max(10,(visibleSize.max() ?? 0)*2.1)
+        }
+        let record=q.request("")
+        let job=DispatchWorkItem { [weak self] in
+            let r=AxisKernel().request(["action":"preview","feature":record])
+            DispatchQueue.main.async {
+                guard let self,self.draft==f,!self.sketching else{return}
+                self.previewMesh=r["mesh"] as? Dict
+                self.previewID += 1
+            }
+        }
+        previewJob=job
+        queue.asyncAfter(deadline:.now()+0.08,execute:job)
+    }
+}

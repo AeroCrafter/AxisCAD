@@ -1,0 +1,200 @@
+import SwiftUI
+import Cocoa
+
+struct Caption:View {
+    let t:String
+    init(_ t:String){self.t=t}
+    var body:some View{Text(t).font(.system(size:11.5,weight:.semibold)).foregroundStyle(infoGray).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)}
+}
+struct Inspector:View{
+    @ObservedObject var s:Studio
+    @Binding var f:Feature
+    @FocusState var field:Bool
+    func number(_ k:String)->Binding<Double>{Binding(get:{f.p[k] ?? 0},set:{v in f.p[k]=["count","rows"].contains(k) ? v.rounded():v})}
+    func param(_ k:String)->some View{
+        Scalar(title:k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
+    }
+    func check(_ k:String,_ label:String)->some View{
+        Toggle(label,isOn:Binding(get:{f.p[k]==1},set:{v in f.p[k]=v ? 1:0})).toggleStyle(.checkbox).font(.system(size:12))
+    }
+    func options(_ k:String,_ values:[String])->some View {
+        Picker("",selection:Binding<Int>(get:{Int(f.p[k] ?? 0)},set:{v in f.p[k]=Double(v)})){
+            ForEach(values.indices,id:\.self){i in Text(values[i]).tag(i)}
+        }.labelsHidden()
+    }
+    func cell(_ i:Int,_ j:Int)->Binding<Double>{
+        Binding(get:{f.points.indices.contains(i) && f.points[i].indices.contains(j) ? f.points[i][j]:0},set:{v in
+            if f.points.indices.contains(i) && f.points[i].indices.contains(j){f.points[i][j]=v}
+        })
+    }
+    @ViewBuilder var pointsEditor:some View{
+        let loft=f.kind=="loft"
+        Caption(loft ? "截面 · Z 高度 / 中心 U / 中心 V":"控制点 · U / V / 法向")
+        ForEach(f.points.indices,id:\.self){i in
+            VStack(spacing:4){
+                HStack(spacing:4){
+                    Text("\(i+1)").foregroundStyle(teal).monospacedDigit().frame(width:12)
+                    ForEach(0..<(loft ? 3:min(3,f.points[i].count)),id:\.self){j in Scalar(title:"",value:cell(i,j),small:true)}
+                    Button{if f.points.indices.contains(i){f.points.remove(at:i);f.relations=nil;s.sketchFreedom=nil}}label:{Image(systemName:"minus.circle")}.buttonStyle(.plain)
+                }
+                if loft{
+                    HStack(spacing:4){
+                        Button((f.points[i].last ?? 2)>0 ? "椭圆":"矩形"){
+                            if f.points[i].count>=6{f.points[i][5]=f.points[i][5]==0 ? 2:0}
+                        }.controlSize(.small)
+                        Scalar(title:"宽",value:cell(i,3),small:true)
+                        Scalar(title:"高",value:cell(i,4),small:true)
+                    }
+                }
+            }.padding(6).background(paper,in:RoundedRectangle(cornerRadius:6))
+        }
+        Button(loft ? "＋ 添加截面":"＋ 添加控制点"){
+            if loft{
+                var item=f.points.last ?? [0,0,0,25,25,2];item[0]+=18;f.points.append(item)
+            }else{f.points.append([(f.points.last?.first ?? -10)+10,0,0])}
+        }.controlSize(.small)
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:0){
+            HStack{CommandIcon(id:s.sketching ? "sketch":f.kind,size:19);Text(s.sketching ? "编辑草图":tool(f.kind+(f.p["subtract"]==1 ? "Cut":"")).title).font(.headline);Spacer()}.padding(9).background(barColor)
+            HStack{AcceptCancel(s:s);Spacer();Text(s.sketching ? f.planeTitle:"mm").font(.caption).foregroundStyle(.secondary)}.padding(.horizontal,9).frame(height:32)
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading,spacing:8){
+                    TextField("特征名",text:$f.name).textFieldStyle(.roundedBorder)
+                    if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
+                    if f.isProfile && s.sketching {
+                        Caption("草图实体")
+                        HStack(spacing:1){
+                            ForEach(["line","rect","centerRect","circle","ellipse","arc","spline"],id:\.self){id in
+                                Button{s.chooseTool(id)}label:{CommandIcon(id:id,size:20).frame(width:28,height:28)}
+                                    .buttonStyle(ToolButtonStyle(active:s.sketchTool==id)).help(tool(id).title)
+                            }
+                        }
+                        if !(f.contours ?? []).isEmpty{
+                            ContourList(s:s,f:f)
+                        }
+                    }else if f.isProfile{
+                        if let id=f.sketchID{
+                            let source=s.doc.features.first{$0.id==id} ?? s.stagedSketch
+                            Caption("所选轮廓")
+                            Text(source?.name ?? "草图").frame(maxWidth:.infinity,alignment:.leading).padding(6).background(selectionBlue).border(blueInk)
+                        }else{
+                            options("profile",["矩形","圆","椭圆","多边形","闭合样条","三点圆弧"])
+                            Button("编辑草图"){s.sketching=true;s.tab=6;s.previewMesh=nil}.controlSize(.small)
+                        }
+                        if ["pad","cut","surface"].contains(f.kind) {
+                            Caption("方向 1")
+                            HStack{
+                                Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{Image(systemName:"arrow.up.arrow.down")}.help("反向").disabled(f.p["through"]==1 || f.p["midplane"]==1)
+                                Picker("终止条件",selection:Binding(get:{f.p["through"]==1 ? 1:f.p["midplane"]==1 ? 2:0},set:{v in
+                                    f.p["through"]=v==1 ? 1:0;f.p["midplane"]=v==2 ? 1:0
+                                })){
+                                    Text("给定深度").tag(0)
+                                    if f.kind=="cut"{Text("完全贯穿").tag(1)}
+                                    Text("两侧对称").tag(2)
+                                }.labelsHidden()
+                            }
+                            if f.p["through"] != 1 {param("depth")}
+                        }
+                    }
+                    if f.kind=="curve" || f.kind=="sweep" {options("spline",["折线","插值样条","三点圆弧"])}
+                    if f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
+                    if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && (f.p["profile"] ?? 0)>=3){pointsEditor}
+                    if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
+                    if ["fillet","chamfer"].contains(f.kind){options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
+                    if f.kind=="strip"{StripPanel(f:$f)}
+                    if f.kind=="sheet" {
+                        Picker("折弯",selection:number("bends")){Text("L 型").tag(1.0);Text("U 型").tag(2.0)}.pickerStyle(.segmented)
+                        check("flat","展开状态")
+                        Text("展开  "+fmt(f.flatLength)+" mm\n折弯补偿  "+fmt(f.allowance)+" mm / 处").font(.system(size:12,design:.monospaced)).foregroundStyle(teal)
+                    }
+                    if f.kind=="mate"{
+                        options("mode",["平面贴合 / 圆柱同轴","平行","垂直","法向夹角","参考点间距"])
+                        if (f.p["mode"] ?? 0)==0{check("flip","反转初始方向")}
+                        check("pin","固定第二个零件")
+                        Text("默认固定首对的第二件。同轴时可滑动、旋转，偏距仅作初值。").font(.caption).foregroundStyle(infoGray)
+                    }
+                    if f.kind=="hole"{check("through","双向贯穿")}
+                    if f.kind=="hole"{check("four","四角对称孔");check("cone","90° 锥形沉头")}
+                    if f.kind=="loft"{check("ruled","直纹放样")}
+                    if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1{check("solid","封闭为实体")}
+                    if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
+                    if f.kind=="move"{check("copy","保留原件")}
+                    let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !(s.sketching && ["angle","pivot"].contains($0))}
+                    if !keys.isEmpty && !s.sketchBlank{
+                        Caption("驱动尺寸")
+                        ForEach(keys,id:\.self){param($0)}
+                    }
+                    if f.placed && f.sketchID==nil && !s.sketchBlank {
+                        Divider();Caption("位置与基准")
+                        if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
+                        else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
+                        else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
+                        ForEach(["x","y","z"],id:\.self){param($0)}
+                    }
+                    if f.kind=="hole"{Text("盲孔沿负法向，沉台从板顶起。").font(.caption).foregroundStyle(infoGray);check("reverse","反向开孔")}
+                    if ["pad","sphere","sheet","revolve","sweep","loft","paint"].contains(f.kind){
+                        Caption("外观")
+                        HStack(spacing:6){ForEach(palette,id:\.self){c in Button{f.color=c}label:{Circle().fill(Color(nsColor:rgb(c))).frame(width:19,height:19).overlay(Circle().stroke(.white,lineWidth:f.color==c ? 3:0).padding(2))}.buttonStyle(.plain)}}
+                    }
+                    if f.kind=="push"{Text("正值拉伸，负值切除。请复核邻面。").font(.caption).foregroundColor(infoGray)}
+                    if f.kind=="resize"{Text("仅改当前实体的完整圆柱面。").font(.caption).foregroundColor(infoGray)}
+                    if f.kind=="delete"{Text("移除所选实体，可撤销。").foregroundStyle(.secondary)}
+                }.padding(13)
+            }
+            Divider()
+            if !s.problem.isEmpty{Text(s.problem).foregroundColor(.orange).font(.caption).padding(9)}
+        }
+    }
+}
+struct Properties:View{
+    @ObservedObject var s:Studio
+    func item(_ label:String,_ value:String)->some View{
+        HStack{Text(label).foregroundColor(infoGray);Spacer();Text(value).monospacedDigit().textSelection(.enabled)}.font(.system(size:12))
+    }
+    var body:some View{
+        VStack(spacing:0){
+            HStack{Image(systemName:"slider.horizontal.3");Text("属性").font(.headline);Spacer();Text("mm").font(.caption).foregroundStyle(infoGray)}.padding(13)
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading,spacing:10){
+                    if let part=s.selection{
+                        Text(part.name).font(.headline).lineLimit(2)
+                        Text(part.dims+" mm").font(.callout.monospacedDigit()).foregroundColor(teal)
+                        if let k=s.info["type"] as? String {item("几何",k)}
+                        ForEach(["diameter","length","faceArea","area","volume"],id:\.self){k in
+                            if let val=s.info[k] as? Double{
+                                let labels=["diameter":"直径 Ø","length":"最近边长","faceArea":"选面 mm²","area":"表面积 mm²","volume":"体积 mm³"]
+                                item(labels[k] ?? k,fmt(val))
+                            }
+                        }
+                        if let p=s.second{Text("第二项  "+(s.parts.first{$0.id==p.id}?.name ?? "")).font(.caption).lineLimit(2)}
+                        if !s.measure.isEmpty{Text(s.measure).font(.system(size:12,weight:.medium)).foregroundStyle(teal).padding(9).frame(maxWidth:.infinity,alignment:.leading).background(teal.opacity(0.08),in:RoundedRectangle(cornerRadius:7)).textSelection(.enabled)}
+                        if !s.ribbonVisible{HStack{Button("快捷尺寸"){s.trigger("dim")};Button("测量"){s.trigger("measure")}}}
+                        Button("更改外观"){s.trigger("paint")}
+                        Divider()
+                    }
+                    if let stats=s.mateInfo["stats"] as? Dict{
+                        Caption("装配求解")
+                        item("参与对象 / 配合","\(s.mateInfo["bodies"] ?? 0) / \(s.mateInfo["mates"] ?? 0)")
+                        item("固定件","\(s.mateInfo["fixed"] ?? 0)")
+                        item("剩余自由度","\(stats["dof"] ?? 0)")
+                        item("最大残差",fmt(stats["residual"] as? Double ?? 0,7))
+                        Divider()
+                    }
+                    Caption("模型范围")
+                    ForEach(0..<3,id:\.self){i in item(["X","Y","Z"][i],fmt(s.visibleSize[i])+" mm")}
+                    item("显示 / 合计","\(s.showing.count) / \(s.parts.count)")
+                    Divider()
+                    Caption("特征尺寸")
+                    ForEach(Array(s.doc.features.suffix(8))){op in
+                        Button{ s.edit(op) }label:{
+                            HStack{Text(op.name).lineLimit(1);Spacer();Text(op.summary).monospacedDigit().foregroundStyle(teal).lineLimit(1)}
+                        }.buttonStyle(.plain).font(.system(size:12)).disabled(op.kind=="import")
+                    }
+                }.padding(14)
+            }
+        }
+    }
+}
