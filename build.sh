@@ -23,6 +23,7 @@ if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];th
     iconutil --convert icns "$R/AxisCAD.iconset" -o "$R/AxisCAD.icns"
 fi
 cp "$R/AxisCAD.icns" "$RES"
+cp Resources/NativeDepth.py "$RES/"
 cp Resources/{AssemblyReader,SWAppearance}.py "$RES/"
 if [ ! -f "$R/Kernel.o" ] || [ build.sh -nt "$R/Kernel.o" ] || [ -n "$(find Sources -name '*.hpp' -newer "$R/Kernel.o" -print -quit)" ] || [ Sources/Kernel.mm -nt "$R/Kernel.o" ] || [ Sources/Kernel.h -nt "$R/Kernel.o" ];then
     clang++ -std=c++17 -O2 -fobjc-arc -Wno-deprecated-declarations -mmacosx-version-min=14.0 -I"$R/headers" -c Sources/Kernel.mm -o "$R/Kernel.o"

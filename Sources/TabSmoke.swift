@@ -113,6 +113,68 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             }
         }
     }
+    if let path = env["AXIS_DEPTH_PROJECT"], let name = env["AXIS_DEPTH_PART"] {
+        let input = URL(fileURLWithPath:path)
+        let part = input.deletingLastPathComponent().appendingPathComponent(name)
+        let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let target = folder.appendingPathComponent(input.lastPathComponent)
+        let updated = folder.appendingPathComponent(name)
+        var originalCount = 0
+        var mates = [[String]]()
+        work.append { book.open([input]) }
+        work.append {
+            guard let n = book.current.native, let file = n.display?.file else {
+                preconditionFailure(book.current.native?.problem ?? "No assembly")
+            }
+            originalCount = file.items.count
+            mates = file.records ?? []
+            precondition(file.unplaced == 0 && !mates.isEmpty && file.editable?[part.path] != nil)
+            print("NATIVE assembly", originalCount, "parts", file.visible, "visible", mates.count, "mates", file.editable?.count ?? 0, "editable")
+            tabCapture(book.current,dir,"tree")
+            n.editableOnly = true
+        }
+        work.append {
+            tabCapture(book.current,dir,"editable")
+            let n = book.current.native!
+            n.isolated = n.display!.file.items.firstIndex(where: { $0.part == part.path })
+            precondition(n.isolated != nil)
+        }
+        work.append {
+            tabCapture(book.current,dir,"selected")
+            let n = book.current.native!
+            let depth = n.display!.file.editable![part.path]!
+            precondition(abs(depth.mm - 2) < 1e-6)
+            n.saveDepth(part, depth, mm: 2.5, to:folder)
+        }
+        work.append {
+            guard let n = book.current.native, n.source == target, let f = n.display?.file else {
+                preconditionFailure(book.current.native?.problem ?? "Missing saved assembly")
+            }
+            precondition(f.items.count == originalCount && f.records == mates && f.unplaced == 0)
+            precondition(f.editable?[updated.path]?.mm == 2.5)
+            let selected = f.items.indices.filter { f.items[$0].part == updated.path }
+            precondition(selected.count == 2)
+            for i in selected {
+                let box = n.display!.nodes[i].boundingBox
+                precondition(abs(box.max.z-box.min.z-2.5) < 0.001)
+            }
+            print("NATIVE verified both instances at 2.5 mm after reopening",target.path)
+            n.pane = 1
+        }
+        work.append {
+            tabCapture(book.current,dir,"mates")
+            book.open([updated])
+        }
+        work.append {
+            guard let n = book.current.native, let f = n.display?.file else {
+                preconditionFailure(book.current.native?.problem ?? "Missing saved part")
+            }
+            precondition(f.history?.last?.dimensions.first?.value == 0.0025)
+            precondition(f.editable?[updated.path]?.mm == 2.5)
+            tabCapture(book.current,dir,"feature")
+            print("NATIVE verified original sketch and D1")
+        }
+    }
     work.append{
         book.activate(initial)
         precondition(initial.dirty && initial.history.count==1 && initial.parts.count==1)

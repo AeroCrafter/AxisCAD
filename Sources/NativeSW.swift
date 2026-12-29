@@ -21,6 +21,9 @@ struct NativeSWFile: Decodable {
   }
   let sourceSHA256: String
   let items: [Item]
+  var editable: [String: NativeDepth]? = nil
+  var history: [SWFeatureRecord]? = nil
+  var structure: [SWTreeRow]? = nil
   var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
@@ -47,9 +50,14 @@ enum NativeSWEngine {
     ].first {
       FileManager.default.isExecutableFile(atPath: $0)
     }
-    let reading = arguments.first == "read"
+    let reader: String
+    switch arguments.first {
+    case "read": reader = "AssemblyReader"
+    case "depth": reader = "NativeDepth"
+    default: reader = "StepRelayNative"
+    }
     guard let python,
-      let script = Bundle.main.url(forResource: reading ? "AssemblyReader":"StepRelayNative", withExtension: reading ? "py":"pyz")
+      let script = Bundle.main.url(forResource: reader, withExtension: reader == "StepRelayNative" ? "pyz":"py")
     else {
       throw SWFailure("找不到本地读取器。请检查应用资源和 Python 3.11 或更新版本。")
     }
@@ -289,6 +297,8 @@ final class NativeDocument: ObservableObject {
   @Published var isolated: Int?
   @Published var showHidden = false
   @Published var pane = 0
+  @Published var editableOnly = false
+  @Published var expanded = Set<Int>()
   @Published var saved = false
   @Published var busy = false {didSet{owner?.objectWillChange.send()}}
   @Published var fields = [String: String]() {didSet{owner?.objectWillChange.send()}}
@@ -296,6 +306,7 @@ final class NativeDocument: ObservableObject {
   init(_ url: URL) {
     source=url
     exchange=Self.exchangeFile(url)
+    pane = kind == .part ? 1 : 0
   }
   static func exchangeFile(_ source:URL)->URL? {
     let parent=source.deletingLastPathComponent()
@@ -463,7 +474,7 @@ private struct SWInspector: View {
         VStack(spacing:12){
           Text("无法读取显示几何").font(.headline)
           Text(model.problem).frame(maxWidth:530).textSelection(.enabled)
-          Button(model.exchange==nil ? "选择配套 STEP…":"导入同名 STEP 实体"){model.importSolid()}
+          Button("查找引用…"){model.chooseLibrary()}
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
       }
     }
@@ -491,29 +502,37 @@ private struct SWInspector: View {
           Image(systemName: "viewfinder")
         }.help("还原视角和可见零件")
         Spacer()
-        if let part = selectedPart(display) {
-          Button("编辑实体副本…"){model.editSolid(part)}.disabled(model.busy)
+        if let part = selectedPart(display), let depth = display.file.editable?[part.path] {
+          Button("修改拉伸…"){model.editDepth(part, depth)}.disabled(model.busy)
         }
-        Button(model.exchange==nil ? "配套 STEP…":"导入同名 STEP"){model.importSolid()}
-          .help(model.exchange?.path ?? "选择 STEP 在新标签中建模")
+        Menu("转换") {
+          if let part = selectedPart(display) {
+            Button("经 STEP 转为独立实体副本…"){model.editSolid(part)}
+          }
+          Button(model.exchange==nil ? "打开配套 STEP…":"打开同名 STEP"){model.importSolid()}
+        }.fixedSize().disabled(model.busy)
         Button("另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
       }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
       Divider()
       HStack(spacing: 0) {
         VStack(spacing: 0) {
           Picker("检查器", selection: $model.pane) {
-            Text("零件").tag(0)
+            Text(isAssembly ? "装配树" : "零件").tag(0)
             Text(isAssembly ? "配合" : "特征").tag(1)
             Text("属性").tag(2)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
-          if model.pane == 1 {
+          if model.pane == 1, let history = display.file.history, !history.isEmpty {
+            SWFeatureList(model:model, history:history)
+          } else if model.pane == 1 {
             SWRecords(file:display.file,assembly:isAssembly)
           } else if model.pane == 2 {
             properties(display)
+          } else if let tree = display.file.structure, !tree.isEmpty {
+            SWComponentTree(model:model, file:display.file, rows:tree)
           } else {
             parts(display)
           }
-        }.frame(width: 272).background(.background)
+        }.frame(width: 288).background(.background)
         Divider()
         if model.original || display.nodes.isEmpty, let image = display.image {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
@@ -530,7 +549,7 @@ private struct SWInspector: View {
         } else if !model.status.isEmpty {
           Text(model.status)
         } else if display.nodes.isEmpty {
-          Text("仅有文件预览 · 选择配套 STEP 可导入实体").foregroundStyle(.orange)
+          Text("仅有文件预览 · 暂未读到可显示的三维数据").foregroundStyle(.orange)
         } else if model.original {
           Text("文件内嵌的 SOLIDWORKS 预览")
         } else {
@@ -602,7 +621,7 @@ private struct SWInspector: View {
               .contextMenu {
                 if isAssembly, let part=item.part {
                   Button("打开零件与特征"){model.owner?.book?.open([URL(fileURLWithPath:part)])}
-                  Button("编辑实体副本…"){model.editSolid(URL(fileURLWithPath:part))}.disabled(model.busy)
+                  Button("经 STEP 转为独立实体副本…"){model.editSolid(URL(fileURLWithPath:part))}.disabled(model.busy)
                 }
               }
           }

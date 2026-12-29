@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 ARCHIVE = Path(__file__).with_name("StepRelayNative.pyz")
 sys.path.insert(0, str(ARCHIVE.parent))
 sys.path.insert(0, str(ARCHIVE))
+from NativeDepth import annotate
 from SWAppearance import Textures, pack_display, saved_lights, strings
 from sldprt.assembly import IDENTITY, AssemblyError, compose, rigid_transform
 from sldprt.blocks import find_block, read_blocks
@@ -130,7 +131,8 @@ def inspect(source, output, library):
             if display:
                 info["lights"] = saved_lights(display.inflate())
             (output / "0.mesh").write_bytes(packed)
-            result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
+        annotate(source, info)
+        result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
         return
     tree = find_block(blocks, "swXmlContents/COMPINSTANCETREE")
     if not tree or find_block(blocks, "FaceTessellations/Directory"):
@@ -165,6 +167,12 @@ def inspect(source, output, library):
     info["missingTextures"] = textures.missing
     info["viewBasis"] = view_basis(blocks)
     info["records"] = relay["inspect_records"](source)
+    # Keep reference order, including suppressed references without meshes.
+    tree_rows = info["structure"] = []
+    subassemblies = {}
+    for candidate in source.parent.iterdir():
+        if candidate.suffix.casefold() == ".sldasm" and not candidate.is_symlink() and candidate.is_file():
+            subassemblies.setdefault(candidate.name.casefold(), []).append(str(candidate))
     display = DisplayLists(blocks, textures)
     cache = {}
     instances = 0
@@ -240,12 +248,15 @@ def inspect(source, output, library):
             instances += 1
             if instances > 30000:
                 raise ValueError("装配实例过多")
-            if ref.get("swSuppressed") == "YES":
-                info["suppressed"] += 1
-                continue
             child = ref.get("swModelRef")
             title = (ref.get("swName") or "零件") + "-" + (ref.get("swReferenceNumber") or "?")
             label = path + "/" + title if path else title
+            suppressed = ref.get("swSuppressed") == "YES"
+            row = dict(label=label, name=title, depth=len(stack), suppressed=suppressed, assembly=False)
+            tree_rows.append(row)
+            if suppressed:
+                info["suppressed"] += 1
+                continue
             try:
                 local, _ = rigid_transform(ref.get("swTransform"))
                 world = compose(local, parent)
@@ -258,11 +269,17 @@ def inspect(source, output, library):
                 skipped(label)
                 continue
             if file.get("swDocType") == "ASSEMBLY":
+                row["assembly"] = True
+                leaf = file.get("swPath", "").replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+                matches = subassemblies.get(leaf, [])
+                if len(matches) == 1:
+                    row["path"] = matches[0]
                 place(child, world, label, visible_off, stack | {model_id})
                 continue
             name = (file.get("swPath") or "").replace(chr(92), "/").rsplit("/", 1)[-1]
             part = component(name, models[child]) if name.lower().endswith(".sldprt") else None
             if part:
+                row["index"] = len(items)
                 items.append(dict(part, label=label, hidden=visible_off, placement=world))
             else:
                 skipped(name or label)
@@ -274,6 +291,7 @@ def inspect(source, output, library):
         raise ValueError("装配体没有可读的缓存，请指定引用零件目录。")
     if relay["sha"](source.read_bytes()) != info["sourceSHA256"]:
         raise ValueError("读取期间装配文件已改变，请重新打开。")
+    annotate(source, info)
     (output / "result.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
 
 
