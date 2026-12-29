@@ -126,7 +126,7 @@ final class SWDisplay {
       let front = SIMD3(b[2],b[5],b[8])
       viewUp = SCNVector3(up)
       let focus = SIMD3<Float>(center)
-      camera.simdPosition = focus + (front + 0.38*up) * Float(size*3)
+      camera.simdPosition = focus + front * Float(size*3)
       camera.look(at:center, up:viewUp, localFront:SCNVector3(0,0,-1))
     } else {
       camera.position = SCNVector3(
@@ -217,7 +217,6 @@ final class SWDisplay {
         let envelopeDelta=max(abs(lo.x-l.x),abs(lo.y-l.y),abs(lo.z-l.z),abs(hi.x-h.x),abs(hi.y-h.y),abs(hi.z-h.z))
         if envelopeDelta > 0.02 && item.texture != "carbonfiber.jpg" {
           variants[i]=(saved,alt)
-          node.geometry=alt
         }
       }
       node.name = item.title
@@ -299,7 +298,7 @@ final class NativeDocument: ObservableObject {
   @Published var pane = 0
   @Published var editableOnly = false
   @Published var expanded = Set<Int>()
-  @Published var saved = false
+  @Published var saved = true
   @Published var busy = false {didSet{owner?.objectWillChange.send()}}
   @Published var fields = [String: String]() {didSet{owner?.objectWillChange.send()}}
   var changes: [String: String] { fields.filter { display?.file.properties[$0.key] != $0.value } }
@@ -364,6 +363,7 @@ final class NativeDocument: ObservableObject {
           if self.display == nil { self.fields = data.file.properties }
           self.isolated=nil
           self.showHidden=false
+          self.saved=true
           self.original=data.nodes.isEmpty
           self.display = data
           #if !AXIS_TEST
@@ -496,6 +496,7 @@ private struct SWInspector: View {
           model.isolated = nil
           model.original = false
           model.showHidden = false
+          model.saved = true
           display.frameVisible()
           reset += 1
         } label: {
@@ -636,7 +637,7 @@ private struct SWInspector: View {
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
       }
       if !display.variants.isEmpty {
-        Toggle("使用装配缓存",isOn:$model.saved).help("切换外包尺寸有差异的关联零件，碳板保留装配状态。")
+        Toggle("使用装配缓存",isOn:$model.saved).help("默认使用装配保存时的几何。关闭可对比尺寸有差异的关联零件，碳板保持装配状态。")
           .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14).padding(.top,10)
       }
       if items.contains(where:{$0.hidden}){
