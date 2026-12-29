@@ -32,7 +32,7 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL)th
     var bounds=CGRect(x:0,y:0,width:842,height:595)
     let data=NSMutableData()
     guard let consumer=CGDataConsumer(data:data),let ctx=CGContext(consumer:consumer,mediaBox:&bounds,nil) else{throw StatusError("无法生成 PDF")}
-    ctx.beginPDFPage(nil);NSGraphicsContext.saveGraphicsState()
+    ctx.beginPDFPage(nil);ctx.setFillColor(NSColor.white.cgColor);ctx.fill(bounds);NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current=NSGraphicsContext(cgContext:ctx,flipped:false)
     let black=rgb("18374B"),accent=rgb("077D74")
     func text(_ s:String,_ x:Double,_ y:Double,_ size:Double=10,_ c:NSColor=rgb("26445B")){
@@ -130,17 +130,9 @@ extension Studio {
             do{try rows.write(to:dst,atomically:true,encoding:.utf8);show("已保存可见几何体清单")}catch{notice(error.localizedDescription)}
             return
         }
-        let keys=kind=="drawing" && focus != nil ? [focus!.id]:ps.map{$0.id}
-        if kind=="drawing"{
-            let size: [Double]
-            if let p=selection{size=zip(p.hi,p.lo).map{$0-$1}}else{size=visibleSize}
-            run(["action":"export","keys":keys,"format":kind],"计算三视图与隐藏线…"){[self] result in
-                panelData=result;panelData["dims"]=size;panel="drawing";show("工程图预览 · 外形尺寸")
-            }
-            return
-        }
-        if kind=="group"{panel="send";return}
-        if kind=="nativePart" || kind=="nativeAssembly"{native(kind=="nativeAssembly");return}
+        if kind=="drawing"{projectViews(wholeModel:false);return}
+        if kind=="group"{saveSolidWorks(configure:true);return}
+        let keys=ps.map{$0.id}
         let ext=kind=="assembly" ? "step":kind
         guard let dest=saveURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}
         let tempFile=temp.appendingPathComponent(UUID().uuidString+"."+ext)

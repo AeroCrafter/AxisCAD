@@ -25,11 +25,20 @@ struct QuickEdit:View {
 struct Workspace:View{
     @ObservedObject var s:Studio
     var body:some View{
-        LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).frame(minWidth:920,minHeight:638).tint(teal).preferredColorScheme(.light)
-        .navigationTitle(s.basename+(s.dirty ? " *":"")+" — AxisCAD")
-        .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}})){
-            if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="new"{NewDocument(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}else{DrawingPanel(s:s)}
+        Group {
+            if let file=s.drawingFile {
+                DrawingWorkspace(s:s,file:file).ignoresSafeArea(.container,edges:.top).disabled(s.busy)
+            } else {
+                LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).tint(teal)
+            }
+        }.frame(minWidth:920,minHeight:638).allowsHitTesting(s.chooser == nil).preferredColorScheme(.light)
+        .navigationTitle(s.atStart ? "AxisCAD" : s.basename+(s.dirty ? " *":"")+" — "+s.documentKind.rawValue+" · AxisCAD")
+        .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}}),onDismiss:{
+            let action=s.afterSheet;s.afterSheet=nil;action?()
+        }){
+            if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
         }
+        .background(OwnerWindow(studio:s))
         .onDrop(of:[UTType.fileURL.identifier],isTargeted:nil){providers in
             guard let item=providers.first else{return false}
             item.loadDataRepresentation(forTypeIdentifier:UTType.fileURL.identifier){data,_ in
@@ -46,7 +55,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         if s != nil{return}
         s=studio
         monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] e in
-            guard let s=self?.s,let w=NSApp.keyWindow,w===NSApp.mainWindow,
+            guard let s=self?.s,let w=NSApp.keyWindow,w===(s.ownerWindow ?? NSApp.mainWindow),
                   e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
             return s.handleKey(e,window:w) ? nil:e
         }
@@ -55,11 +64,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         if let file=pending {pending=nil;studio.open(file);return}
         #if AXIS_TEST
         if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
-            studio.openSample(0);smoke(studio,folder:folder);return
+            smoke(studio,folder:folder);return
         }
         #endif
-        if !UserDefaults.standard.bool(forKey:"AxisSkipWelcome"){studio.presentHome()}
-        studio.show("选择基准面或绘制草图")
+        studio.show("选择文档类型，或打开已有文件")
+        DispatchQueue.main.async {
+            if studio.atStart && !studio.busy {studio.chooseDocument()}
+        }
     }
     func application(_ application:NSApplication,open urls:[URL]){
         if let url=urls.first{if let s{s.open(url)}else{pending=url}}
@@ -68,6 +79,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
         guard let s else{return .terminateNow}
         if s.busy{return .terminateCancel}
+        if s.waiting != nil && !NSAlert.ask("仍在等待 SOLIDWORKS 写入","退出后请到共享目录取回结果。","退出"){return .terminateCancel}
         if s.canDiscard(){try? FileManager.default.removeItem(at:s.temp);return .terminateNow}
         return .terminateCancel
     }
@@ -88,19 +100,21 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         }.windowStyle(.hiddenTitleBar).defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
         .commands{
             CommandGroup(replacing:.newItem){
-                Button("新建…"){studio.panel="new"}.keyboardShortcut("n")
+                Button("新建…"){studio.chooseDocument()}.keyboardShortcut("n")
                 Button("打开项目或模型…"){studio.open()}.keyboardShortcut("o")
-                Button("插入零件…"){studio.open(append:true)}.keyboardShortcut("i")
+                Button("插入零部件…"){studio.open(append:true)}.keyboardShortcut("i").disabled(!studio.modeling)
             }
             CommandGroup(replacing:.saveItem){
-                Button("保存项目"){studio.save()}.keyboardShortcut("s")
-                Button("另存为…"){studio.save(asCopy:true)}.keyboardShortcut("s",modifiers:[.command,.shift])
+                Button(studio.drawingFile != nil ? "保存 PDF…" : "保存为 SOLIDWORKS…"){studio.save()}.keyboardShortcut("s").disabled(studio.atStart)
+                Button("另存为…"){studio.save(asCopy:true)}.keyboardShortcut("s",modifiers:[.command,.shift]).disabled(studio.atStart)
+                Button("存储可编辑工程副本…"){studio.archive(asCopy:true)}.disabled(!studio.modeling)
+                Button("SOLIDWORKS 写入设置…"){studio.trigger("group")}.disabled(!studio.modeling)
             }
             CommandGroup(replacing:.undoRedo){
-                Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(studio.sketching ? studio.sketchUndo.isEmpty:studio.history.isEmpty)
-                Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(studio.sketching ? studio.sketchRedo.isEmpty:studio.future.isEmpty)
+                Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(!studio.modeling || (studio.sketching ? studio.sketchUndo.isEmpty:studio.history.isEmpty))
+                Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!studio.modeling || (studio.sketching ? studio.sketchRedo.isEmpty:studio.future.isEmpty))
             }
-            CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}}}
+            CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling)}}
             CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}

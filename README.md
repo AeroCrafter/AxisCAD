@@ -1,18 +1,26 @@
 # AxisCAD for macOS
 
-A native mechanical CAD workbench for Apple silicon. Learn parametric modeling, inspect the geometry code, and contribute to familiar desktop CAD workflows. The current interface is in Simplified Chinese.
+A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneKit and Open CASCADE. Sketch a part, position components, apply a finish, and generate a three-view drawing. The interface is in Simplified Chinese.
 
-AxisCAD 是一款可在 Mac 本地运行的机械 CAD。你可以画草图、做特征、回改尺寸、装配零件和导出工程图。当前版本为 0.5.0，仍在开发中。
+**[Build on a Mac](#build-and-run--构建运行) · [Start contributing](CONTRIBUTING.md) · [Report a problem](https://github.com/AeroCrafter/AxisCAD/issues/new/choose) · [Windows writer](Bridge/README.md)**
 
-在右侧「设计库」打开 **圆角安装框**。展开「凸台-拉伸1」并双击「草图1」。选中中间的虚线，将宽度从 88 改为 100 mm。退出后，边框外宽应从 94 变为 106 mm，内宽应从 82 变为 94 mm。构造线只用于定位，双侧等距轮廓参与拉伸。
+## 0.7.0 · 从零件到装配体
 
-![Sketch fillet with four selected corners and virtual intersections in AxisCAD](Docs/sketch-fillet.png)
+启动时，在独立的「新建 AxisCAD 文件」窗口选择零件、装配体或工程图。双击模板直接创建，也可用方向键选择后按回车。Esc 取消。⌘N 或 Ctrl+N 再次打开。双击已有工程或交换文件可直接打开。
 
-打开 **双槽联轴盘**。双击树中的「柱形沉头孔1」，将直径由 5.4 改为 6 mm，确认后其余七孔会一起更新。「评估 → 质量属性」应显示约 94,934.250 mm³。保存为 .axis 可继续修改，另存 STEP 可在其他 CAD 中检查几何。可打开旧版工程。含草图圆角、关联等距或构造几何体的工程需要 0.5 或更新版本。
+![AxisCAD document chooser with part, assembly and drawing templates](Docs/new-file.png)
 
-**[Community license / 社区许可](LICENSE)** · Noncommercial use and collaboration only. No Anthropic or Claude use or processing. 本项目源码可见，允许非商业学习、使用、修改、协作与按相同条件分享。禁止商用，禁止 Anthropic 或 Claude 使用、训练或处理项目代码。第三方依赖按各自许可使用。
+- **装配**。选择装配体，按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
+- **外观**。点选零部件或一个面，在视图工具栏选择「编辑外观」。调节颜色、金属度、粗糙度和纹理方向，点绿色勾应用。密度在「编辑材质」中独立设置。
+- **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。
+- **保存**。⌘S / Ctrl+S 根据文档类型选择零件 .SLDPRT 或装配体 .SLDASM。Windows 写入端须运行已授权的 SOLIDWORKS 2024 或 2025。也可先准备离线转换包。纯 Mac 可直接生成 STEP 等交换文件。保留可编辑历史请用「文件 → 存储可编辑工程副本」。
+- **贡献**。欢迎用中文或英文提交最小复现、实测结果、翻译和代码。新手可从[三个可独立验证的小任务](Docs/WORKFLOWS.md#good-first-contributions)开始。
 
-![AxisCAD with a slotted coupling and eight patterned counterbores](Docs/coupling.png)
+![Per-face appearance and metal finishes on the coupling sample](Docs/finishes.png)
+
+**[PolyForm Noncommercial 1.0.0](LICENSE)** · Source available for noncommercial use, modification and redistribution. Everyone is welcome to [contribute](CONTRIBUTING.md). Include the license or its URL and the [required notice](NOTICE) when sharing.
+
+源码公开。任何人都能非商业自用、修改、分享和贡献，禁止商用。教育等机构的适用条件见许可原文。分发时请附许可或其网址，并保留版权声明。第三方组件沿用各自的许可。
 
 ## Build and run / 构建运行
 
@@ -33,12 +41,12 @@ open .build/AxisCAD.app
 
 ## First part / 试做第一个零件
 
-1. 选左侧的前视基准面，点 **草图 → 草图绘制 → 中心矩形**。单击原点和角点。选智能尺寸，点水平边或竖直边，输入宽和高。
+1. 在新建窗口选择 **零件** 并点确定。选左侧的前视基准面，点 **草图 → 草图绘制 → 中心矩形**。单击原点和角点。选智能尺寸，点水平边或竖直边，输入宽和高。
 2. 在矩形内部画两个圆，退出草图。选中树中的草图，点 **特征 → 拉伸凸台/基体**。拖动预览箭头或输入深度，点绿色勾。
-3. 右键凸台选择 **编辑草图**。更改直径后退出，下游特征会重建。用 ⌘S 保存 .axis 工程。
+3. 右键凸台选择 **编辑草图**。更改直径后退出，下游特征会重建。用「存储可编辑工程副本」保留参数和草图。
 4. 点右侧的书本图标可打开示例。用中键旋转，Ctrl + 中键平移，滚轮缩放，双击中键适合窗口。按 S 调出快捷栏，空格选择方向，D 调出上下文操作。若之前已开启 D 快捷尺寸，会沿用你的选择。
 
-[工作流与差距清单](Docs/WORKFLOWS.md) · [使用手册](Resources/Guide.txt) · [贡献指南](CONTRIBUTING.md) · [提交可复现问题](https://github.com/AeroCrafter/AxisCAD/issues/new/choose)
+[特征、基准面和截面](Docs/MODELING_06.md) · [工作流与差距清单](Docs/WORKFLOWS.md) · [使用手册](Resources/Guide.txt) · [贡献指南](CONTRIBUTING.md) · [提交可复现问题](https://github.com/AeroCrafter/AxisCAD/issues/new/choose)
 
 ![A single sketch with two circular cutouts](Docs/sketch.png)
 
@@ -48,9 +56,9 @@ open .build/AxisCAD.app
 | --- | --- |
 | Sketches and features | Planar sketches, slots, regular polygons, tangent sketch fillets, construction contours, linked one- and two-sided offsets, conversion of planar boundaries, linked sketches, two-direction extrusions, feature and body patterns, revolve, loft, sweep, cuts, fillet, chamfer and shell. Not all sketch relations or termination modes are implemented. |
 | Documents | Single window, independent configurations, dimension edits, undo/redo, rebuild and rollback on failure. The project file is JSON with embedded exchange data. Keep a backup before saving older projects. |
-| Assemblies | Multiple bodies, selected face mates, interference and distance, exploded display. No general mechanism simulator or linked external assembly tree. |
-| Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
-| Exchange | STEP, IGES and BREP import/export. STL export. Native SLDPRT, SLDASM and SLDDRW editing is unavailable on macOS. The optional [Windows bridge](Bridge/README.md) requires a separately licensed SOLIDWORKS 2024 or 2025 installation and has not been validated on a live Windows host. |
+| Assemblies | Multi-file insertion, embedded snapshots, fixed and floating components, copy and drag placement, planar and concentric mates, interference, distance, exploded display and CSV bill of materials. No general mechanism simulator or linked external assembly tree. |
+| Visualization | Metal-backed physically based surface appearances, texture scale and rotation, studio lighting, shadows, section view, selection filters. Visual finishes do not affect mass properties. |\n| Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
+| Exchange | STEP, IGES and BREP import/export. STL export. Save routes parts and assemblies to the [Windows writer](Bridge/README.md) for SLDPRT and SLDASM. It requires separately licensed SOLIDWORKS 2024 or 2025. Online and offline handoffs are tested on macOS. Actual Windows conversion remains unverified. No local native file reader or SLDDRW writer. |
 
 AxisCAD is an independent implementation. It is not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is referenced to describe interaction goals and interchange. Full feature equivalence has not been achieved. No vendor program, installer, proprietary icon pack or license component is included.
 

@@ -97,13 +97,15 @@ static class AxisHost {
         CheckAssembly(doc=Reopen(file,2),paths,false);sw.CloseDoc(doc.GetTitle());
     }
     // Only consume a request committed last by the local Mac application, in a user-chosen private directory.
-    static void ProcessJob(string dir) {
+    static void ProcessJob(string dir, bool offline=false) {
         Plain(dir);
-        Require(JobName.IsMatch(Path.GetFileName(dir)),"Bad job ID");
-        string manifest=Path.Combine(dir,"ready.txt");Plain(manifest);
+        Require(offline || JobName.IsMatch(Path.GetFileName(dir)),"Bad job ID");
+        string manifest=Path.Combine(dir,offline?"AxisConvert.txt":"ready.txt");Plain(manifest);
         Require(new FileInfo(manifest).Length<1500000,"Oversized manifest");
         string[] rows=File.ReadAllLines(manifest);
-        Require(rows.Length>=2 && rows.Length<=5001 && (rows[0]==protocol+" "+session+" PART"||rows[0]==protocol+" "+session+" ASSEMBLY"),"Session mismatch");
+        string prefix=offline ? "AXIS-OFFLINE 1" : protocol+" "+session;
+        Require(rows.Length>=2 && rows.Length<=5001 && (rows[0]==prefix+" PART"||rows[0]==prefix+" ASSEMBLY"),"Session or document type mismatch");
+        Require(!File.Exists(Path.Combine(dir,"complete.txt")),"This job has already been converted.");
         bool assy=rows[0].EndsWith(" ASSEMBLY");
         Require(assy || rows.Length==2,"Multiple parts in one part job");
         for(int i=1;i<rows.Length;i++){
@@ -133,7 +135,10 @@ static class AxisHost {
             sw.SetUserPreferenceToggle(220,split);sw.SetUserPreferenceToggle(691,link);
         }
         Require(Revision()==rev&&sw.GetUserPreferenceToggle(691)==link&&sw.GetUserPreferenceToggle(220)==split,"Check SOLIDWORKS preferences");
-        WriteNew(Path.Combine(dir,"complete.txt"),protocol+" "+rev+" "+session+"\n"+string.Join("\n",built.Select(p=>Path.GetFileName(p)+"\t"+Hash(p))));
+        // The Mac must never read a partially written receipt.
+        string pending=Path.Combine(dir,"complete.tmp");
+        WriteNew(pending,protocol+" "+rev+" "+session+"\n"+string.Join("\n",built.Select(p=>Path.GetFileName(p)+"\t"+Hash(p))));
+        File.Move(pending,Path.Combine(dir,"complete.txt"));
     }
     [STAThread] static int Main(string[] args) {
         try{
@@ -143,6 +148,19 @@ static class AxisHost {
             protocol=rev.StartsWith("33.",StringComparison.Ordinal) ? "AXIS25":"AXIS24";
             outputFolder=protocol=="AXIS25" ? "Native2025":"Native2024";
             Require(sw.GetDocumentCount()==0,"Start with a clean SOLIDWORKS 2024 or 2025 session.");
+            // A drag-and-drop conversion never starts a watcher. The user must
+            // explicitly approve this folder on the Windows workstation.
+            if(args.Length!=0){
+                Require(args.Length==1 && Directory.Exists(args[0]),"Drop one AxisCAD conversion folder onto the application.");
+                string dir=Path.GetFullPath(args[0]);
+                Require(File.Exists(Path.Combine(dir,"AxisConvert.txt")),"Missing AxisConvert.txt");
+                if(MessageBox.Show("Convert only your own trusted STEP files in this folder?\n"+dir+"\n\nSOLIDWORKS import settings are temporarily changed and restored after conversion.",
+                    "AxisCAD | SOLIDWORKS "+rev,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return 0;
+                session=Guid.NewGuid().ToString("N");
+                ProcessJob(dir,true);
+                MessageBox.Show("Saved and checked in SOLIDWORKS. Keep all files together.\n"+Path.Combine(dir,outputFolder),"AxisCAD");
+                return 0;
+            }
             using(var d=new FolderBrowserDialog {Description="Choose an EMPTY private folder on your own Mac / Windows shared disk. No internet or network service."}){
                 if(d.ShowDialog()!=DialogResult.OK)return 0;
                 string root=d.SelectedPath;Plain(root);

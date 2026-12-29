@@ -74,6 +74,12 @@ extension Studio {
                 if let f=doc.features.first(where:{$0.id==hit.id && $0.kind != "import"}){
                     m.add(f.name+" · 编辑特征"){[self] in edit(f)}
                 }
+                if doc.assembly==true{
+                    m.add(isFixed(hit.id) ? "浮动":"固定"){[self] in toggleFixed(hit.id)}
+                    if !isFixed(hit.id){m.add("移动 / 旋转    G"){[self] in trigger("move")}}
+                    m.add("复制零部件…"){[self] in duplicateComponent(hit.id)}
+                    m.add("配合    J"){[self] in trigger("mate")}
+                }
                 m.add("隐藏所选实体"){[self] in
                     doc.hidden.formUnion(selectedBodies);dirty=true;clearSelection();viewID+=1
                 }
@@ -103,12 +109,20 @@ extension Studio {
         let flags=e.modifierFlags.intersection([.command,.control,.option,.shift])
         let ctrl=flags.contains(.control),shift=flags.contains(.shift)
         let code=e.keyCode,key=e.charactersIgnoringModifiers?.lowercased() ?? ""
+        if chooser != nil{return false}
         if welcomePage != nil{
             if code==53{welcomePage=nil;return true}
             if code==36 && welcomePage==0{newDocument(false);return true}
             if ctrl && key=="o"{open();return true}
-            if ctrl && key=="n"{panel="new";return true}
+            if ctrl && key=="n"{chooseDocument();return true}
             if flags.isEmpty && key=="r"{presentHome(1);return true}
+            return false
+        }
+        if !modeling {
+            if flags == .control && key=="o" {open();return true}
+            if flags == .control && key=="n" {chooseDocument();return true}
+            if flags == .control && key=="s",drawingFile != nil {saveDrawing();return true}
+            if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
         }
         if (flags == .control || flags == .command),let i=Self.numberCodes.firstIndex(of:code){
@@ -130,7 +144,7 @@ extension Studio {
                 tab=tabOrder[(i+(code==116 ? -1:1)+tabOrder.count)%tabOrder.count];return true
             }
             switch key{
-            case "n" where !shift:panel="new"
+            case "n" where !shift:chooseDocument()
             case "o" where !shift:open()
             case "s":save(asCopy:shift)
             case "y","z":

@@ -56,12 +56,13 @@ struct TitleDrag:NSViewRepresentable{
     func updateNSView(_ view:TitleDragView,context:Context){}
 }
 struct CaptionButtons:View{
+    @ObservedObject var studio:Studio
     @State private var hovered = -1
     var body:some View{
         HStack(spacing:0){
             ForEach(0...2,id:\.self){i in
                 Button{
-                    let win=NSApp.mainWindow
+                    let win=studio.ownerWindow ?? NSApp.mainWindow
                     switch i{
                     case 0:win?.miniaturize(nil)
                     case 1:win?.performZoom(nil)
@@ -95,7 +96,7 @@ struct DesktopMenu:View{
             }.buttonStyle(.plain).focusable(false).help("菜单栏")
             if pinned || over || expanded{
                 Menu("文件"){
-                    Button("新建…     Ctrl+N"){s.panel="new"}
+                    Button("新建…     Ctrl+N"){s.chooseDocument()}
                     Button("打开…     Ctrl+O"){s.open()}
                     Menu("打开最近"){
                         ForEach(s.recentFiles.prefix(12),id:\.self){url in Button(url.lastPathComponent){s.open(url)}}
@@ -103,7 +104,8 @@ struct DesktopMenu:View{
                         Button("浏览最近文档…    R"){s.presentHome(1)}
                     }
                     Divider()
-                    Button("保存     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
+                    Button("保存为 SOLIDWORKS…     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
+                    Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
                     Menu("导出"){ForEach(toolset[5]){t in Button(t.title){s.trigger(t.id)}}}
                     Button("从零件或装配体制作工程图…"){s.startDrawing()}
                 }
@@ -134,9 +136,9 @@ struct DesktopMenu:View{
                     Button("选项…"){s.panel="options"}
                 }
                 Menu("窗口"){
-                    Button("最小化"){NSApp.mainWindow?.miniaturize(nil)}
-                    Button("最大化或还原"){NSApp.mainWindow?.performZoom(nil)}
-                    Button("全屏   F11"){NSApp.mainWindow?.toggleFullScreen(nil)}
+                    Button("最小化"){s.ownerWindow?.miniaturize(nil)}
+                    Button("最大化或还原"){s.ownerWindow?.performZoom(nil)}
+                    Button("全屏   F11"){s.ownerWindow?.toggleFullScreen(nil)}
                 }
                 Menu("帮助"){
                     Button("欢迎使用 AxisCAD"){s.presentHome(0)}
@@ -163,7 +165,7 @@ struct DesktopOptions:View{
     var body:some View{
         VStack(alignment:.leading,spacing:11){
             Text("系统选项").font(.headline);Divider()
-            Toggle("启动时显示欢迎对话框",isOn:Binding(get:{!skip},set:{skip = !$0}))
+            Toggle("取消新建后显示欢迎对话框",isOn:Binding(get:{!skip},set:{skip = !$0}))
             Toggle("固定菜单栏",isOn:$pinned)
             Toggle("紧凑工具栏",isOn:$compact)
             Toggle("D 直接打开快捷尺寸",isOn:$direct)

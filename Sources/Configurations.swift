@@ -13,6 +13,7 @@ struct ModelConfig:Codable,Equatable{
     let hidden:Set<String>
     let material:Material?
     let assembly:Bool?
+    var fixed:[String:[Double]]?
 }
 extension Project{
     var configurationName:String{currentConfig ?? "默认"}
@@ -23,9 +24,9 @@ extension Project{
         guard !newName.isEmpty,newName != configurationName,create == (store[newName]==nil) else{
             throw StatusError("请输入新的配置名称。")
         }
-        store[configurationName]=ModelConfig(features:features,hidden:hidden,material:material,assembly:assembly)
+        store[configurationName]=ModelConfig(features:features,hidden:hidden,material:material,assembly:assembly,fixed:fixed)
         if let next=store.removeValue(forKey:newName){
-            features=next.features;hidden=next.hidden;material=next.material;assembly=next.assembly
+            features=next.features;hidden=next.hidden;material=next.material;assembly=next.assembly;fixed=next.fixed
         }
         currentConfig=newName
         configurations=store

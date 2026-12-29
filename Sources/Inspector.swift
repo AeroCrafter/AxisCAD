@@ -63,6 +63,7 @@ struct Inspector:View{
                 VStack(alignment:.leading,spacing:8){
                     TextField("特征名",text:$f.name).textFieldStyle(.roundedBorder)
                     if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
+                    if f.kind=="paint"{FinishEditor(f:$f)}
                     if f.isProfile && s.sketching {
                         Caption("草图实体")
                         HStack(spacing:1){
@@ -116,14 +117,17 @@ struct Inspector:View{
                         options("mode",["平面贴合 / 圆柱同轴","平行","垂直","法向夹角","参考点间距"])
                         if (f.p["mode"] ?? 0)==0{check("flip","反转初始方向")}
                         check("pin","固定第二个零件")
-                        Text("默认固定首对的第二件。同轴时可滑动、旋转，偏距仅作初值。").font(.caption).foregroundStyle(infoGray)
+                        Text("优先采用已固定的零部件。未固定时，以首对的第二件为基准。").font(.caption).foregroundStyle(infoGray)
                     }
                     if f.kind=="hole"{check("through","双向贯穿")}
                     if f.kind=="hole"{check("four","四角对称孔");check("cone","90° 锥形沉头")}
                     if f.kind=="loft"{check("ruled","直纹放样")}
                     if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && f.p["thin"] != 1{check("solid","封闭为实体")}
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
-                    if f.kind=="move"{check("copy","保留原件")}
+                    if f.kind=="move"{
+                        check("copy","保留原件")
+                        Text("在视图中拖动可调整位置。按 Enter 应用，Esc 取消。配合会在确认后重新求解。").font(.caption).foregroundStyle(infoGray)
+                    }
                     let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
@@ -140,7 +144,7 @@ struct Inspector:View{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
                     if f.kind=="hole"{Text("盲孔沿负法向，沉台从板顶起。").font(.caption).foregroundStyle(infoGray);check("reverse","反向开孔")}
-                    if ["pad","sphere","sheet","revolve","sweep","loft","paint"].contains(f.kind){
+                    if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){
                         Caption("外观")
                         HStack(spacing:6){ForEach(palette,id:\.self){c in Button{f.color=c}label:{Circle().fill(Color(nsColor:rgb(c))).frame(width:19,height:19).overlay(Circle().stroke(.white,lineWidth:f.color==c ? 3:0).padding(2))}.buttonStyle(.plain)}}
                     }

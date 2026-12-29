@@ -28,19 +28,69 @@ private func checkHandoff(_ root:URL)throws{
         let target=req.job.appendingPathComponent(folder)
         try FileManager.default.createDirectory(at:target,withIntermediateDirectories:false)
         let name=part+".SLDPRT",dummy=target.appendingPathComponent(name)
-        try Data("test response".utf8).write(to:dummy)
+        try Data(repeating:0x5a,count:2048).write(to:dummy)
         let token=try NativeRequest.hash(dummy)
         let response=req.job.appendingPathComponent("complete.txt")
         try "\(header)\n\(name)\t\(token)".write(to:response,atomically:true,encoding:.ascii)
         let result=try req.read(1)
         precondition(result?.path==target.path)
-        try Data("changed".utf8).write(to:dummy)
+        let out=root.appendingPathComponent(folder+".SLDPRT")
+        let shipped=try req.read(1,deliverTo:out)
+        let savedHash=try NativeRequest.hash(out)
+        precondition(shipped==out && savedHash==token)
+        try Data(repeating:0x11,count:2048).write(to:dummy)
         do{_=try req.read(1);preconditionFailure("changed response accepted")}catch is StatusError{}
     }
+    // Synthetic receipt and opaque test data. These only test the delivery protocol.
+    let batch=try NativeRequest(root,assembly:true)
+    let output=batch.job.appendingPathComponent(batch.host.folder)
+    let dest=root.appendingPathComponent("定位轴")
+    try FileManager.default.createDirectory(at:output,withIntermediateDirectories:false)
+    var receipt=batch.host.header
+    for file in ["P00001.SLDPRT","P00002.SLDPRT","Axis_Set.SLDASM"] {
+        let url=output.appendingPathComponent(file)
+        try Data(repeating:UInt8(receipt.count%256),count:2048).write(to:url)
+        receipt+="\n"+file+"\t"+(try NativeRequest.hash(url))
+    }
+    try receipt.write(to:batch.job.appendingPathComponent("complete.txt"),atomically:true,encoding:.utf8)
+    let main=try batch.read(2,deliverTo:dest)
+    let delivered=try FileManager.default.contentsOfDirectory(atPath:dest.path).sorted()
+    precondition(main?.lastPathComponent=="定位轴.SLDASM" && delivered==["P00001.SLDPRT","P00002.SLDPRT","定位轴.SLDASM"])
+    do{_=try batch.read(2,deliverTo:dest);preconditionFailure("existing assembly overwritten")}catch{}
+    try FileManager.default.removeItem(at:output.appendingPathComponent("P00002.SLDPRT"))
+    let broken=root.appendingPathComponent("broken")
+    do{_=try batch.read(2,deliverTo:broken);preconditionFailure("missing part accepted")}catch{}
+    precondition(!FileManager.default.fileExists(atPath:broken.path))
+    print("PASS verified part copy, atomic assembly delivery, missing reference and overwrite refusal")
     try "AXIS24 33.5.0 \(sid)".write(to:marker,atomically:true,encoding:.ascii)
     do{_=try NativeRequest.endpoint(root);preconditionFailure("wrong host accepted")}catch is StatusError{}
     print("PASS 2024/2025 handoff protocol fixtures, mixed version and changed files rejected")
 }
+private func saveTemplate(_ s:Studio,_ path:URL) {
+    let v=OrbitView(frame:NSRect(x:0,y:0,width:525,height:375))
+    let old=s.orbit
+    v.update(s)
+    s.orbit=old
+    v.scene?.background.contents=NSColor.white
+    v.backgroundColor = .white
+    v.eye=0.58;v.lift=0.60;v.locate()
+    v.cameraNode.camera?.orthographicScale=v.radius*0.87
+    if let pin=v.partNodes["pin"]{
+        pin.position.z += 13
+        for n in v.partNodes.values{n.position.z -= 1}
+    }
+    let picture=v.snapshot()
+    let bit=NSBitmapImageRep(data:picture.tiffRepresentation!)!
+    try! bit.representation(using:.png,properties:[:])!.write(to:path)
+}
+private func panelSnapshot(_ win:NSWindow,_ destination:URL) {
+    guard let view=win.contentView else{preconditionFailure("Missing panel content")}
+    view.layoutSubtreeIfNeeded()
+    let rep=view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+    view.cacheDisplay(in:view.bounds,to:rep)
+    try! rep.representation(using:.png,properties:[:])!.write(to:destination)
+}
+
 private func record(_ dir:URL,_ key:String){
     guard let w=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),let v=w.contentView?.superview ?? w.contentView else{print("no window");return}
     v.layoutSubtreeIfNeeded()
@@ -69,7 +119,13 @@ private func record(_ dir:URL,_ key:String){
 }
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
-    var i=0
+    var i = -24
+    let source=dir.appendingPathComponent("Mount.axis")
+    let multi=dir.appendingPathComponent("fixture.step")
+    let assembly=dir.appendingPathComponent("Components.axis")
+    let exchange=dir.appendingPathComponent("Pair.step")
+    var window:NSWindow? {s.ownerWindow ?? NSApp.windows.first{$0.isVisible && $0.frame.width>800}}
+    try! JSONEncoder().encode(Project.demo()).write(to:source)
     func proceed(){
         DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
             if s.busy{proceed();return}
@@ -97,7 +153,134 @@ func smoke(_ s:Studio,folder:String){
                 precondition(s.parts.count==1 && abs(expected-actual)<0.001)
             }
             switch i{
+            case -24:
+                precondition(s.atStart && !s.modeling)
+                window?.setContentSize(NSSize(width:940,height:650))
+                s.chooseDocument()
+            case -23:
+                guard let dialog=s.chooser else{preconditionFailure("No New Document window")}
+                precondition(dialog.isVisible && dialog.parent===window && dialog.choices.selected == .part)
+                panelSnapshot(dialog,dir.appendingPathComponent("new-file.png"))
+                dialog.choices.advanced=true;dialog.choices.step(1)
+            case -22:
+                let dialog=s.chooser!
+                precondition(dialog.choices.selected == .assembly)
+                panelSnapshot(dialog,dir.appendingPathComponent("templates.png"))
+                dialog.cancelOperation(nil)
+                precondition(s.atStart && s.chooser==nil && !s.modeling)
+                s.welcomePage=nil
+                s.chooseDocument()
+            case -21:
+                window?.setContentSize(NSSize(width:940,height:650))
+            case -20:
+                precondition(s.chooser?.isVisible==true)
+                let dialog=s.chooser!
+                for code:UInt16 in [125,36] {
+                    dialog.sendEvent(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:1,windowNumber:dialog.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code)!)
+                }
+                precondition(s.chooser==nil)
+                window?.setContentSize(NSSize(width:1360,height:862))
+            case -19:
+                precondition(!s.atStart && s.modeling && s.doc.assembly==true && s.parts.isEmpty)
+                s.chooseDocument()
+                s.open(source,forDrawing:true)
+                precondition(s.chooser==nil)
+            case -18:
+                precondition(s.documentKind == .drawing && !s.atStart && s.drawingFile != nil)
+                precondition(NSImage(contentsOf:s.drawingFile!)?.size.width==842)
+                record(dir,"model-drawing")
+                s.createDocument(.assembly)
+            case -17:
+                precondition(s.modeling && s.doc.nativeExtension=="SLDASM")
+                s.insertComponents([source,multi])
+            case -16:
+                precondition(s.parts.count==2 && s.isFixed(s.doc.features[0].id))
+                precondition(s.doc.features[0].asset.hasSuffix(".brep"))
+                precondition(s.parts.contains{$0.surf["solids"] as? Int==2})
+                s.select(Pick(id:s.doc.features[0].id));s.trigger("move")
+                precondition(s.draft==nil && !s.problem.isEmpty)
+                s.show("固定件不能移动")
+                s.trigger("fix")
+            case -15:
+                precondition(!s.isFixed(s.doc.features[0].id));s.historyStep(false)
+            case -14:
+                precondition(s.isFixed(s.doc.features[0].id));s.clearSelection();s.trigger("collision")
+            case -13:
+                precondition(s.panel=="interference" && (s.panelData["pairs"] as? [Dict])?.count==1)
+                s.panel="";s.select(Pick(id:s.doc.features[1].id));s.trigger("move")
+            case -12:
+                guard let stage=s.orbit,let window=stage.window else{exit(73)}
+                func drag(_ type:NSEvent.EventType,_ x:Double)->NSEvent{
+                    NSEvent.mouseEvent(with:type,location:stage.convert(NSPoint(x:x,y:130),to:nil),modifierFlags:[],timestamp:1,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                }
+                stage.mouseDown(with:drag(.leftMouseDown,200))
+                stage.mouseDragged(with:drag(.leftMouseDragged,245))
+                stage.mouseUp(with:drag(.leftMouseUp,245))
+                precondition(abs(s.draft?.p["x"] ?? 0)>1 && stage.preview.geometry != nil)
+                s.cancel();s.select(Pick(id:s.doc.features[1].id));s.trigger("move")
+                s.draft?.p["x"]=120;s.apply()
+            case -11:
+                precondition(s.parts.contains{$0.lo[0]>50})
+                s.duplicateComponent(s.doc.features[0].id)
+                s.draft?.p["x"] = -130;s.apply()
+            case -10:
+                precondition(s.parts.count==3 && s.parts.contains{$0.hi[0] < -50})
+                s.url=assembly;s.archive();s.open(assembly)
+            case -9:
+                precondition(s.parts.count==3 && s.doc.revision==5 && s.doc.fixed?.count==1)
+                s.clearSelection();s.trigger("mate")
+                precondition(s.pickingMate)
+                s.select(Pick(id:s.doc.features[0].id,face:1));s.select(Pick(id:s.doc.features[1].id,face:0))
+                precondition(s.draft?.kind=="mate" && s.draft?.target==s.doc.features[1].id)
+                s.cancel();s.clearSelection();s.trigger("collision")
+            case -8:
+                precondition(s.panel=="interference" && (s.panelData["pairs"] as? [Dict])?.isEmpty==true)
+                s.panel="";s.show("装配体已重建")
+            case -7:
+                record(dir,"assembly-components")
+                let keys=s.showing.map(\.id)
+                let result=s.kernel.request(["action":"export","format":"assembly","keys":keys,"name":"Pair","file":exchange.path])
+                precondition(result["verified"] as? Int==4)
+                s.solo=keys[0];precondition(s.showing.count==1 && s.doc.nativeExtension=="SLDASM")
+                s.solo="";s.save()
+                precondition(s.panel=="send" && s.url==assembly)
+            case -6:
+                if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("save-sheet.png"))}
+                s.panel=""
+                let job=s.temp.appendingPathComponent("offline")
+                try! FileManager.default.createDirectory(at:job,withIntermediateDirectories:false)
+                let keys=s.showing.map(\.id)
+                let result=s.kernel.request(["action":"export","format":"native","keys":keys,"file":job.path,"assembly":true])
+                let counts=result["counts"] as! [Int]
+                precondition(counts.sorted()==[1,1,2])
+                let dest=s.temp.appendingPathComponent("Ready")
+                try! NativeRequest.makeOffline(in:job,destination:dest,assembly:true,counts:counts)
+                let text=try! String(contentsOf:dest.appendingPathComponent("AxisConvert.txt"),encoding:.ascii)
+                precondition(text.hasPrefix("AXIS-OFFLINE 1 ASSEMBLY\n") && text.split(separator:"\n").count==4)
+                s.open(exchange)
+            case -5:
+                precondition(s.doc.nativeExtension=="SLDASM" && s.tab==3 && s.parts.count==4)
+                s.open(multi)
+            case -4:
+                precondition(s.parts.count==2 && s.doc.nativeExtension=="SLDPRT")
+                let job=s.temp.appendingPathComponent("part-job")
+                try! FileManager.default.createDirectory(at:job,withIntermediateDirectories:false)
+                let result=s.kernel.request(["action":"export","format":"native","keys":s.showing.map(\.id),"file":job.path,"assembly":false])
+                precondition(result["counts"] as? [Int]==[2])
+                let text=try! NativeRequest.manifest(in:job,assembly:false,counts:[2],prefix:"AXIS-OFFLINE 1")
+                precondition(text.hasPrefix("AXIS-OFFLINE 1 PART\nP00001\t2\t"))
+                print("PASS welcome, drawing, STEP structure, component snapshots, pins, mate picks, drag, interference, archives and offline export")
+            case -3:
+                s.createDocument(.assembly)
+            case -2:
+                precondition(s.modeling && s.tab==3 && s.doc.nativeExtension=="SLDASM")
+                record(dir,"empty-assembly")
+                s.createDocument(.part)
+            case -1:
+                precondition(s.modeling && s.tab==0 && s.doc.nativeExtension=="SLDPRT")
+                s.openSample(0)
             case 0:
+                saveTemplate(s, dir.appendingPathComponent("Part.png"))
                 guard s.parts.count==1 else{exit(10)}
                 record(dir,"plate")
                 guard let window=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),
@@ -155,12 +338,12 @@ func smoke(_ s:Studio,folder:String){
             case 3:guard abs(s.visibleSize[0]-94)<0.01 else{exit(12)};s.historyStep(true)
             case 4:
                 let project=dir.appendingPathComponent("demo.axis")
-                s.url=project;s.save();s.open(project)
+                s.url=project;s.archive();s.open(project)
             case 5:
                 guard abs(s.visibleSize[0]-108)<0.01 else{exit(13)}
                 let o=s.kernel.request(["action":"export","keys":["base"],"format":"drawing"])
                 guard let views=o["views"] as? Drawing else{exit(14)}
-                try! printViews(views,"Test",s.visibleSize,dir.appendingPathComponent("test.pdf"))
+                try! printViews(views,"安装板",s.visibleSize,dir.appendingPathComponent("test.pdf"))
                 let hole=s.doc.features[2]
                 s.edit(hole);s.draft?.p["d"]=7;s.apply()
             case 6:s.dirty=false;s.openSample(3)
@@ -171,12 +354,13 @@ func smoke(_ s:Studio,folder:String){
             case 9:s.tab=1;s.edit(s.doc.features[0])
             case 10:record(dir,"loft");s.cancel();s.dirty=false;s.openSample(1)
             case 11:
+                saveTemplate(s, dir.appendingPathComponent("Assembly.png"))
                 guard abs(s.visibleSize[2]-28)<0.001 else{exit(16)}
                 s.open(dir.appendingPathComponent("fixture.step"))
             case 12:
                 record(dir,"fixture")
                 guard s.parts.count==2 else{exit(17)}
-                let path=dir.appendingPathComponent("fixture.axis");s.url=path;s.save();s.open(path)
+                let path=dir.appendingPathComponent("fixture.axis");s.url=path;s.archive();s.open(path)
             case 13:
                 guard s.parts.count==2 else{exit(18)}
                 let group=dir.appendingPathComponent("sw")
@@ -291,7 +475,7 @@ func smoke(_ s:Studio,folder:String){
                 s.editSketch(s.doc.features[1]);s.draft?.p["w"]=96;s.apply()
             case 36:
                 precondition(abs(s.visibleSize[0]-96)<0.001 && s.doc.features[1].p["w"]==96)
-                s.url=dir.appendingPathComponent("linked.axis");s.save();s.open(s.url)
+                s.url=dir.appendingPathComponent("linked.axis");s.archive();s.open(s.url)
             case 37:
                 precondition(s.doc.features[1].sketchID==s.doc.features[0].id && abs(s.visibleSize[0]-96)<0.001)
                 s.change(0,delete:true)
@@ -362,7 +546,7 @@ func smoke(_ s:Studio,folder:String){
                 s.edit(s.doc.features[1]);s.draft?.p["depth"]=14;s.apply()
             case 45:
                 precondition(abs(s.visibleSize[2]-14)<0.001)
-                s.url=dir.appendingPathComponent("configs.axis");s.save();s.open(s.url)
+                s.url=dir.appendingPathComponent("configs.axis");s.archive();s.open(s.url)
             case 46:
                 precondition(s.doc.configurationName=="加厚")
                 s.configure("默认")
@@ -412,7 +596,7 @@ func smoke(_ s:Studio,folder:String){
                 s.edit(s.doc.features[5]);s.draft?.p["d"]=6;s.apply()
             case 52:
                 checkDisc(6)
-                s.url=dir.appendingPathComponent("coupling.axis");s.save();s.open(s.url)
+                s.url=dir.appendingPathComponent("coupling.axis");s.archive();s.open(s.url)
             case 53:
                 precondition(s.doc.revision==2)
                 checkDisc(6)
@@ -505,7 +689,7 @@ func smoke(_ s:Studio,folder:String){
                 s.apply()
             case 66:
                 frameVolume(100)
-                s.url=dir.appendingPathComponent("linked-frame.axis");s.save();s.open(s.url)
+                s.url=dir.appendingPathComponent("linked-frame.axis");s.archive();s.open(s.url)
             case 67:
                 precondition(s.doc.revision==3 && s.doc.features.first?.construction==true)
                 frameVolume(100)
@@ -562,6 +746,43 @@ func smoke(_ s:Studio,folder:String){
                 precondition(s.welcomePage==nil && s.parts.isEmpty)
                 record(dir,"blank")
                 print("PASS revolve, live section, selection filters, welcome and new document")
+                s.openSample(8)
+            case 78:
+                s.drawEdges=false;s.sceneStyle=2
+                s.select(Pick(id:"disc"));s.trigger("paint")
+                s.draft?.name="外观 · 阳极氧化";s.draft?.finish=Finish.library[5];s.draft?.color=Finish.library[5].color
+            case 79:
+                precondition(s.orbit?.renderingAPI == .metal)
+                precondition(s.orbit?.looks["disc"]?.body.title==Finish.library[5].title)
+                record(dir,"finish-editor");s.apply()
+            case 80:
+                guard let stage=s.orbit else{exit(87)}
+                precondition(stage.partNodes["disc"]?.geometry?.firstMaterial?.lightingModel == .physicallyBased)
+                s.goView(1)
+            case 81:
+                guard let stage=s.orbit else{exit(88)}
+                let pt=CGPoint(x:stage.bounds.midX,y:stage.bounds.midY+stage.bounds.height*0.10)
+                guard let top=stage.hit(pt),top.face>=0 else{preconditionFailure("top hit")}
+                s.select(top);s.trigger("paint")
+                s.draft?.name="外观 · 黄铜";s.draft?.finish=Finish.library[2];s.draft?.color=Finish.library[2].color
+                precondition(s.draft?.p["faceOnly"]==1);s.apply()
+            case 82:
+                let stage=s.orbit!
+                let pt=CGPoint(x:stage.bounds.midX,y:stage.bounds.midY+stage.bounds.height*0.10)
+                precondition(stage.looks["disc"]?.faces.count==1)
+                precondition(stage.hit(pt)?.face==stage.looks["disc"]?.faces.keys.first)
+                s.goView(0);s.url=dir.appendingPathComponent("Finishes.axis");s.archive();s.open(s.url)
+            case 83:
+                precondition(s.doc.revision==5 && s.look(s.parts[0]).faces.values.first?.title==Finish.library[2].title)
+                record(dir,"finishes")
+                s.select(Pick(id:"disc"));s.trigger("paint")
+                s.draft?.name="外观 · 胡桃木";s.draft?.finish=Finish.library[10];s.draft?.color=Finish.library[10].color
+            case 84:
+                record(dir,"walnut")
+                s.cancel()
+            case 85:
+                precondition(s.orbit?.looks["disc"]?.faces.count==1)
+                print("PASS Metal finishes, face ID after splitting, editor preview, cancellation and archive")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

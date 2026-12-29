@@ -10,38 +10,6 @@ struct ViewCommands:View {
         Button("整屏显示全图    F"){s.goView(5)}
     }
 }
-struct NewDocument:View {
-    @ObservedObject var s:Studio
-    @State var mode=0
-    let names=["零件","装配体","工程图"]
-    let icons=["cube","square.stack.3d.up","doc.text"]
-    func create(){
-        s.panel=""
-        let choice=mode
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.25){
-            if choice==2{s.startDrawing()}else{s.newDocument(choice==1)}
-        }
-    }
-    var body:some View{
-        VStack(alignment:.leading,spacing:16){
-            Text("新建 AxisCAD 文件").font(.headline)
-            HStack(spacing:12){
-                ForEach(0..<3,id:\.self){i in
-                    Button{mode=i}label:{
-                        VStack(spacing:9){
-                            DeskGlyph(["partTemplate","asmTemplate","drawingTemplate"][i],icons[i],48)
-                            Text(names[i])
-                        }.frame(width:138,height:110)
-                    }.buttonStyle(ToolButtonStyle(active:mode==i))
-                }
-            }
-            Text(["建立独立的三维零件。","插入零部件并添加装配配合。",s.showing.isEmpty ? "选择零件或装配体以创建工程图。":"从当前模型生成三视图，可导出 PDF 与 DXF。"][mode])
-            Divider()
-            HStack{Spacer();Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
-                Button("确定"){create()}.keyboardShortcut(.defaultAction)}
-        }.padding(20).frame(width:496)
-    }
-}
 struct AcceptCancel:View {
     @ObservedObject var s:Studio
     var corner=false
@@ -59,7 +27,8 @@ struct AcceptCancel:View {
 }
 struct Tree:View {
     @ObservedObject var s:Studio
-    @State var bodies=false
+    @State var bodies:Bool?
+    var expandedBodies:Bool{bodies ?? (s.doc.assembly==true)}
     @State var expanded=Set<String>()
     @State var root=true
     @State var renameID:String?
@@ -153,15 +122,21 @@ struct Tree:View {
                                 }
                         }
                         if !s.parts.isEmpty{
-                            row("实体 ("+String(s.parts.count)+")",".folder.fill",open:bodies){bodies.toggle()}
-                                .onTapGesture{bodies.toggle()}
+                            row((s.doc.assembly==true ? "零部件 (":"实体 (")+String(s.parts.count)+")",".folder.fill",open:expandedBodies){bodies = !expandedBodies}
+                                .onTapGesture{bodies = !expandedBodies}
                                 .contextMenu{Button("显示全部"){s.showAll()}}
-                            if bodies || !s.search.isEmpty{
+                            if expandedBodies || !s.search.isEmpty{
                                 ForEach(s.parts){p in
                                     if matches(p.name){
-                                        row(p.name,s.doc.hidden.contains(p.id) ? ".eye.slash":".cube",level:2,selected:s.selectedBodies.contains(p.id),muted:s.doc.hidden.contains(p.id))
+                                        row((s.isFixed(p.id) ? "(固定) ":"")+p.name,s.doc.hidden.contains(p.id) ? ".eye.slash":s.isFixed(p.id) ? ".pin.fill":".cube",level:2,selected:s.selectedBodies.contains(p.id),muted:s.doc.hidden.contains(p.id))
                                             .onTapGesture{s.select(Pick(id:p.id),pair:!NSEvent.modifierFlags.intersection([.shift,.control]).isEmpty)}
                                             .contextMenu{
+                                                if s.doc.assembly==true{
+                                                    Button(s.isFixed(p.id) ? "浮动":"固定"){s.toggleFixed(p.id)}
+                                                    Button("移动 / 旋转…"){s.select(Pick(id:p.id));s.trigger("move")}.disabled(s.isFixed(p.id))
+                                                    Button("复制零部件…"){s.duplicateComponent(p.id)}
+                                                    Divider()
+                                                }
                                                 Button(s.doc.hidden.contains(p.id) ? "显示":"隐藏"){s.visibility(p.id)}
                                                 Button("隔离"){s.solo=p.id;s.viewID+=1;s.orient(5)}
                                                 Button("移除实体"){s.select(Pick(id:p.id));s.trigger("delete")}
@@ -244,6 +219,8 @@ struct DisplayManager:View {
     @ObservedObject var s:Studio
     var body:some View{
         VStack(alignment:.leading,spacing:9){
+            Button("编辑外观…"){s.taskPane="";s.trigger("paint")}.disabled(s.parts.isEmpty)
+            Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
             Toggle("显示边线",isOn:$s.drawEdges)
             Toggle("线框图",isOn:$s.wireframe)
             Toggle("透明显示未选中实体",isOn:$s.ghost)
@@ -297,7 +274,9 @@ struct HeadsUp:View{
             }label:{drop("scene","photo")}.help("应用布景")
             Menu{
                 Toggle("上色模式中显示阴影",isOn:$s.shadows)
-                Toggle("显示边线",isOn:$s.drawEdges)
+                Button("编辑外观…"){s.taskPane="";s.trigger("paint")}.disabled(s.parts.isEmpty)
+            Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
+            Toggle("显示边线",isOn:$s.drawEdges)
                 Toggle("显示选择过滤器",isOn:$s.showFilters)
                 Button("全屏   F11"){NSApp.mainWindow?.toggleFullScreen(nil)}
             }label:{drop("viewSettings","display")}.help("视图设定")
@@ -384,7 +363,19 @@ struct PlaneChooser:View{
     func shape(_ p:ReferencePlane)->Path{Path{q in q.addLines(pts(p));q.closeSubpath()}}
     var body:some View{
         VStack(spacing:8){
-            if s.doc.assembly==true && !s.choosingPlane{Button("插入零部件…"){s.trigger("insert")}}
+            if s.doc.assembly==true && !s.choosingPlane{
+                VStack(spacing:12){
+                    Image(nsImage:NSImage(named:"Assembly") ?? NSApp.applicationIconImage)
+                        .resizable().scaledToFit().frame(width:150,height:108).clipShape(RoundedRectangle(cornerRadius:10))
+                    Text("插入第一个零部件").font(.title3.bold())
+                    Text("可多选文件。首件固定，其他零件可以移动或配合。").foregroundStyle(infoGray)
+                    HStack{
+                        Button("查看定位轴示例"){s.openSample(1)}
+                        Button("插入零部件…"){s.trigger("insert")}.buttonStyle(.borderedProminent)
+                    }.controlSize(.large)
+                    Text("STEP、IGES、BREP 或 AxisCAD 工程").font(.caption).foregroundStyle(infoGray)
+                }.padding(24).background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+            }
             else{
                 ZStack{
                     ForEach(ReferencePlane.allCases){p in
@@ -483,7 +474,7 @@ struct LayoutBody:View{
     var body:some View{
         VStack(spacing:0){
             StandardBar(s:s).zIndex(10)
-            if s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty{
+            if s.atStart || (s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty){
                 Color(nsColor:rgb("D5D6D8")).frame(maxWidth:.infinity,maxHeight:.infinity)
             }else{
             if s.ribbonVisible{CommandBar(s:s)}
@@ -514,7 +505,7 @@ struct LayoutBody:View{
                 Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? ink:Color.red).lineLimit(1).help(s.problem.isEmpty ? s.status:s.problem)
                 Spacer(minLength:1)
                 if s.sketching{Text(s.planeName);Divider();Text(s.sketchFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
-                Text(s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
+                Text(s.atStart ? "" : s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
                 Divider()
                 Text("MMGS").help("毫米、克、秒")
             }.font(.system(size:11.5)).frame(height:22).padding(.horizontal,9).background(barColor)

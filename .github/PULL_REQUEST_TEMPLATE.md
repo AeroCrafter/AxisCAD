@@ -5,6 +5,6 @@
 ## Verification / 验证
 - [ ] I included the steps and actual results, including what I could not test.
 - [ ] I used only material I am authorized to share under the repository license.
-- [ ] I complied with the noncommercial and Anthropic/Claude restrictions in LICENSE.
+- [ ] I offer my contribution under the PolyForm Noncommercial License 1.0.0.
 
 ## Compatibility / 旧项目与已知限制

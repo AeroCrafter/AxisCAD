@@ -281,6 +281,7 @@ extension Studio {
     func escapeCommand() {
         if sectionView{endSection();return}
         if zoomBox{zoomBox=false;return}
+        if pickingMate{clearSelection();show("已取消配合");return}
         if !floatingBar.isEmpty {floatingBar="";return}
         if pickingLimit, draft?.p["endFace"] != nil{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}

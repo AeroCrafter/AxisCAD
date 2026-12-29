@@ -143,16 +143,27 @@ static gp_Trsf pose(const Vec&x,int k,P center){
     if(a>1.e-10)t.SetRotation(gp_Ax1(center,omega),a);
     gp_Trsf dt;dt.SetTranslation(V(x[k],x[k+1],x[k+2]));return dt*t;
 }
-static D assembly(Model&m,NSArray*features){
+static D assembly(Model&m,NSArray*features,NSDictionary*locks){
+    set<string> fixed,done;
+    for(NSString*key in locks){
+        string id=str(key);
+        if(!m.count(id))continue; // a feature can be suppressed in this configuration
+        NSArray*values=locks[key];
+        fixed.insert(id);
+        m.at(id).s=placed(m.at(id).s,values);
+    }
     vector<NSDictionary*> links;
     for(D f in features)if([f[@"kind"] isEqual:@"mate"]&&![f[@"skip"] boolValue])links.push_back(f);
     if(links.empty())return @{};
-    set<string> fixed,done;map<string,set<string>> graph;
+    map<string,set<string>> graph;
     for(D f:links){
         string i=str(f[@"target"]),j=str(f[@"other"]);
         need(i!=j,"不能将一个实体与自身配合");get(m,i);get(m,j);
         graph[i].insert(j);graph[j].insert(i);
         if(val(f[@"p"],@"pin")==1)fixed.insert(j);
+    }
+    for(auto it=fixed.begin();it!=fixed.end();){
+        if(graph.count(*it))++it;else it=fixed.erase(it);
     }
     // Each disconnected mechanism needs one ground body.
     for(D f:links){

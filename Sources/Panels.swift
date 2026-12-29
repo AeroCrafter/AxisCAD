@@ -54,34 +54,34 @@ struct FlowPanel:View{
         .onChange(of:steps){_,_ in s.panelData=[:]}
     }
 }
-struct PreviewPDF:NSViewRepresentable{
+struct PreviewPDF:View{
     let url:URL
-    func makeNSView(context:Context)->PDFView{
-        let v=PDFView();v.document=PDFDocument(url:url);v.autoScales=true;v.displaysPageBreaks=false;return v
-    }
-    func updateNSView(_ nsView:PDFView,context:Context){}
-}
-struct DrawingPanel:View{
-    @ObservedObject var s:Studio
-    @State var file:URL?
+    @State private var page:NSImage?
+    @State private var zoom:CGFloat=1
     var body:some View{
-        VStack{
-            HStack{
-                Text("三视图").bold();Spacer();Text("A4 · 毫米 · 外形尺寸").foregroundStyle(infoGray)
-                Button("俯视 DXF"){
-                    if let u=saveURL(s.basename+"-Top","dxf"),let v=(s.panelData["views"] as? Drawing)?.first{
-                        do{try dxf(v).write(to:u,atomically:true,encoding:.utf8)}catch{s.notice(error.localizedDescription)}
-                    }
+        GeometryReader{geo in
+            ZStack{
+                Color(nsColor:rgb("D2D4D7"))
+                if let page{
+                    let fit=min((geo.size.width-52)/page.size.width,(geo.size.height-46)/page.size.height)
+                    ScrollView([.horizontal,.vertical]){
+                        Image(nsImage:page).resizable().interpolation(.high)
+                            .frame(width:page.size.width*fit*zoom,height:page.size.height*fit*zoom)
+                            .background(.white).shadow(color:.black.opacity(0.18),radius:5,y:2)
+                            .padding(12).frame(minWidth:geo.size.width,minHeight:geo.size.height)
+                    }.defaultScrollAnchor(.center)
+                    VStack{
+                        Spacer()
+                        HStack(spacing:6){
+                            Button{zoom=max(1,zoom-0.25)}label:{Image(systemName:"minus.magnifyingglass")}.disabled(zoom<=1).help("缩小")
+                            Button("适合窗口"){zoom=1}
+                            Button{zoom=min(4,zoom+0.25)}label:{Image(systemName:"plus.magnifyingglass")}.disabled(zoom>=4).help("放大")
+                        }.controlSize(.small).padding(5).background(.regularMaterial,in:RoundedRectangle(cornerRadius:6))
+                    }.padding(.bottom,6)
+                }else{
+                    Text("正在加载工程图…")
                 }
-                Button("保存 PDF"){if let f=file,let u=saveURL(s.basename+"-Drawing","pdf"){do{try Data(contentsOf:f).write(to:u,options:.atomic)}catch{s.notice(error.localizedDescription)}}}.disabled(file==nil)
-                Button("完成"){s.panel=""}.keyboardShortcut(.defaultAction)
             }
-            if let file{PreviewPDF(url:file)}else{Text(s.problem)}
-            Text("DXF 只取俯视可见线，圆弧可能离散为折线。加工前核查闭合、重复线和公差。").foregroundStyle(infoGray).font(.caption)
-        }.padding(16).frame(width:835,height:640).onAppear{
-            guard let views=s.panelData["views"] as? Drawing,let size=s.panelData["dims"] as? [Double] else{s.notice("三视图缺少投影");return}
-            let u=s.temp.appendingPathComponent("Draw-"+UUID().uuidString+".pdf")
-            do{try printViews(views,s.basename,size,u);file=u}catch{s.notice(error.localizedDescription)}
-        }
+        }.onAppear{page=NSImage(contentsOf:url)}
     }
 }

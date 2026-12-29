@@ -8,7 +8,7 @@ private func surface(_ verts:Data,_ norm:Data?=nil,_ col:NSColor)->SCNGeometry {
         SCNGeometrySource(data:v,semantic:type,vectorCount:count,usesFloatComponents:true,componentsPerVector:3,bytesPerComponent:4,dataOffset:0,dataStride:12)
     }
     var list=[source(verts,.vertex)]
-    if let norm{list.append(source(norm,.normal))}
+    if let norm{list.append(source(norm,.normal));list.append(StudioLighting.coordinates(verts,norm))}
     let primitive=SCNGeometryElement(data:nil,primitiveType:norm==nil ? .line:.triangles,primitiveCount:count/(norm==nil ? 2:3),bytesPerIndex:4)
     let geo=SCNGeometry(sources:list,elements:[primitive])
     let mat=SCNMaterial();mat.diffuse.contents=col
@@ -33,6 +33,10 @@ final class OrbitView:SCNView {
     let guides=ViewGuides()
     var wireKey="",previewID = -1
     var depthDrag:DepthHandle?
+    var faceOffsets=[String:[Int]]()
+    var looks=[String:Look]()
+    var moveStart:Params?
+    var previewComponent:String?
     var hover:Pick?
     var tracking:NSTrackingArea?
     override func updateTrackingAreas(){
@@ -45,6 +49,8 @@ final class OrbitView:SCNView {
     override init(frame:CGRect,options:[String:Any]?=nil){
         super.init(frame:frame,options:options)
         let s=SCNScene();scene=s
+        s.lightingEnvironment.contents=StudioLighting.environment
+        s.lightingEnvironment.intensity=1.12
         let sky=NSImage(size:NSSize(width:8,height:1024))
         sky.lockFocus()
         NSGradient(colors:[rgb("F7F7F8"),rgb("E4E5E7"),rgb("D2D3D5")])?.draw(in:NSRect(x:0,y:0,width:8,height:1024),angle:90)
@@ -143,7 +149,7 @@ final class OrbitView:SCNView {
         }
         if isNew {
             hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
-            renderMemo.removeAll();partNodes.removeAll()
+            renderMemo.removeAll();partNodes.removeAll();faceOffsets.removeAll();looks.removeAll()
             let displayed=s.sectionView ? s.sectionBodies:s.showing
             for p in displayed{
                 let node=SCNNode();node.name=p.id
@@ -180,6 +186,21 @@ final class OrbitView:SCNView {
                 }
             }
         }
+        if let f=s.draft,f.kind=="move",s.editing==nil,let piece=renderMemo[f.target] {
+            if previewComponent != piece.id || isNew {
+                previewComponent=piece.id
+                if let v=piece.surf["verts"] as? Data,let n=piece.surf["normals"] as? Data {
+                    preview.geometry=surface(v,n,rgb("F5AC28"))
+                    preview.geometry?.firstMaterial?.writesToDepthBuffer=false
+                    preview.opacity=0.62;preview.renderingOrder=20
+                }
+            }
+            preview.simdTransform=Self.moveTransform(piece,f.p)
+        } else {
+        if previewComponent != nil {
+            preview.simdTransform=matrix_identity_float4x4;previewComponent=nil
+            preview.geometry=nil;previewID = -1;moveStart=nil
+        }
         if s.previewMesh==nil {preview.geometry=nil;previewID = -1}
         else if previewID != s.previewID,let data=s.previewMesh,let verts=data["verts"] as? Data,let normals=data["normals"] as? Data,!verts.isEmpty{
             previewID=s.previewID
@@ -187,9 +208,19 @@ final class OrbitView:SCNView {
             preview.geometry?.firstMaterial?.writesToDepthBuffer=false
             preview.opacity=0.57;preview.renderingOrder=20
         }
+        }
+        if let camera=cameraNode.camera {
+            let occlusion:CGFloat=s.wireframe || s.ghost || s.sketching ? 0:0.72
+            if camera.screenSpaceAmbientOcclusionIntensity != occlusion {
+                camera.screenSpaceAmbientOcclusionIntensity=occlusion
+            }
+            camera.screenSpaceAmbientOcclusionRadius=max(0.2,radius*0.065)
+            camera.screenSpaceAmbientOcclusionBias=max(0.001,radius*0.0008)
+        }
         floorGrid.isHidden = !s.grid
         let key="\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
-        if key != lastShow || isNew || s.exploded != lastExp {
+        let painting = s.draft?.kind=="paint"
+        if key != lastShow || isNew || s.exploded != lastExp || painting {
             lastShow=key;lastExp=s.exploded
             arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
             if let selected=s.focus,selected.vertex>0{
@@ -197,7 +228,7 @@ final class OrbitView:SCNView {
             }
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
-                let on=s.focus?.id==id && s.draft?.usesCutter != true,other=s.second?.id==id
+                let on=s.focus?.id==id && s.draft?.usesCutter != true && !painting,other=s.second?.id==id && !painting
                 let lo=p.lo,hi=p.hi
                 var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}
                 if s.exploded != 0{
@@ -205,9 +236,14 @@ final class OrbitView:SCNView {
                     n.position=SCNVector3(off.map{$0*s.exploded*1.4})
                 }else{n.position=SCNVector3()}
                 n.opacity=s.ghost && !on && !other ? 0.24:1
-                n.geometry?.firstMaterial?.diffuse.contents=rgb(other ? "FA8950":(on && s.focus?.face == -1 || s.boxIDs.contains(id)) ? "4A9BE9":p.color=="A5AFBE" ? "9B9C9E":p.color)
-                n.geometry?.firstMaterial?.colorBufferWriteMask=s.wireframe ? []:.all
-                n.geometry?.firstMaterial?.writesToDepthBuffer = !s.wireframe
+                let finish=s.look(p)
+                if looks[id] != finish{shade(id,n,p,finish)}
+                let selected=(on && s.focus?.face == -1) || (!painting && s.boxIDs.contains(id))
+                for m in n.geometry?.materials ?? []{
+                    m.emission.contents=other ? rgb("A74B11"):selected ? rgb("09539D"):NSColor.black
+                    m.colorBufferWriteMask=s.wireframe ? []:.all
+                    m.writesToDepthBuffer = !s.wireframe
+                }
                 if on && s.focus?.edge==0 && s.focus?.vertex==0 {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {
                     e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
@@ -247,9 +283,11 @@ final class OrbitView:SCNView {
     override func mouseDown(with e:NSEvent){
         window?.makeFirstResponder(self);last=local(e);dragged=false;didPan=e.modifierFlags.contains(.option)
         hover=nil;hoverNode.geometry=nil
+        if !didPan,let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
         if let h=depthHandle,hypot(last.x-h.tip.x,last.y-h.tip.y)<18 {depthDrag=h}
     }
     override func mouseUp(with e:NSEvent){
+        if moveStart != nil {moveStart=nil;return}
         if depthDrag != nil{depthDrag=nil;return}
         guard let s=studio else{return}
         let adding = !e.modifierFlags.intersection([.shift,.control]).isEmpty
@@ -283,6 +321,17 @@ final class OrbitView:SCNView {
         locate()
     }
     override func mouseDragged(with e:NSEvent){
+        if let initial=moveStart,let s=studio,s.draft?.kind=="move",!s.busy {
+            let pt=local(e)
+            let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(bounds.height,1)
+            let delta=cameraNode.convertVector(SCNVector3((pt.x-last.x)*scale,(pt.y-last.y)*scale,0),to:nil)
+            var params=s.draft?.p ?? [:]
+            for (key,d) in zip(["x","y","z"],delta.array) {
+                params[key]=(((initial[key] ?? 0)+d)*100).rounded()/100
+            }
+            s.draft?.p=params
+            return
+        }
         if let h=depthDrag{
             studio?.draft?.p["depth"]=h.depth(local(e));guides.needsDisplay=true;return
         }

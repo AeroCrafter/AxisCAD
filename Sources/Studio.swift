@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 final class Studio:ObservableObject {
     let kernel=AxisKernel(), queue=DispatchQueue(label:"axis.kernel",qos:.userInitiated)
     let temp=FileManager.default.temporaryDirectory.appendingPathComponent("Axis-"+UUID().uuidString)
+    @Published var atStart=true
+    @Published var chooser:DocumentDialog?
+    @Published var drawingFile:URL?
+    var afterSheet:(()->Void)?
     @Published var doc=Project()
     @Published var welcomePage:Int?
     @Published var showFilters=false
@@ -72,6 +76,7 @@ final class Studio:ObservableObject {
     @Published var measure=""
     @Published var pickingPair=false
     @Published var pickingLimit=false
+    @Published var pickingMate=false
     @Published var solo=""
     @Published var search=""
     @Published var quick=false
@@ -81,6 +86,7 @@ final class Studio:ObservableObject {
     @Published var fitRequest=0
     @Published var orientation=0
     @Published var viewID=0
+    weak var ownerWindow:NSWindow?
     weak var orbit:OrbitView?
     var repeatCommand:String?
     @Published var treeVisible=true
@@ -92,14 +98,16 @@ final class Studio:ObservableObject {
     @Published var future=[Project]()
     @Published var sketchFreedom:Int?
     @Published var mateInfo=Dict()
+    var placements=[String:[Double]]()
     @Published var waiting:UUID?
+    @Published var writer: (root: URL, host: NativeRequest.Host)?
     var onDone:(()->Void)?
     var selection:Piece?{parts.first{$0.id==focus?.id}}
     var showing:[Piece]{parts.filter{ !doc.hidden.contains($0.id) && (solo.isEmpty || $0.id==solo)}}
     var basename:String {url?.deletingPathExtension().lastPathComponent ?? name}
     init(){try? FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)}
     func notice(_ s:String){problem=s;status="请检查输入"}
-    func clearSelection(){selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false}
+    func clearSelection(){selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
     func show(_ s:String){status=s;problem=""}
     func run(_ req:Dict, _ message:String,_ completion:@escaping(Dict)->Void){
         guard !busy else{return}
@@ -117,28 +125,12 @@ final class Studio:ObservableObject {
         guard !busy else{return}
         do {
             var next=submitted
-            for i in next.features.indices where !next.features[i].skip {
-                let f=next.features[i]
-                if f.kind=="strip"{
-                    guard f.points.allSatisfy({$0.count==3}), (f.openings ?? []).allSatisfy({$0.count==5 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}) else{throw StatusError("无效的折弯或孔槽表")}
+            let request=try next.buildRequest(in:temp)
+            run(request,"几何重建中…"){[self] res in
+                if mode==3 && next.assembly==nil && res["importedAssembly"] as? Bool==true {
+                    next.assembly=true
                 }
-                guard f.points.allSatisfy({$0.count>=2 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}),
-                      f.p.values.allSatisfy({$0.isFinite && abs($0)<1e6}),
-                      f.basis.isEmpty || f.basis.count==9 else {throw StatusError("模型含缺失或不合理的参数")}
-                try next.resolveSketch(at:i)
-            }
-            var records=[Dict]()
-            for op in next.features{
-                var path=""
-                if op.kind=="import" {
-                    guard let data=next.assets[op.asset],UUID(uuidString:op.id) != nil,["step","stp","igs","iges","brep"].contains(op.asset.components(separatedBy:".").last ?? "") else {throw StatusError("项目内缺少导入数据或文件格式无效。")}
-                    let file=temp.appendingPathComponent(op.id+"."+(op.asset.components(separatedBy:".").last ?? "step"))
-                    if !FileManager.default.fileExists(atPath:file.path){try data.write(to:file,options:.atomic)}
-                    path=file.path
-                }
-                records.append(try op.buildRecord(in:next,file:path))
-            }
-            run(["action":"build","features":records],"几何重建中…"){[self] res in
+                placements=res["placements"] as? [String:[Double]] ?? [:]
                 let rows=res["bodies"] as? [Dict] ?? []
                 if mode==0 {history.append(doc);future=[]}
                 if mode==1 {future.append(doc);_ = history.popLast()}
@@ -157,7 +149,8 @@ final class Studio:ObservableObject {
                 resetCommand()
                 solo=""
                 clearSelection();exploded=0
-                if mode==3{welcomePage=nil;selectionFilter = .none;zoomBox=false;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
+                if (mode==1 || mode==2) && tab != 6{tab=next.assembly==true ? 3:0}
+                if mode==3{atStart=false;welcomePage=nil;selectionFilter = .none;zoomBox=false;drawingFile=nil;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
                 if mode==0 && next.assembly==true && submitted.features.last?.kind=="import"{tab=3}
                 if let op=pending,mode==0{
                     if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
@@ -192,12 +185,12 @@ final class Studio:ObservableObject {
     func canDiscard()->Bool{
         if busy{return false}
         if !dirty && draft==nil{return true}
-        let a=NSAlert();a.messageText="先保存当前设计？";a.informativeText=draft==nil ? "当前项目含未保存的修改。":"草稿还没有应用。取消并点「应用」后才能把草稿写入项目。"
-        if draft==nil{a.addButton(withTitle:"保存")}
+        let a=NSAlert();a.messageText="要保留可编辑的设计历史吗？";a.informativeText=draft==nil ? "已导出的几何文件不包含草图、配合和配置。可另存 .axis 副本以继续编辑。":"草稿还没有应用。取消并点「应用」后才能把草稿写入项目。"
+        if draft==nil{a.addButton(withTitle:"保留工程副本…")}
         a.addButton(withTitle:"取消");a.addButton(withTitle:"放弃修改")
         let r=a.runModal()
         if draft != nil{return r == .alertSecondButtonReturn}
-        if r == .alertFirstButtonReturn {save();return !dirty}
+        if r == .alertFirstButtonReturn {archive();return !dirty}
         return r == .alertThirdButtonReturn
     }
     private func remember(_ file:URL){
@@ -206,6 +199,12 @@ final class Studio:ObservableObject {
         #endif
     }
     func save(asCopy:Bool=false){
+        guard !busy,!atStart,chooser==nil,panel.isEmpty else{return}
+        if drawingFile != nil{saveDrawing();return}
+        if hasCommand{notice("先应用或取消当前特征。");return}
+        saveSolidWorks(configure:asCopy)
+    }
+    func archive(asCopy:Bool=false){
         guard !busy else{return}
         if draft != nil{notice("先应用或取消当前特征。");return}
         var f=url
@@ -222,30 +221,35 @@ final class Studio:ObservableObject {
         }catch{notice(error.localizedDescription)}}
     }
     func open(_ file:URL?=nil,append:Bool=false,forDrawing:Bool=false,inFolder:URL?=nil){
-        var u=file
-        if u==nil{
-            let p=NSOpenPanel();p.allowsMultipleSelection=false;p.directoryURL=inFolder
+        chooser?.finish()
+        guard !busy else{return}
+        if append && (!modeling || hasCommand){notice("请先完成当前操作。");return}
+        var files=file.map{[$0]} ?? []
+        if files.isEmpty{
+            let p=NSOpenPanel();p.allowsMultipleSelection=append;p.directoryURL=inFolder
             if forDrawing{p.message="选择要生成工程图的零件或装配体。"}
-            let formats=["step","stp","brep","igs","iges"]+(append ? []:["axis"])
-            p.allowedContentTypes=formats.compactMap{UTType(filenameExtension:$0)}
-            guard p.runModal() == .OK else{return};u=p.url
+            if append{p.message="可以多选，每个文件作为一个独立零部件插入，保留原始坐标。"}
+            p.allowedContentTypes=Self.formats.compactMap{UTType(filenameExtension:$0)}
+            guard p.runModal() == .OK else{return};files=p.urls
         }
-        guard let file=u,!busy,append || canDiscard() else{return}
-        if append && hasCommand{notice("请先完成当前操作。");return}
+        if append{insertComponents(files);return}
+        guard let file=files.first,canDiscard() else{return}
         let ext=file.pathExtension.lowercased()
         do{
+            guard Self.formats.contains(ext) else{throw StatusError("支持 STEP、IGES、BREP 和 .axis 项目。请先在 SOLIDWORKS 将原生模型另存为 STEP。")}
+            let title=file.deletingPathExtension().lastPathComponent
+            let project:Project
             if ext=="axis"{
-                let project=try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-                guard (1...4).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
-                rebuild(project,mode:3,fit:true){self.remember(file);self.url=file;self.name=file.deletingPathExtension().lastPathComponent;if forDrawing{self.trigger("drawing")}}
-                return
+                project=try Project.readProject(file)
+            }else{
+                var op=Feature("import",title)
+                op.asset=op.id+"."+ext
+                project=Project(features:[op],assets:[op.asset:try Data(contentsOf:file)])
             }
-            guard ["step","stp","iges","igs","brep"].contains(ext) else{throw StatusError("支持 STEP、IGES、BREP 和 .axis 项目。请在 Windows 工作站将 SLDPRT 或 SLDASM 另存为 STEP。")}
-            var op=Feature("import",file.deletingPathExtension().lastPathComponent)
-            var next=append ? doc:Project()
-            op.asset=op.id+"."+ext
-            next.assets[op.asset]=try Data(contentsOf:file);next.features.append(op);if append{next.assembly=true}
-            rebuild(next,mode:append ? 0:3,fit:true){if !append{self.remember(file);self.url=nil;self.name=op.name;if forDrawing{self.trigger("drawing")}}}
+            rebuild(project,mode:3,fit:true){
+                self.remember(file);self.url=ext=="axis" ? file:nil;self.name=title
+                if forDrawing{self.projectViews(wholeModel:true)}
+            }
         }catch{notice(error.localizedDescription)}
     }
     func select(_ pick:Pick?,pair:Bool=false){
@@ -253,6 +257,14 @@ final class Studio:ObservableObject {
         if pickingLimit{chooseEndFace(pick);return}
         guard let hit=pick else{clearSelection();return}
         problem=""
+        if pickingMate {
+            guard hit.face >= 0 else{notice("请在模型上选择平面或圆柱面。");return}
+            if let first=focus {
+                guard first.id != hit.id else{notice("请在另一个零部件上选择配合面。");return}
+                second=hit;pickingMate=false;trigger("mate");return
+            }
+            focus=hit;show("再选择另一个零部件的配合面 · Esc 取消");return
+        }
         if let a=focus,(pair||pickingPair),hit != a{
             second=hit;pickingPair=false;measurePair();return
         }
@@ -282,7 +294,7 @@ final class Studio:ObservableObject {
             status=measure.replacingOccurrences(of:"\n",with:" · ")
         }
     }
-    func cancel(){resetCommand();problem="";showPalette=false;pickingPair=false;escapeCount+=1;status="就绪"}
+    func cancel(){resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false;escapeCount+=1;status="就绪"}
     func edit(_ f:Feature){
         guard f.kind != "import" else{notice("导入件可继续加孔、切除、圆角和移动。原始特征历史不在 STEP 中。");return}
         guard !hasCommand,!busy else{return}
@@ -292,7 +304,7 @@ final class Studio:ObservableObject {
     }
     func change(_ i:Int,delete:Bool=false){
         var next=doc;guard !hasCommand,next.features.indices.contains(i) else{return}
-        if delete{next.features.remove(at:i)}else{next.features[i].skip.toggle()}
+        if delete{next.fixed?.removeValue(forKey:next.features[i].id);next.features.remove(at:i)}else{next.features[i].skip.toggle()}
         rebuild(next)
     }
     func apply(){
@@ -301,10 +313,14 @@ final class Studio:ObservableObject {
         commitDraft()
     }
     func commitDraft(_ success:(()->Void)?=nil) {
-        guard let f=draft,!busy else{return}
+        guard var f=draft,!busy else{return}
+        if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
+        if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
         if f.limited && (f.other.isEmpty || f.p["endFace"]==nil){notice("请先选择终止平面。");return}
         if ["count","rows"].contains(where:{ if let d=f.p[$0]{return d.rounded() != d};return false}){notice("阵列数必须是整数。");return}
         var next=doc
+        if f.kind=="move",isFixed(f.target),f.p["copy"] != 1 {notice("请先浮动该零部件。");return}
+        if f.kind=="mate" || (f.kind=="move" && f.p["copy"]==1 && tab==3){next.assembly=true}
         if let k=editing,let i=doc.features.firstIndex(where:{$0.id==k}){next.features[i]=f}
         else{
             if let stagedSketch{next.features.append(stagedSketch)}
@@ -317,7 +333,7 @@ final class Studio:ObservableObject {
         dirty=true;viewID+=1
     }
     func trigger(_ k:String){
-        guard !busy else{return}
+        guard modeling,!busy else{return}
         showPalette=false;floatingBar="";problem=""
         if sectionView{endSection()}
         if adjustment.active{if adjustment.command==k{endAdjustment()}else{notice("请先确定或取消当前草图操作。")};return}
@@ -369,8 +385,12 @@ final class Studio:ObservableObject {
             guard draft != nil else{notice("请选择一个可编辑特征。");return}
             manager=1;treeVisible=true;quick.toggle();return
         case "measure":measurePair();return
-        case "collision":measurePair(true);return
+        case "collision":checkInterference();return
         case "insert":open(append:true);return
+        case "fix","duplicate":
+            guard let id=focus?.id ?? (parts.count==1 ? parts.first?.id:nil) else{notice("请选择一个零部件。");return}
+            if k=="fix"{toggleFixed(id)}else{duplicateComponent(id)}
+            return
         case "explode":exploded=exploded>0 ? 0:0.48;return
         case "isolate":solo = solo.isEmpty ? (focus?.id ?? ""):"";viewID+=1;return
         case "flow","flow3":guard focus != nil || parts.count==1 else{notice("请先选择一个实体");return};panelData=[:];panel=k;return
@@ -382,6 +402,13 @@ final class Studio:ObservableObject {
         default:break
         }
         let selected=focus?.id ?? (parts.count==1 ? parts[0].id:"")
+        if k=="mate", (focus?.face ?? -1)<0 || (second?.face ?? -1)<0 || second?.id==selected {
+            guard showing.count>1 else{notice("请先插入第二个零部件。");return}
+            if (focus?.face ?? -1)<0 {clearSelection()}
+            second=nil;pickingMate=true
+            show(focus==nil ? "选择第一个配合面 · Esc 取消":"选择另一个零部件的配合面 · Esc 取消")
+            return
+        }
         if ["push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
         if ["mate","boolean"].contains(k) && (second==nil || second?.id==selected){pickingPair=true;notice("用 ⇧ 选中两个对象后重试");return}
         if k=="mate" && ((focus?.face ?? -1)<0 || (second?.face ?? -1)<0){notice("在模型上选两个平面或两个圆柱面。");return}
@@ -396,19 +423,35 @@ final class Studio:ObservableObject {
                 q.kind="resize";q.name="修改圆柱直径";add(["d":d])
             }else if info["basis"] != nil{add(["distance":1])}
             else{notice("请先在实体上选平面或圆柱面");return}
-        case "mate":add(["angle":90,"mode":0,"gap":0])
+        case "mate":
+            if isFixed(selected) && !isFixed(q.other) {
+                let moving=q.other;q.other=selected;q.target=moving
+                let face=q.p["face"];q.p["face"]=q.p["ref"];q.p["ref"]=face
+            }
+            add(["angle":90,"mode":0,"gap":0])
         case "loft":q.points=sections0;add(["solid":1])
         case "sweep","curve":q.points=sweep0;add(["solid":1,"d":5,"spline":1])
         case "sphere":add(["d":25])
         case "linear","radial":
             add(["count":4,"angle":360,"dx":35,"dy":0,"dz":0,"rows":1,"pitch":30])
             if let seed=activeFeature,seed.cutter,!seed.skip,seed.target==selected{q.selectSource(seed)}
+        case "paint":
+            if let piece=parts.first(where:{$0.id==selected}){
+                let surface=look(piece),face=focus?.face ?? -1
+                let finish=surface.faces[face] ?? surface.body
+                q.finish=finish;q.color=finish.color;q.name="外观 · "+finish.title
+                q.p["faceOnly"]=face>=0 ? 1:0
+                wireframe=false
+            }
         case "scale":add(["factor":1.5])
         case "reference":
             q.target="";q.name=nextName("基准面")
             add(["axis":Double(selectedPlane?.rawValue ?? 0),"distance":10])
             q.basis=info["basis"] as? [Double] ?? []
-        case "move":add(["rx":0,"ry":0,"rz":0])
+        case "move":
+            exploded=0
+            guard !isFixed(selected) else{notice("该零部件已固定，先选择「浮动」再移动。");return}
+            add(["rx":0,"ry":0,"rz":0])
         case "fillet","chamfer":add(["r":1,"edges":(q.p["edge"] ?? 0)>0 ? 0:1])
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])
         case "sheet":add(["w":68,"h":42,"t":1.5,"r":3,"leg":18,"angle":90,"k":0.40,"bends":2])

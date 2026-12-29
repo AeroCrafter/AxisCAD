@@ -110,6 +110,11 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        func usesComponents(_ features:[Feature],_ fixed:[String:[Double]]?)->Bool{
+            fixed?.isEmpty==false || features.contains{$0.finish != nil || $0.sourcePose != nil || ($0.kind=="import" && $0.p["component"]==1)}
+        }
+        if revision>=5 || usesComponents(features,fixed) ||
+            (configurations ?? [:]).values.contains(where:{usesComponents($0.features,$0.fixed)}) {return 5}
         func newGeometry(_ feature:Feature)->Bool{
             feature.usesCutter || (feature.p["profile"] ?? 0)>=6 ||
             (feature.contours ?? []).contains{($0.p["profile"] ?? 0)>=6} ||

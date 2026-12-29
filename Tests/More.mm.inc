@@ -21,6 +21,14 @@ static void relationTests(){
     check(bad[@"error"]!=nil,"inconsistent closed loop rejected");
     auto chain=R(@{@"action":@"build",@"features":@[a,b,c,ab,bc,link(@"m5",@"c",@"a",7)]});
     check([chain[@"mates"][@"fixed"] intValue]==1,"implicit assembly anchor");
+    NSArray *pose=chain[@"placements"][@"c"];
+    check(pose.count==12,"solved component exposes a rigid placement");
+    auto fixedPose=R(@{@"action":@"build",@"features":@[a,b,c],@"fixed":@{@"c":pose}});
+    check(fabs([fixedPose[@"bodies"][2][@"mesh"][@"lo"][2] doubleValue]-9)<.0001,"fix at solved pose survives removal of mate");
+    auto anchored=R(@{@"action":@"build",@"features":@[a,b,ab],@"fixed":@{@"a":@[]}});
+    check(fabs([anchored[@"bodies"][1][@"mesh"][@"lo"][2] doubleValue]-4)<.0001,"first inserted part grounded in assembly");
+    auto conflict=[engine request:@{@"action":@"build",@"features":@[a,b,ab],@"fixed":@{@"a":@[],@"b":@[]}}];
+    check(conflict[@"error"]!=nil,"two incompatible fixed poses reject a mate");
     auto c1=op(@"a",@"pad",@{@"d":@20,@"profile":@1,@"depth":@8});
     auto c2=op(@"b",@"pad",@{@"d":@12,@"profile":@1,@"x":@14,@"depth":@12});
     auto coax=R(@{@"action":@"build",@"features":@[c1,c2,op(@"k",@"mate",@{@"face":@0,@"ref":@0},@[],@"b",@"a")]});

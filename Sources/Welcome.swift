@@ -163,7 +163,7 @@ struct WelcomeDialog:View{
                     launch("asmTemplate","square.stack.3d.up","装配体"){s.newDocument(true)}
                     launch("drawingTemplate","doc.text","工程图"){s.startDrawing()}
                     Spacer(minLength:0)
-                    Button("高级…"){s.panel="new"}.buttonStyle(.plain).foregroundStyle(blueInk)
+                    Button("高级…"){s.chooseDocument(advanced:true)}.buttonStyle(.plain).foregroundStyle(blueInk)
                 }
                 Divider()
                 more("最近使用的文档",false)
@@ -262,7 +262,7 @@ struct WelcomeDialog:View{
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).padding(.horizontal,26).padding(.vertical,18)
             Divider()
             HStack{
-                Toggle("启动时不显示",isOn:$skip).toggleStyle(.checkbox)
+                Toggle("取消新建后不显示欢迎页",isOn:$skip).toggleStyle(.checkbox)
                 if !s.problem.isEmpty{Text(s.problem).foregroundStyle(.red).lineLimit(1).help(s.problem)}
                 Spacer()
                 Text("AxisCAD  "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).foregroundStyle(infoGray)

@@ -27,12 +27,12 @@ let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图"]
 let tabOrder = [0,6,1,2,3,4,5]
 let toolset:[[Tool]] = [
     [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
-     Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("material","材质","cube.transparent"),Tool("scale","缩放比例","arrow.up.left.and.arrow.down.right"),Tool("instant","Instant3D","arrow.up.and.down"),Tool("reference","参考几何体","square.3.layers.3d")],
+     Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("paint","编辑外观","paintpalette"),Tool("material","材质","cube.transparent"),Tool("scale","缩放比例","arrow.up.left.and.arrow.down.right"),Tool("instant","Instant3D","arrow.up.and.down"),Tool("reference","参考几何体","square.3.layers.3d")],
     [Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
-    [Tool("insert","插入零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
+    [Tool("insert","插入零部件","plus.square.on.square"),Tool("fix","固定 / 浮动","pin"),Tool("duplicate","复制零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
     [Tool("dim","快捷尺寸","ruler","⇧D"),Tool("measure","测量","lines.measurement.horizontal","M"),Tool("mass","质量属性","scalemass"),Tool("collision","干涉","square.on.square.dashed"),Tool("flow","二维流场","wind"),Tool("flow3","三维流场","tornado"),Tool("section","截线","scissors"),Tool("drawing","工程图","doc.text")],
-    [Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("group","SOLIDWORKS","shippingbox"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
+    [Tool("group","SOLIDWORKS","shippingbox"),Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
     [Tool("sketch","草图绘制","pencil.and.outline"),Tool("smart","智能尺寸","ruler"),
      Tool("line","直线","line.diagonal","L"),Tool("rect","边角矩形","rectangle"),
      Tool("centerRect","中心矩形","rectangle.dashed"),Tool("circle","圆","circle","C"),
@@ -45,6 +45,8 @@ let sections0:[[Double]]=[[0,0,0,62,62,2],[22,3,0,68,58,2],[48,7,0,45,37,2],[76,
 let sweep0:[[Double]]=[[-37,-18,0],[-23,8,4],[0,15,12],[24,-8,23],[36,6,33]]
 struct Feature: Codable, Identifiable, Equatable {
     var id=UUID().uuidString, kind:String, name:String, p:Params
+    var finish:Finish?
+    var sourcePose:[Double]?
     var sketchID:String?
     var planeID:String?
     var contours:[SketchContour]?
@@ -60,6 +62,7 @@ struct Feature: Codable, Identifiable, Equatable {
         var out=try contourRecord()
         out["id"]=id;out["kind"]=kind;out["name"]=name;out["target"]=target
         out["other"]=other;out["skip"]=skip;out["color"]=color
+        out["sourcePose"]=sourcePose
         out["file"]=file;out["openings"]=openings ?? []
         out["contours"]=try (contours ?? []).map{try $0.feature(basis).contourRecord()}
         return out
@@ -114,6 +117,7 @@ struct Project:Codable,Equatable{
     var hidden=Set<String>()
     var revision=1
     var assembly:Bool?
+    var fixed:[String:[Double]]?
     var material:Material?
     var currentConfig:String?
     var configurations:[String:ModelConfig]?

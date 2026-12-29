@@ -56,6 +56,8 @@
 #include <gp_Pln.hxx>
 #include <Bnd_Box.hxx>
 #include <STEPControl_Reader.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepRepr_NextAssemblyUsageOccurrence.hxx>
 #include <STEPControl_Writer.hxx>
 #include <IGESControl_Reader.hxx>
 #include <IGESControl_Writer.hxx>
@@ -407,7 +409,7 @@ static Shape makeShape(NSString *kind,D f){
     return BRepPrimAPI_MakePrism(seed,depth*pl.n).Shape();
 }
 
-struct Item{Shape s;string name;string color;};
+struct Item{Shape s;string name;string color;bool assembly=false;};
 using Model=map<string,Item>;
 static Item get(const Model&m,const string&key){
     auto it=m.find(key);need(it!=m.end(),"请先在视图中选中目标实体，或恢复上游特征");return it->second;
@@ -548,7 +550,7 @@ static Shape mate(const Shape&sh,const Shape&ref,D p){
     V dr(o,r);double along=dr.Dot(V(v));double gap=val(p,@"gap");
     return move(out,cyl?dr-along*V(v)+gap*V(v):(along+gap)*V(v));
 }
-static Shape readCAD(NSString *file){
+static Shape readCAD(NSString *file,bool *assembly=nullptr){
     const char*path=file.fileSystemRepresentation;
     NSString *ext=file.pathExtension.lowercaseString;Shape s;
     if([ext isEqual:@"brep"]){
@@ -557,6 +559,14 @@ static Shape readCAD(NSString *file){
         IGESControl_Reader in;need(in.ReadFile(path)==IFSelect_RetDone,"IGES 读取失败");in.TransferRoots();s=in.OneShape();
     }else{
         STEPControl_Reader in;need(in.ReadFile(path)==IFSelect_RetDone,"STEP 读取失败，检查格式与文件完整性");
+        if(assembly){
+            auto model=in.StepModel();
+            for(int i=1;i<=model->NbEntities();++i){
+                if(model->Value(i)->IsKind(STANDARD_TYPE(StepRepr_NextAssemblyUsageOccurrence))){
+                    *assembly=true;break;
+                }
+            }
+        }
         in.TransferRoots();s=in.OneShape();
     }
     need(!s.IsNull(),"导入文件中没有实体");return s;
@@ -605,13 +615,33 @@ static D endReference(const Model &m,D f){
     copy[@"p"]=settings;return copy;
 }
 #include "PatternKernel.hpp"
+static Shape placed(const Shape&shape,NSArray*values){
+        if(!values.count)return shape;
+        need(values.count==12,"固定位置数据不完整");
+        double a[12];
+        for(int i=0;i<12;i++){
+            a[i]=[values[i] doubleValue];
+            need(isfinite(a[i])&&abs(a[i])<1.e8,"固定位置超出范围");
+        }
+        gp_Trsf t;
+        t.SetValues(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],a[11]);
+        need(!t.IsNegative()&&abs(t.ScaleFactor()-1)<1.e-8,"固定位置必须为刚体变换");
+        return BRepBuilderAPI_Transform(shape,t,false).Shape();
+}
 static void build(Model&m,D f){
     string key=str(f[@"id"]),kind=str(f[@"kind"]),a=str(f[@"target"]),b=str(f[@"other"]);
     D p=f[@"p"];if([f[@"skip"] boolValue])return;
     auto put=[&](string id,Shape s,string name,string c){need(!s.IsNull(),"运算没有返回实体");m[id]={s,name,c};};
     string title=str(f[@"name"]),col=str(f[@"color"]);
     if(kind=="import"){
-        Shape all=readCAD(f[@"file"]);int j=0;const char*palette[]={"5A879F","71B3A3","DF9B51","95A6B8","49747C","8498BC","B87054"};
+        bool assembly=false;
+        Shape all=readCAD(f[@"file"],&assembly);
+        // Inserted files are rigid components, including multi-solid parts.
+        if(val(p,@"component")==1){
+            need(countOf(all,TopAbs_SOLID)>0,"装配零部件需要封闭实体");
+            put(key,all,title,col);return;
+        }
+        int j=0;const char*palette[]={"5A879F","71B3A3","DF9B51","95A6B8","49747C","8498BC","B87054"};
         // Keep separately selectable solids and all surface / curve components.
         for(auto typ:{TopAbs_SOLID,TopAbs_SHELL,TopAbs_FACE,TopAbs_WIRE,TopAbs_EDGE}){
             TopAbs_ShapeEnum skip=typ==TopAbs_SOLID?TopAbs_SHAPE:TopAbs_ShapeEnum(int(typ)-1);
@@ -622,7 +652,7 @@ static void build(Model&m,D f){
                 need(j<=15000,"单次导入限制为 15000 个体");
             }
         }
-        need(j>0,"未读到曲面或实体");return;
+        need(j>0,"未读到曲面或实体");m.at(key).assembly=assembly;return;
     }
     if(kind=="reference"){
         Plane frame(f);double d=val(p,@"distance");
@@ -630,7 +660,12 @@ static void build(Model&m,D f){
         return;
     }
     if(kind=="delete"){get(m,a);m.erase(a);return;}
-    if(kind=="paint"){Item old=get(m,a);put(a,old.s,old.name,col);return;}
+    if(kind=="paint"){
+        Item old=get(m,a);
+        if(val(p,@"faceOnly")==1)at(old.s,TopAbs_FACE,int(val(p,@"face",-1)));
+        else put(a,old.s,old.name,col);
+        return;
+    }
     if(kind=="linear"||kind=="radial"){
         Item old=get(m,a);
         if(val(p,@"patternFeature")){
@@ -650,7 +685,9 @@ static void build(Model&m,D f){
         need(a!=b,"请选择两个不同的实体");
         int op=val(p,@"op");out=booleanOp(get(m,a).s,get(m,b).s,op==0?"union":op==1?"cut":"common");m.erase(b);replace=true;
     }else if(kind=="scale"||kind=="push"||kind=="resize"||kind=="move"||kind=="mirror"||kind=="offset"||kind=="shell"||kind=="section"||kind=="fillet"||kind=="chamfer"){
-        out=adjust(get(m,a).s,f[@"kind"],f);
+        Shape source=get(m,a).s;
+        if(kind=="move"&&val(p,@"copy"))source=placed(source,f[@"sourcePose"]);
+        out=adjust(source,f[@"kind"],f);
         replace=kind!="section"&&!(kind=="mirror"||val(p,@"copy"));
     }else{
         out=makeShape(f[@"kind"],endReference(m,f));
@@ -956,9 +993,20 @@ static D flow(const Shape&body,D args){
                 NSMutableArray* bodies=[NSMutableArray array];
                 map<string,pair<Shape,NSDictionary*>> next;
                 Model adjusted=i?steps.back():Model{};
-                D report=solve::assembly(adjusted,fs);
+                D report=solve::assembly(adjusted,fs,args[@"fixed"]);
+                NSMutableDictionary *placements=[NSMutableDictionary dictionary];
+                bool importedAssembly=false;
                 MeshInstances instances;
                 if(i)for(auto &[id,entry]:adjusted){
+                    importedAssembly|=entry.assembly;
+                    // Rigid moves use TopLoc_Location, relative to the un-mated model.
+                    const auto& base=steps.back().at(id).s;
+                    if(!entry.s.Location().IsEqual(base.Location())){
+                        gp_Trsf delta=entry.s.Location().Transformation()*base.Location().Transformation().Inverted();
+                        NSMutableArray *values=[NSMutableArray array];
+                        for(int row=1;row<=3;row++)for(int col=1;col<=4;col++)[values addObject:@(delta.Value(row,col))];
+                        placements[ns(id)]=values;
+                    }
                     auto old=_mesh.find(id);
                     D surf=(old!=_mesh.end()&&old->second.first.IsEqual(entry.s))?old->second.second:instances.find(entry.s);
                     if(!surf)surf=tessellate(entry.s);
@@ -967,7 +1015,7 @@ static D flow(const Shape&body,D args){
                     [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
                 }
                 _steps.swap(steps);_keys.swap(k);_mesh.swap(next);_current.swap(adjusted);
-                return @{@"bodies":bodies,@"mates":report};
+                return @{@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
             }
             need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
             if([action isEqual:@"export"])return writeOut(m,args);

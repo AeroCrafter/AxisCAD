@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import CryptoKit
+import UniformTypeIdentifiers
 
 // Sender-controlled handoff. Explicit private folder selection, atomic publication, no network client.
 struct NativeRequest {
@@ -29,103 +30,239 @@ struct NativeRequest {
         let data=try Data(contentsOf:f,options:.mappedIfSafe)
         return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
     }
-    func publish(_ counts:[Int])throws{
-        guard !counts.isEmpty,counts.allSatisfy({$0>0}),assembly || counts.count==1,
-              try Self.endpoint(job.deletingLastPathComponent())==host else{throw StatusError("写入端已离线或实体计数不符")}
-        var list="\(host.marker) \(host.session) "+(assembly ? "ASSEMBLY":"PART")+"\n"
-        for (i,n) in counts.enumerated(){
-            let key=String(format:"P%05d",i+1)
-            let hash=try Self.hash(job.appendingPathComponent(key+".STEP"))
-            list+="\(key)\t\(n)\t\(hash)\n"
+    static func manifest(in folder: URL, assembly: Bool, counts: [Int], prefix: String) throws -> String {
+        guard (1...5000).contains(counts.count),counts.allSatisfy({ (1...15000).contains($0) }),
+              assembly || counts.count == 1 else { throw StatusError("原生导出实体计数无效。") }
+        var list = prefix + (assembly ? " ASSEMBLY\n" : " PART\n")
+        for (i,n) in counts.enumerated() {
+            let key = String(format:"P%05d",i+1)
+            let file = folder.appendingPathComponent(key+".STEP")
+            let attrs = try file.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+            guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, let size=attrs.fileSize,
+                  (1..<(512*1024*1024)).contains(size) else { throw StatusError("无法提交空文件或超过 512 MB 的零件。") }
+            list += "\(key)\t\(n)\t\(try hash(file))\n"
         }
+        return list
+    }
+    func publish(_ counts:[Int])throws{
+        let list = try Self.manifest(in:job,assembly:assembly,counts:counts,prefix:host.marker+" "+host.session)
+        guard try Self.endpoint(job.deletingLastPathComponent()) == host else { throw StatusError("写入端已更换，请重新连接。") }
         try list.write(to:job.appendingPathComponent("ready.txt"),atomically:true,encoding:.ascii)
     }
-    func read(_ count:Int)throws->URL?{
+    static func makeOffline(in job: URL, destination: URL, assembly: Bool, counts: [Int]) throws {
+        let manifest = try manifest(in:job,assembly:assembly,counts:counts,prefix:"AXIS-OFFLINE 1")
+        try manifest.write(to:job.appendingPathComponent("AxisConvert.txt"),atomically:true,encoding:.ascii)
+        let how = """
+        This folder contains STEP input for a pending SOLIDWORKS conversion.
+        On Windows, close all documents in licensed SOLIDWORKS 2024/2025.
+        Drag this entire trusted folder onto AxisSW24Host.exe (0.7 or later) and confirm.
+        Collect the Native2024 or Native2025 folder after successful verification.
+        Keep all assembly components together.
+        https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge
+        """
+        try how.write(to:job.appendingPathComponent("README.txt"),atomically:true,encoding:.utf8)
+        try FileManager.default.moveItem(at:job,to:destination)
+    }
+    // Only publish the precise files named in a matching, complete receipt.
+    // Stage copies beside the destination, so a failure cannot leave a half assembly.
+    func read(_ count:Int, deliverTo destination:URL? = nil)throws->URL?{
+        let fm = FileManager.default
         let failed=job.appendingPathComponent("failed.txt")
         if let why=try? String(contentsOf:failed,encoding:.utf8){throw StatusError("写入端报告错误 · "+why)}
         guard let text=try? String(contentsOf:job.appendingPathComponent("complete.txt"),encoding:.utf8) else{return nil}
         let lines=text.split(separator:"\n").map(String.init)
-        guard lines.count==1+count+(assembly ? 1:0),lines[0]==host.header else{throw StatusError("原生回执数量或版本错误。")}
+        guard count>0, assembly || count==1,lines.count==1+count+(assembly ? 1:0),lines[0]==host.header else{throw StatusError("原生回执数量或版本错误。")}
         let f=job.appendingPathComponent(host.folder)
-        guard (try f.resourceValues(forKeys:[.isSymbolicLinkKey])).isSymbolicLink != true else{throw StatusError("原生输出目录无效。")}
+        for directory in [job,f] {
+            let attrs = try directory.resourceValues(forKeys:[.isSymbolicLinkKey,.isDirectoryKey])
+            guard attrs.isSymbolicLink != true,attrs.isDirectory == true else { throw StatusError("原生输出目录无效。") }
+        }
+        let stage = destination?.deletingLastPathComponent().appendingPathComponent(".Axis-"+UUID().uuidString,isDirectory:true)
+        if let stage { try fm.createDirectory(at:stage,withIntermediateDirectories:false) }
+        defer { if let stage { try? fm.removeItem(at:stage) } }
         for i in 1..<lines.count{
             let name=i>count ? "Axis_Set.SLDASM":String(format:"P%05d.SLDPRT",i)
             let item=f.appendingPathComponent(name)
-            guard (try item.resourceValues(forKeys:[.isSymbolicLinkKey])).isSymbolicLink != true,
-                  try name+"\t"+Self.hash(item)==lines[i] else{throw StatusError("Windows 回读文件与本地副本不符。")}
+            let attrs=try item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard attrs.isSymbolicLink != true,attrs.isRegularFile == true,(attrs.fileSize ?? 0)>1024 else {
+                throw StatusError("原生文件缺失或过小。")
+            }
+            var checked=item
+            if let stage {
+                checked=stage.appendingPathComponent(name)
+                try fm.copyItem(at:item,to:checked)
+            }
+            guard try name+"\t"+Self.hash(checked)==lines[i] else { throw StatusError("Windows 回读文件与本地副本不符。") }
         }
-        return f
+        guard let destination,let stage else { return f }
+        if assembly {
+            let main = destination.pathExtension.lowercased()=="sldasm" ? destination.lastPathComponent : destination.lastPathComponent + ".SLDASM"
+            if main != "Axis_Set.SLDASM" {
+                try fm.moveItem(at:stage.appendingPathComponent("Axis_Set.SLDASM"),to:stage.appendingPathComponent(main))
+            }
+            try fm.moveItem(at:stage,to:destination)
+            return destination.appendingPathComponent(main)
+        }
+        guard destination.pathExtension.lowercased()=="sldprt" else { throw StatusError("零件必须使用 .SLDPRT 扩展名。") }
+        try fm.moveItem(at:stage.appendingPathComponent("P00001.SLDPRT"),to:destination)
+        return destination
     }
 }
 
+extension Project {
+    var nativeExtension: String { assembly == true ? "SLDASM" : "SLDPRT" }
+}
+
 extension Studio {
-    func native(_ assembly:Bool){
-        guard !busy,!showing.isEmpty else{return}
-        let picker=NSOpenPanel()
-        picker.canChooseDirectories=true;picker.canChooseFiles=false
-        picker.prompt="选择我的写入端"
-        picker.message="选择你自己的 SOLIDWORKS 2024 或 2025 写入端已打开的专用共享目录。将写入可见实体。"
-        guard picker.runModal() == .OK,let root=picker.url else{return}
+    var writerConnected:Bool {
+        guard let writer else{return false}
+        return (try? NativeRequest.endpoint(writer.root)) == writer.host
+    }
+    func saveSolidWorks(configure:Bool) {
+        guard modeling,!busy,!hasCommand,waiting==nil else {notice("请先完成当前操作或等待上一次写入。");return}
+        guard !showing.isEmpty else {notice("请先建立或显示要导出的零件。");return}
+        if !writerConnected { writer=nil }
+        if configure || writer==nil { panel="send" }
+        else { exportSolidWorks(offline:false) }
+    }
+
+    func exportSolidWorks(offline: Bool) {
+        let assembly=doc.assembly==true
+        let items=showing
+        guard !busy,!items.isEmpty,!hasCommand,waiting==nil else{return}
+        guard offline || writerConnected else{writer=nil;notice("写入端已断开，请重新连接。");return}
+        let picker=NSSavePanel()
+        picker.canCreateDirectories=true
+        picker.prompt=offline ? "准备转换包":"保存"
+        picker.nameFieldStringValue=basename+(offline ? " - SOLIDWORKS":assembly ? "" : ".SLDPRT")
+        if !offline && !assembly,let type=UTType(filenameExtension:"SLDPRT"){picker.allowedContentTypes=[type]}
+        picker.message=offline ? "新建待转换文件夹。在 Windows 将整个文件夹拖到 AxisSW24Host.exe。"
+            : assembly ? "新建装配文件夹，内含同名 .SLDASM 和全部引用的 .SLDPRT。":"保存 SOLIDWORKS 零件 (.SLDPRT)"
+        guard picker.runModal() == .OK,let dest=picker.url else{return}
+        let fm=FileManager.default
+        guard !fm.fileExists(atPath:dest.path) else{notice("请使用新名称。现有文件和文件夹均已保留。");return}
+        if !offline && !assembly && dest.pathExtension.lowercased() != "sldprt"{notice("请选择 .SLDPRT 文件名。");return}
         do{
-            let req=try NativeRequest(root,assembly:assembly)
-            run(["action":"export","format":"native","keys":showing.map{$0.id},"file":req.job.path,"assembly":assembly],"校验几何并准备写入…"){[self] r in
-                guard let counts=r["counts"] as? [Int] else{notice("生成实体清单失败");return}
-                let id=UUID();waiting=id;show("正在等待 Windows 写入端回读 · 可继续建模")
-                queue.async{
-                    do{try req.publish(counts)
-                        DispatchQueue.main.async{self.watch(req,id,counts.count,0)}
-                    }catch{DispatchQueue.main.async{self.waiting=nil;self.notice(error.localizedDescription)}}
+            var req:NativeRequest?
+            let work:URL
+            if offline {
+                work=dest.deletingLastPathComponent().appendingPathComponent(".Axis-"+UUID().uuidString)
+                try fm.createDirectory(at:work,withIntermediateDirectories:false)
+            } else {
+                guard let writer,writerConnected else{throw StatusError("写入端已断开，请重新连接。")}
+                let request=try NativeRequest(writer.root,assembly:assembly)
+                guard request.host==writer.host else{throw StatusError("写入端会话已改变，请重新连接。")}
+                req=request;work=request.job
+            }
+            let job=req
+            let request:Dict=["action":"export","format":"native","keys":items.map(\.id),"file":work.path,"assembly":assembly]
+            busy=true;show("正在核对 \(items.count) 个可见对象的实体与尺寸…")
+            queue.async { [self] in
+                do {
+                    let result=kernel.request(request)
+                    if let err=result["error"] as? String {throw StatusError(err)}
+                    guard let counts=result["counts"] as? [Int], counts.count==(assembly ? items.count:1) else {
+                        throw StatusError("导出清单不完整。")
+                    }
+                    if let job {
+                        try job.publish(counts)
+                        DispatchQueue.main.async {
+                            let id=UUID();self.waiting=id;self.busy=false
+                            self.show("等待 SOLIDWORKS 保存并回读 · 可继续建模")
+                            self.watch(job,id,counts.count,0,dest)
+                        }
+                    } else {
+                        try NativeRequest.makeOffline(in:work,destination:dest,assembly:assembly,counts:counts)
+                        DispatchQueue.main.async {
+                            self.busy=false;self.show("转换包已准备好 · 在 Windows 拖到 AxisSW24Host.exe 完成写入")
+                            NSWorkspace.shared.activateFileViewerSelecting([dest])
+                        }
+                    }
+                } catch {
+                    if offline {try? fm.removeItem(at:work)}
+                    DispatchQueue.main.async{self.busy=false;self.notice(error.localizedDescription)}
                 }
             }
         }catch{notice(error.localizedDescription)}
     }
-    func watch(_ req:NativeRequest,_ id:UUID,_ count:Int,_ attempts:Int){
+    func watch(_ req:NativeRequest,_ id:UUID,_ count:Int,_ attempts:Int,_ dest:URL){
         guard waiting==id else{return}
-        if attempts>900{waiting=nil;notice("未收到回读结果，不能确认原生件。检查私有目录内的回执。");return}
+        if attempts>900{waiting=nil;notice("未收到回读结果。请检查共享目录中的 "+req.job.lastPathComponent);return}
         DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+2){
-            do{
-                let f=try req.read(count)
+            do {
+                let file=try req.read(count,deliverTo:dest)
                 DispatchQueue.main.async{
                     guard self.waiting==id else{return}
-                    if let f{
-                        self.waiting=nil;self.show("Windows 写入端已回读 · 文件摘要一致")
-                        NSWorkspace.shared.open(f)
-                    }else{self.watch(req,id,count,attempts+1)}
+                    if let file {
+                        self.waiting=nil;self.show("已写入并校验 "+file.lastPathComponent)
+                        NSWorkspace.shared.activateFileViewerSelecting([file])
+                    } else {self.watch(req,id,count,attempts+1,dest)}
                 }
-            }catch{DispatchQueue.main.async{self.waiting=nil;self.notice(error.localizedDescription)}}
+            } catch {
+                DispatchQueue.main.async{
+                    self.waiting=nil;self.notice(error.localizedDescription+" · 检查 "+req.job.lastPathComponent)
+                }
+            }
         }
     }
 }
-struct SendPanel:View{
+
+struct SendPanel:View {
     @ObservedObject var s:Studio
-    func card(_ symbol:String,_ title:String,_ subtitle:String,_ action:@escaping()->Void)->some View{
-        Button(action:action){
-            HStack(spacing:14){
-                Image(systemName:symbol).font(.title2).foregroundStyle(teal).frame(width:30)
-                VStack(alignment:.leading,spacing:4){Text(title).font(.headline);Text(subtitle).font(.callout).foregroundStyle(infoGray)}
-                Spacer();Image(systemName:"chevron.right").foregroundStyle(infoGray)
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(13).background(.white,in:RoundedRectangle(cornerRadius:10))
-        }.buttonStyle(.plain)
-    }
-    func deliver(_ k:String){
+    @State private var error=""
+    private func closeAndRun(_ action:@escaping ()->Void){
+        s.afterSheet=action
         s.panel=""
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.28){s.export(k)}
+    }
+    private func connect() {
+        let picker=NSOpenPanel()
+        picker.canChooseDirectories=true;picker.canChooseFiles=false
+        picker.prompt="连接"
+        picker.message="选择你自己的 AxisSW24Host 正在使用的专用共享目录。"
+        guard picker.runModal() == .OK,let root=picker.url else{return}
+        do{
+            s.writer=(root,try NativeRequest.endpoint(root));error=""
+        }catch{self.error=error.localizedDescription}
     }
     var body:some View{
-        VStack(alignment:.leading,spacing:10){
-            HStack{Text("导出到 SOLIDWORKS 2025 / 2024").font(.title2.bold());Spacer();Button("关闭"){s.panel=""}.keyboardShortcut(.cancelAction)}
-            Text("可见几何体 \(s.showing.count) 个 · 保留 .axis 以编辑参数").foregroundStyle(infoGray)
-            Caption("本机导出")
-            card("cube","单个零件 · STEP","将可见实体合为一个产品"){deliver("step")}
-            card("square.stack.3d.up","单文件装配 · STEP","保留名称、颜色和位置"){deliver("assembly")}
-            Divider().padding(.vertical,2)
-            Caption("原生文件 · 需 Windows 写入端")
-            Text("需授权的 SOLIDWORKS 2025 或 2024 和专用共享目录。导出为导入实体或固定装配，发送装配时请附上引用件。").font(.callout).foregroundStyle(infoGray).fixedSize(horizontal:false,vertical:true)
-            HStack{
-                Button("连接并写入 SLDPRT"){deliver("nativePart")}
-                Button("连接并写入 SLDASM"){deliver("nativeAssembly")}
-            }.disabled(s.waiting != nil)
-            if s.waiting != nil{Text("等待写入结果…").foregroundStyle(teal)}
-        }.frame(width:525).padding(22).background(paper)
+        let assembly=s.doc.assembly==true
+        VStack(alignment:.leading,spacing:15){
+            HStack(spacing:12){
+                Image(systemName:assembly ? "square.stack.3d.up":"cube").font(.largeTitle).foregroundStyle(.tint)
+                VStack(alignment:.leading,spacing:4){
+                    Text("SOLIDWORKS "+s.documentKind.rawValue+"  ·  ."+s.doc.nativeExtension).font(.title2.bold())
+                    Text(assembly ? "固定装配体和 \(s.showing.count) 个引用零件，保存在同一文件夹。" : "将 \(s.showing.count) 个可见对象写入一个零件。").foregroundStyle(.secondary)
+                }
+            }
+            if s.parts.count != s.showing.count {
+                Label("隐藏和隔离之外的 \(s.parts.count-s.showing.count) 个对象不会导出。",systemImage:"eye.slash").foregroundStyle(.orange)
+            }
+            Divider()
+            Text("在 Windows 中打开已授权的 SOLIDWORKS 2024 或 2025，运行 AxisSW24Host，再连接同一个共享目录。")
+                .fixedSize(horizontal:false,vertical:true)
+            if let writer=s.writer {
+                HStack {
+                    Label(writer.host.folder+"  ·  "+writer.root.lastPathComponent,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+                    Spacer(); Button("断开"){s.writer=nil}
+                }
+            } else {
+                HStack{
+                    Button("连接写入端…"){connect()}
+                    Link("设置说明",destination:URL(string:"https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge")!)
+                }
+            }
+            if !error.isEmpty{Text(error).foregroundStyle(.red)}
+            Text("没有共享目录时，先准备转换包，再到 Windows 完成写入。只需要交换几何时可直接保存 STEP。")
+                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Divider()
+            HStack {
+                Button("导出 STEP…"){closeAndRun{s.export(assembly ? "assembly":"step")}}
+                Button("准备转换包…"){closeAndRun{s.exportSolidWorks(offline:true)}}
+                Spacer()
+                Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
+                Button("保存 ."+s.doc.nativeExtension+"…"){closeAndRun{s.exportSolidWorks(offline:false)}}
+                    .keyboardShortcut(.defaultAction).disabled(s.writer==nil)
+            }
+        }.frame(width:536).padding(22)
     }
 }

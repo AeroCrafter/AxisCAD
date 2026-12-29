@@ -10,3 +10,14 @@ Bridge/obj/
 *.axis
 *.STEP
 *.step
+# Keep native results, design data and per-user themes out of the source tree.
+*.[sS][lL][dD][pP][rR][tT]
+*.[sS][lL][dD][aA][sS][mM]
+*.[sS][lL][dD][dD][rR][wW]
+CommandImages/
+AxisHost.txt
+AxisConvert.txt
+*.dll
+*.exe
+*.msi
+*.cab

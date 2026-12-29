@@ -58,7 +58,9 @@ extension OrbitView {
         for h in hits{
             guard let id=h.node.name,let p=renderMemo[id] else{continue}
             let ends=p.surf["ends"] as? [Int] ?? []
-            let face=ends.firstIndex(where:{$0>h.faceIndex}) ?? -1
+            let offsets=faceOffsets[id] ?? [0]
+            let triangle=h.faceIndex+(offsets.indices.contains(h.geometryIndex) ? offsets[h.geometryIndex]:0)
+            let face=ends.firstIndex(where:{$0>triangle}) ?? -1
             return Pick(id:id,face:face,point:h.localCoordinates.array)
         }
         return nil

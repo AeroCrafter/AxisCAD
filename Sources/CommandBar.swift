@@ -32,7 +32,7 @@ struct CommandIcon:View{
     var size:CGFloat=24
     var body:some View{
         Group{
-            if let img=CommandImages.lookup(id=="reference" ? "plane":id,size){
+            if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
                 Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
             }else if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in
@@ -165,9 +165,9 @@ struct StandardBar:View{
     private func buttons(_ wide:Bool)->some View{
         HStack(spacing:1){
             button("home","house","欢迎使用 AxisCAD"){s.presentHome()}
-            button("new","doc","新建  Ctrl+N"){s.panel="new"}
+            button("new","doc","新建  Ctrl+N"){s.chooseDocument()}
             button("open","folder","打开  Ctrl+O"){s.open()}
-            button("save","externaldrive","保存  Ctrl+S"){s.save()}
+            button("save","externaldrive","保存为 SOLIDWORKS  Ctrl+S"){s.save()}
             if wide{
                 Menu{
                     Button("另存为…"){s.save(asCopy:true)}
@@ -194,12 +194,12 @@ struct StandardBar:View{
                 DesktopMenu(s:s)
                 Divider().frame(height:28)
                 buttons(geo.size.width>=1140)
-                Text(s.welcomePage != nil && s.doc.features.isEmpty ? "AxisCAD":s.basename+(s.dirty ? " *":""))
+                Text(s.atStart || (s.welcomePage != nil && s.doc.features.isEmpty) ? "AxisCAD":s.basename+(s.dirty ? " *":""))
                     .lineLimit(1).truncationMode(.middle).frame(minWidth:26,maxWidth:.infinity)
                     .padding(.horizontal,4).frame(height:30).overlay(TitleDrag())
                 if geo.size.width>1060{search.frame(width:geo.size.width>1200 ? 172:122)}
                 button("help","questionmark.circle","帮助"){s.openGuide()}
-                CaptionButtons()
+                CaptionButtons(studio:s)
             }.frame(width:geo.size.width,height:30)
         }.frame(height:31).background(barColor)
         .buttonStyle(ToolButtonStyle()).menuStyle(.borderlessButton).menuIndicator(.hidden).font(.system(size:12))
@@ -216,19 +216,21 @@ struct CommandBar:View {
     var groups:[[[String]]] {
         switch s.tab {
         case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["reference"],["curve"]],[["instant"]],[["boolean","radial","scale"]]]
+        case 3:return [[["insert"],["mate"],["linear"],["move"]],[["duplicate","fix","isolate"],["hole","boolean","reference"]],[["explode"],["collision"],["bom"]],[["drawing"],["instant"]]]
         case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["sketchFillet"],["convert","convertAll","solve"],["sketchOffset"],["relations"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]
         }
     }
     func item(_ id:String,_ small:Bool)->some View{
         let t=tool(id)
-        let title=id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
-        let active = (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
+        let assemblyTitles=["insert":"插入\n零部件","linear":"线性零部件\n阵列","move":"移动\n零部件","duplicate":"复制零部件","fix":s.focus.map{s.isFixed($0.id) ? "浮动":"固定"} ?? "固定 / 浮动","isolate":"隔离","boolean":"组合","explode":"爆炸视图","collision":"干涉检查","bom":"材料\n明细表"]
+        let title=s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
+        let active = (id=="mate" && s.pickingMate) || (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
         let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}
-            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
+            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:s.tab==3 ? 105 : ["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
             else{VStack(spacing:3){CommandIcon(id:id,size:22);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48).frame(height:66)}
         }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D))).help(title+"  "+t.key).accessibilityLabel(title)
     }
