@@ -219,12 +219,16 @@ private struct SWCanvas: NSViewRepresentable {
   final class Coordinator {
     var visible: [Bool] = []
   }
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeCoordinator() -> Coordinator {
+    let state = Coordinator()
+    state.visible = display.nodes.map { !$0.isHidden }
+    return state
+  }
   func makeNSView(context: Context) -> SCNView {
     let v = SCNView()
     v.scene = display.scene
     v.pointOfView = display.camera
-    v.backgroundColor = .windowBackgroundColor
+    v.backgroundColor = rgb("E8EBEF")
     v.antialiasingMode = .multisampling4X
     v.allowsCameraControl = true
     v.defaultCameraController.target = display.center
@@ -253,6 +257,11 @@ final class NativeDocument: ObservableObject {
   @Published var display: SWDisplay?
   @Published var problem = ""
   @Published var status = ""
+  @Published var search = ""
+  @Published var original = false
+  @Published var isolated: Int?
+  @Published var showHidden = false
+  @Published var attributes = false
   @Published var busy = false {didSet{owner?.objectWillChange.send()}}
   @Published var fields = [String: String]() {didSet{owner?.objectWillChange.send()}}
   var changes: [String: String] { fields.filter { display?.file.properties[$0.key] != $0.value } }
@@ -314,6 +323,9 @@ final class NativeDocument: ObservableObject {
         switch result {
         case .success(let data):
           if self.display == nil { self.fields = data.file.properties }
+          self.isolated=nil
+          self.showHidden=false
+          self.original=data.nodes.isEmpty
           self.display = data
           #if !AXIS_TEST
           RecentModels.remember(file)
@@ -388,10 +400,6 @@ final class NativeDocument: ObservableObject {
 
 private struct SWInspector: View {
   @ObservedObject var model: NativeDocument
-  @State private var original = false
-  @State private var isolated: Int?
-  @State private var showHidden = false
-  @State private var attributes = false
   @State private var reset = 0
 
   var body: some View {
@@ -409,7 +417,7 @@ private struct SWInspector: View {
       }
     }
     .frame(minWidth: 800, minHeight: 488)
-    .onChange(of: model.display.map(ObjectIdentifier.init)) { _, _ in isolated = nil }
+    .background(Color.white, ignoresSafeAreaEdges: [])
   }
   func workspace(_ display: SWDisplay) -> some View {
     VStack(spacing: 0) {
@@ -417,14 +425,15 @@ private struct SWInspector: View {
         Text(model.source.pathExtension.uppercased()).font(.headline)
         Text(display.file.configurations.joined(separator: " · ")).foregroundStyle(.secondary)
         Spacer()
-        Picker("显示", selection: $original) {
+        Picker("显示", selection: $model.original) {
           Text("三维").tag(false)
           Text("原图").tag(true)
         }.labelsHidden().pickerStyle(.segmented).frame(width: 148).disabled(display.image == nil || display.nodes.isEmpty)
         Button {
-          isolated = nil
-          original = false
-          showHidden = false
+          model.isolated = nil
+          model.original = false
+          model.showHidden = false
+          display.frameVisible()
           reset += 1
         } label: {
           Image(systemName: "viewfinder")
@@ -433,26 +442,26 @@ private struct SWInspector: View {
         Button(model.exchange==nil ? "选择配套 STEP…":"导入同名 STEP 实体"){model.importSolid()}
           .help(model.exchange?.path ?? "选择 STEP 在新标签中建模")
         Button("另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
-      }.padding(.horizontal, 16).padding(.vertical, 10)
+      }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
       Divider()
       HStack(spacing: 0) {
         VStack(spacing: 0) {
-          Picker("检查器", selection: $attributes) {
+          Picker("检查器", selection: $model.attributes) {
             Text("零件").tag(false)
             Text("属性").tag(true)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
-          if attributes {
+          if model.attributes {
             properties(display)
           } else {
             parts(display)
           }
         }.frame(width: 272).background(.background)
         Divider()
-        if original || display.nodes.isEmpty, let image = display.image {
+        if model.original || display.nodes.isEmpty, let image = display.image {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
-          SWCanvas(display: display, isolated: isolated, hidden: showHidden).id(reset)
+          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden).id(reset)
         }
       }
       Divider()
@@ -464,10 +473,15 @@ private struct SWInspector: View {
           Text(model.status)
         } else if display.nodes.isEmpty {
           Text("仅有文件预览 · 选择配套 STEP 可导入实体").foregroundStyle(.orange)
-        } else if original {
+        } else if model.original {
           Text("文件内嵌的 SOLIDWORKS 预览")
         } else {
-          Text("显示网格  ·  \(display.file.visible) 个可见件  ·  \(display.file.faces) 个三角面")
+          if let index=model.isolated,display.file.items.indices.contains(index){
+            Text("单独显示  ·  "+display.file.items[index].title)
+          }else{
+            let visible=model.showHidden ? display.file.items.count:display.file.visible
+            Text("显示网格  ·  \(visible) / \(display.file.items.count) 个零件  ·  已压缩 \(display.file.suppressed) 个引用")
+          }
         }
         Spacer()
         if display.file.unplaced > 0 {
@@ -479,38 +493,49 @@ private struct SWInspector: View {
     }
   }
   func parts(_ display: SWDisplay) -> some View {
-    VStack(spacing: 0) {
-      List {
-        Button {
-          isolated = nil
-          original = false
-        } label: {
-          Label(display.file.items.count > 1 ? "全部零件" : "零件视图", systemImage: "square.3.layers.3d")
-            .fontWeight(.medium)
-        }.buttonStyle(.plain)
-        ForEach(display.file.items.indices, id: \.self) { i in
-          let item = display.file.items[i]
-          Button {
-            isolated = isolated == i ? nil : i
-            original = false
-          } label: {
-            Label(item.title, systemImage: item.hidden ? "eye.slash" : "cube")
-              .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-              .foregroundColor(
-                isolated == i ? Color.accentColor : (item.hidden ? .secondary : .primary)
-              )
-              .lineLimit(1).help(item.label)
-          }.buttonStyle(.plain)
-        }
-      }.listStyle(.sidebar)
-      if display.file.items.contains(where: { $0.hidden }) {
-        Toggle("包括隐藏件", isOn: $showHidden).onChange(of: showHidden) { _, _ in
-          isolated = nil
-          original = false
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+    let items=display.file.items
+    let indices=items.indices.filter{model.search.isEmpty || items[$0].label.localizedCaseInsensitiveContains(model.search)}
+    return VStack(alignment:.leading,spacing:0){
+      if items.count>8{
+        TextField("筛选零件",text:$model.search).textFieldStyle(.roundedBorder)
+          .padding(.horizontal,10).padding(.bottom,8)
       }
-    }
+      Button {
+        model.isolated=nil
+        model.original=false
+      }label:{
+        HStack(spacing:7){
+          DeskGlyph("asm","square.stack.3d.up",16)
+          Text(items.count>1 ? "全部零件":"零件视图").fontWeight(.medium)
+          Spacer()
+          Text("\(indices.count)").foregroundStyle(.secondary)
+        }.padding(.horizontal,12).frame(height:28).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      Divider()
+      ScrollView{
+        LazyVStack(alignment:.leading,spacing:0){
+          ForEach(indices,id:\.self){i in
+            let item=items[i]
+            Button{
+              model.isolated=model.isolated==i ? nil:i
+              model.original=false
+            }label:{
+              HStack(spacing:7){
+                Image(systemName:item.hidden ? "eye.slash":"cube").frame(width:16).foregroundStyle(item.hidden ? infoGray:teal)
+                Text(item.title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength:0)
+              }.padding(.horizontal,12).frame(height:26).contentShape(Rectangle())
+            }.buttonStyle(ToolButtonStyle(active:model.isolated==i)).help(item.label)
+          }
+        }
+      }
+      if items.contains(where:{$0.hidden}){
+        Divider()
+        Toggle("包括隐藏件",isOn:$model.showHidden).onChange(of:model.showHidden){_,_ in
+          model.isolated=nil;model.original=false
+        }.padding(12)
+      }
+    }.font(.system(size:12.5))
   }
   func properties(_ display: SWDisplay) -> some View {
     ScrollView {
@@ -548,10 +573,10 @@ struct NativeWorkspace:View {
                     .disabled(model.display==nil || model.busy)
                 Text(s.tabTitle).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity).overlay(TitleDrag())
                 CaptionButtons(studio:s)
-            }.buttonStyle(.plain).frame(height:31).background(barColor)
+            }.buttonStyle(.plain).frame(height:31).background(barColor).zIndex(10)
             DocumentTabs(book:book)
             Divider()
             SWInspector(model:model)
-        }
+        }.background(Color.white)
     }
 }

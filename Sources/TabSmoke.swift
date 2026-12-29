@@ -104,7 +104,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
                 precondition(s.openedFrom?.pathExtension.lowercased()=="step")
                 print("PASS editable",url.lastPathComponent,s.parts.count,"bodies",s.saveExtension)
                 tabCapture(s,dir,"import-\(index)")
-                s.save()
+                s.save(asCopy:true)
                 precondition(s.panel=="send")
             }
             work.append{

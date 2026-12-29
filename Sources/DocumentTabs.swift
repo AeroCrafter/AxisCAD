@@ -158,7 +158,7 @@ private struct DocumentTab:View {
                     .frame(width:20,height:22).contentShape(Rectangle()).foregroundStyle(active || hover ? ink:Color.secondary)
             }.disabled(s.working).accessibilityLabel("关闭 "+s.tabTitle).help("关闭文档  ⌘W")
         }.frame(maxWidth:225).padding(.trailing,3)
-        .background(active ? Color.white:hover ? Color.white.opacity(0.5):.clear)
+        .background(active ? Color.white:hover ? Color.white.opacity(0.5):.clear,ignoresSafeAreaEdges:[])
         .overlay(alignment:.bottom){if active{Rectangle().fill(teal).frame(height:2)}}
         .overlay(alignment:.trailing){Divider().padding(.vertical,5)}
         .onHover{hover=$0}
@@ -190,6 +190,6 @@ struct DocumentTabs:View {
             }label:{Image(systemName:"chevron.down").frame(width:25,height:26)}
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("所有文档  Ctrl+Tab")
         }.buttonStyle(.plain).font(.system(size:12)).frame(height:29)
-            .background(Color(nsColor:rgb("E6E8EB"))).overlay(alignment:.top){Divider()}
+            .background(Color(nsColor:rgb("E6E8EB")),ignoresSafeAreaEdges:[]).overlay(alignment:.top){Divider()}
     }
 }
