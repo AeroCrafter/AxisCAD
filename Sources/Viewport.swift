@@ -124,7 +124,7 @@ final class OrbitView:SCNView {
         locate()
     }
     func refreshEdges(){
-        let scale=(cameraNode.camera?.orthographicScale ?? 1)/max(1,bounds.height)
+        let scale = bounds.height > 1 ? (cameraNode.camera?.orthographicScale ?? 1)/bounds.height : 0
         let bias=radius*0.0005
         let shift=cameraNode.convertVector(SCNVector3(0,0,bias),to:nil)
         let side=cameraNode.convertVector(SCNVector3(scale*0.54,scale*0.54,0),to:nil)
@@ -450,6 +450,7 @@ final class OrbitView:SCNView {
     }
     override func layout(){
         super.layout()
+        refreshEdges()
         updateSheet()
         guides.needsDisplay=true
     }

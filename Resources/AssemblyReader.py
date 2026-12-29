@@ -6,14 +6,16 @@ without a directory, keep one mesh per distinct part and instance it in SceneKit
 from pathlib import Path
 import json
 import math
-import re
 import runpy
+import struct
 import sys
 import warnings
 from xml.etree import ElementTree as ET
 
 ARCHIVE = Path(__file__).with_name("StepRelayNative.pyz")
+sys.path.insert(0, str(ARCHIVE.parent))
 sys.path.insert(0, str(ARCHIVE))
+from SWAppearance import Textures, pack_display, strings
 from sldprt.assembly import IDENTITY, AssemblyError, compose, rigid_transform
 from sldprt.blocks import find_block, read_blocks
 from sldprt.readers import load_mesh, UnsupportedFormat
@@ -28,7 +30,9 @@ class DisplayLists:
     The serialized path records delimit component data. Use the file's leaf
     name only. A matching model envelope is required, including for mirrors.
     """
-    def __init__(self, blocks):
+    def __init__(self, blocks, textures):
+        self.textures = textures
+        self.shared = {}
         self.block = find_block(blocks, "Contents/DisplayLists")
         self.data = None
         self.sections = {}
@@ -36,36 +40,35 @@ class DisplayLists:
     def index(self):
         self.data = self.block.inflate()
         markers = []
-        for match in re.finditer(b"\xff\xfe\xff", self.data):
-            i = match.end()
-            if i + 3 > len(self.data):
+        for offset, _, path in strings(self.data):
+            path = path.replace(chr(92), "/")
+            if not path.lower().endswith((".sldprt", ".sldasm")):
                 continue
-            size = self.data[i]
-            i += 1
-            if size == 255:
-                size = int.from_bytes(self.data[i:i+2], "little")
-                i += 2
-            if not 7 <= size <= 4096:
+            name = path.rsplit("/", 1)[-1].casefold()
+            # A file such as drive.SLDASM.SLDPRT is followed by its display
+            # name drive.SLDASM. That name must not split the part record.
+            if "/" not in path and markers and markers[-1][1].rsplit(".", 1)[0] == name:
                 continue
-            end = i + 2*size
-            if self.data[end-14:end].lower() not in (".sldprt".encode("utf-16le"), ".sldasm".encode("utf-16le")):
-                continue
-            name = self.data[i:end].decode("utf-16le", "replace").replace(chr(92), "/").rsplit("/", 1)[-1]
-            markers.append((match.start(), name.casefold()))
+            markers.append((offset, name))
         for i, (offset, name) in enumerate(markers):
             stop = markers[i+1][0] if i+1 < len(markers) else len(self.data)
             self.sections.setdefault(name, []).append((offset, stop))
 
-    def mesh(self, key, model):
+    def mesh(self, key, model, *, legacy=False):
         if not self.block or self.block.expanded > 512 * 1024**2:
             return None
-        bounds = [float(x)*1000 for x in model.get("swBoundingBox", "").split()]
+        bounds = [float(x) for x in model.get("swBoundingBox", "").split()]
         if len(bounds) != 6 or not all(math.isfinite(x) for x in bounds):
             return None
         if self.data is None:
             self.index()
         for start, stop in self.sections.get(key, []):
             section = self.data[start:stop]
+            if not legacy:
+                packed = pack_display(section, bounds, self.shared, self.textures)
+                if packed:
+                    return packed
+                continue
             tables = list(iter_tables(section))
             if not tables or sum(t.triangles for t in tables) > 2_000_000:
                 continue
@@ -73,7 +76,7 @@ class DisplayLists:
             # Reject positions in a different local frame. SolidWorks bounds
             # may include construction geometry outside the display mesh.
             if not mesh.triangles or not all(
-                bounds[k] - 0.20 <= p[k] <= bounds[k+3] + 0.20
+                bounds[k]*1000 - 0.20 <= p[k] <= bounds[k+3]*1000 + 0.20
                 for p in mesh.vertices for k in range(3)
             ):
                 continue
@@ -81,9 +84,51 @@ class DisplayLists:
         return None
 
 
+def saved_part(raw, textures):
+    block = find_block(read_blocks(raw), "Contents/DisplayLists")
+    if block and block.expanded <= 256*1024**2:
+        try:
+            return pack_display(block.inflate(), None, {}, textures)
+        except (ValueError, IndexError, OverflowError, struct.error):
+            # Preserve the ordinary reader for older display layouts.
+            pass
+    return None
+
+
+def view_basis(blocks):
+    # Contents/Definition stores a row-major view rotation. Reject unfamiliar
+    # headers and non-rigid bases rather than guessing the file's up axis.
+    block = find_block(blocks, "Contents/Definition")
+    if block and 112 <= block.expanded <= 4*1024**2:
+        raw = block.inflate()
+        if len(raw) >= 112:
+            basis = struct.unpack_from("<9d", raw, 40)
+            rows = [basis[i:i+3] for i in (0,3,6)]
+            if all(abs(sum(a*b for a,b in zip(x,y)) - int(i==j)) < 1e-5
+                   for i,x in enumerate(rows) for j,y in enumerate(rows)):
+                return basis
+    return None
+
+
 def inspect(source, output, library):
     raw = source.read_bytes()
     blocks = read_blocks(raw)
+    if source.suffix.lower() == ".sldprt":
+        # StepRelay supplies the preview, metadata, editable fields and a
+        # fallback mesh. Replace only a successful single-part display.
+        relay["inspect"](source, output, library)
+        result = output / "result.json"
+        info = json.loads(result.read_bytes())
+        textures = Textures(source.parent, library, output)
+        saved = saved_part(raw, textures)
+        if (saved and len(info["items"]) == 1 and info["sourceSHA256"] == relay["sha"](raw)
+                and any("rgb" in group for group in saved[1]["groups"])):
+            packed, details = saved
+            info["items"][0].update(details, sha256=relay["sha"](packed))
+            info.update(missingTextures=textures.missing, viewBasis=view_basis(blocks))
+            (output / "0.mesh").write_bytes(packed)
+            result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
+        return
     tree = find_block(blocks, "swXmlContents/COMPINSTANCETREE")
     if not tree or find_block(blocks, "FaceTessellations/Directory"):
         return relay["inspect"](source, output, library)
@@ -113,7 +158,11 @@ def inspect(source, output, library):
             info["warnings"].append(str(e)[:180])
         info["warnings"].extend(str(w.message)[:180] for w in messages)
 
-    display = DisplayLists(blocks)
+    textures = Textures(source.parent, library, output)
+    info["missingTextures"] = textures.missing
+    info["viewBasis"] = view_basis(blocks)
+    info["records"] = relay["inspect_records"](source)
+    display = DisplayLists(blocks, textures)
     cache = {}
     instances = 0
     total = 0
@@ -127,19 +176,31 @@ def inspect(source, output, library):
             raise ValueError("零件数量超过读取上限")
         cache[key] = None
         try:
-            entry = embedded.get(key[0])
-            data = entry.inflate() if entry and entry.expanded <= 256*1024**2 else resolver(name)
-            mesh = None
-            if data:
-                try:
-                    mesh = load_mesh(name, data)
-                except (UnsupportedFormat, ValueError, RuntimeError, IndexError):
-                    pass
-            if not mesh:
-                mesh = display.mesh(key[0], model)
-            if not mesh or not all(math.isfinite(x) for point in mesh.vertices for x in point):
-                return None
-            packed = relay["packed"](mesh)
+            saved = display.mesh(key[0], model)
+        except (ValueError, RuntimeError, IndexError, OverflowError, struct.error):
+            saved = None
+        try:
+            data = None
+            if not saved:
+                entry = embedded.get(key[0])
+                data = entry.inflate() if entry and entry.expanded <= 256*1024**2 else resolver(name)
+                if data:
+                    saved = saved_part(data, textures)
+            if saved:
+                packed, details = saved
+            else:
+                mesh = None
+                if data:
+                    try:
+                        mesh = load_mesh(name, data)
+                    except (UnsupportedFormat, ValueError, RuntimeError, IndexError):
+                        pass
+                if not mesh:
+                    mesh = display.mesh(key[0], model, legacy=True)
+                if not mesh or not all(math.isfinite(x) for point in mesh.vertices for x in point):
+                    return None
+                packed = relay["packed"](mesh)
+                details = dict(vertices=len(mesh.vertices), triangles=len(mesh.triangles))
         except (ValueError, RuntimeError, OSError, IndexError, AssemblyError, KeyError, UnsupportedFormat):
             return None
         total += len(packed)
@@ -147,7 +208,16 @@ def inspect(source, output, library):
             raise ValueError("零件网格合计超过 512 MB")
         index = len(cache) - 1
         (output / f"{index}.mesh").write_bytes(packed)
-        cache[key] = dict(meshIndex=index, vertices=len(mesh.vertices), triangles=len(mesh.triangles))
+        # Only the resolver may supply an editable local path, never
+        # the Windows path or an imported component name in the document.
+        if key[0] not in embedded:
+            try:
+                local = resolver.locate(name)
+                if local:
+                    details["part"] = str(local)
+            except OSError:
+                pass  # The independent cached mesh is still usable.
+        cache[key] = dict(meshIndex=index, **details)
         return cache[key]
 
     def skipped(key):

@@ -8,24 +8,30 @@ struct NativeSWFile: Decodable {
   struct Item: Decodable {
     let label: String
     let hidden: Bool
-    let vertices, triangles: Int
+    var vertices, triangles: Int
+    let linkedVertices, linkedTriangles: Int?
+    let part, material, texture, appearance: String?
     // Only the uncached assembly reader emits placements. Cached meshes already use world coordinates.
     let meshIndex: Int?
     let placement: [Float]?
+    let groups: [SWStripGroup]?
     var title: String {
       String(label.split(separator: "/").last?.split(separator: "@").first ?? "—")
     }
   }
   let sourceSHA256: String
   let items: [Item]
+  var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
   let unplaced, suppressed: Int
+  var missingTextures: [String]? = nil
+  var viewBasis: [Float]? = nil
   var visible: Int { items.filter { !$0.hidden }.count }
   var faces: Int { items.filter { !$0.hidden }.reduce(0) { $0 + $1.triangles } }
 }
 
-private struct SWFailure: LocalizedError {
+struct SWFailure: LocalizedError {
   var errorDescription: String?
   init(_ message: String) { errorDescription = message }
 }
@@ -40,9 +46,9 @@ enum NativeSWEngine {
     ].first {
       FileManager.default.isExecutableFile(atPath: $0)
     }
-    let assembly = arguments.first == "read" && arguments[1].lowercased().hasSuffix(".sldasm")
+    let reading = arguments.first == "read"
     guard let python,
-      let script = Bundle.main.url(forResource: assembly ? "AssemblyReader":"StepRelayNative", withExtension: assembly ? "py":"pyz")
+      let script = Bundle.main.url(forResource: reading ? "AssemblyReader":"StepRelayNative", withExtension: reading ? "py":"pyz")
     else {
       throw SWFailure("找不到本地读取器。请检查应用资源和 Python 3.11 或更新版本。")
     }
@@ -87,6 +93,7 @@ final class SWDisplay {
   let camera = SCNNode()
   var nodes = [SCNNode]()
   var center = SCNVector3Zero
+  private(set) var viewUp = SCNVector3(0,1,0)
   func frameVisible() {
     let visible = nodes.filter { !$0.isHidden }
     guard !visible.isEmpty else { return }
@@ -105,12 +112,23 @@ final class SWDisplay {
     camera.camera?.orthographicScale = Double(size) * 0.62
     camera.camera?.zNear = Double(size) * 0.001
     camera.camera?.zFar = Double(size) * 30
-    camera.position = SCNVector3(
-      center.x + size * 0.72, center.y + size * 1.7, center.z + size * 3.0)
-    camera.look(at: center)
+    if let b = file.viewBasis, b.count == 9 {
+      let up = SIMD3(b[1],b[4],b[7])
+      let front = SIMD3(b[2],b[5],b[8])
+      viewUp = SCNVector3(up)
+      let focus = SIMD3<Float>(center)
+      camera.simdPosition = focus + (front + 0.38*up) * Float(size*3)
+      camera.look(at:center, up:viewUp, localFront:SCNVector3(0,0,-1))
+    } else {
+      camera.position = SCNVector3(
+        center.x + size * 0.72, center.y + size * 1.7, center.z + size * 3.0)
+      camera.look(at: center)
+    }
   }
+  var variants = [Int:(SCNGeometry,SCNGeometry)]()
   var image: NSImage?
   let file: NativeSWFile
+  let textureCount, textureFailures: Int
 
   @_optimize(speed)
   static func mesh(_ item: NativeSWFile.Item, _ data: Data) throws -> SCNGeometry {
@@ -147,12 +165,16 @@ final class SWDisplay {
     let indices = SCNGeometryElement(
       data: Data(data.suffix(faces * 12)), primitiveType: .triangles, primitiveCount: faces,
       bytesPerIndex: 4)
-    let geometry = SCNGeometry(sources: [vertices, normals], elements: [indices])
+    var sources = [vertices,normals]
+    let image = SWLook.texture(item.texture)
+    if image != nil { sources.append(SWLook.uv(data,normal)) }
+    let geometry = SCNGeometry(sources:sources, elements: [indices])
     let paint = SCNMaterial()
     paint.isDoubleSided = true
     paint.lightingModel = .blinn
     paint.diffuse.contents = NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.68, alpha: 1)
     paint.specular.contents = NSColor(white: 0.22, alpha: 1)
+    SWLook.apply(paint,item,image)
     geometry.materials = [paint]
     return geometry
   }
@@ -175,11 +197,16 @@ final class SWDisplay {
     let root = SCNNode()
     scene.rootNode.addChildNode(root)
     var geometries=[Int:SCNGeometry]()
+    let textures = SWTextures(folder)
     for (i, item) in file.items.enumerated() {
       let key=item.meshIndex ?? i
       if geometries[key]==nil {
         let data=try Data(contentsOf:folder.appendingPathComponent("\(key).mesh"))
-        geometries[key]=try Self.mesh(item,data)
+        if let groups = item.groups {
+          geometries[key] = try Self.stripGeometry(item,groups,data,textures)
+        } else {
+          geometries[key] = try Self.mesh(item,data)
+        }
       }
       let node=SCNNode(geometry:geometries[key])
       if let m=item.placement {
@@ -188,11 +215,26 @@ final class SWDisplay {
           SIMD4(m[0],m[1],m[2],0),SIMD4(m[4],m[5],m[6],0),SIMD4(m[8],m[9],m[10],0),
           SIMD4(m[12]*1000,m[13]*1000,m[14]*1000,1)))
       }
+      if let count=item.linkedVertices, let triangles=item.linkedTriangles, let saved=node.geometry {
+        var linked=item
+        linked.vertices=count; linked.triangles=triangles
+        let alt=try Self.mesh(linked,Data(contentsOf:folder.appendingPathComponent("\(i).linked")))
+        // Different tessellation density alone must not replace an assembly-specific cut.
+        let (lo,hi)=saved.boundingBox
+        let (l,h)=alt.boundingBox
+        let envelopeDelta=max(abs(lo.x-l.x),abs(lo.y-l.y),abs(lo.z-l.z),abs(hi.x-h.x),abs(hi.y-h.y),abs(hi.z-h.z))
+        if envelopeDelta > 0.02 && item.texture != "carbonfiber.jpg" {
+          variants[i]=(saved,alt)
+          node.geometry=alt
+        }
+      }
       node.name = item.title
       node.isHidden = item.hidden
       nodes.append(node)
       root.addChildNode(node)
     }
+    textureCount = textures.count
+    textureFailures = textures.failed.count + (file.missingTextures?.count ?? 0)
     camera.camera = SCNCamera()
     camera.camera?.usesOrthographicProjection = true
     frameVisible()
@@ -216,8 +258,10 @@ private struct SWCanvas: NSViewRepresentable {
   let display: SWDisplay
   let isolated: Int?
   let hidden: Bool
+  let saved: Bool
   final class Coordinator {
     var visible: [Bool] = []
+    var saved: Bool?
   }
   func makeCoordinator() -> Coordinator {
     let state = Coordinator()
@@ -231,6 +275,7 @@ private struct SWCanvas: NSViewRepresentable {
     v.backgroundColor = rgb("E8EBEF")
     v.antialiasingMode = .multisampling4X
     v.allowsCameraControl = true
+    v.defaultCameraController.worldUp = display.viewUp
     v.defaultCameraController.target = display.center
     v.defaultCameraController.automaticTarget = false
     v.defaultCameraController.interactionMode = .orbitTurntable
@@ -240,7 +285,12 @@ private struct SWCanvas: NSViewRepresentable {
     let flags = display.nodes.indices.map { i in
       isolated.map { $0 == i } ?? (!display.file.items[i].hidden || hidden)
     }
-    guard flags != context.coordinator.visible else { return }
+    let changed = context.coordinator.saved != saved && !display.variants.isEmpty
+    guard flags != context.coordinator.visible || changed else { return }
+    if changed {
+      context.coordinator.saved = saved
+      for (i,pair) in display.variants { display.nodes[i].geometry = saved ? pair.0 : pair.1 }
+    }
     context.coordinator.visible = flags
     for (i, node) in display.nodes.enumerated() { node.isHidden = !flags[i] }
     display.frameVisible()
@@ -261,7 +311,8 @@ final class NativeDocument: ObservableObject {
   @Published var original = false
   @Published var isolated: Int?
   @Published var showHidden = false
-  @Published var attributes = false
+  @Published var pane = 0
+  @Published var saved = false
   @Published var busy = false {didSet{owner?.objectWillChange.send()}}
   @Published var fields = [String: String]() {didSet{owner?.objectWillChange.send()}}
   var changes: [String: String] { fields.filter { display?.file.properties[$0.key] != $0.value } }
@@ -336,11 +387,34 @@ final class NativeDocument: ObservableObject {
       }
     }
   }
+  func editSolid(_ part:URL) {
+    guard !busy else{return}
+    let panel=NSSavePanel()
+    panel.nameFieldStringValue=part.deletingPathExtension().lastPathComponent+".axis"
+    panel.message="新建可直接改面的实体工程。原生草图、配合和历史不会写回原文件。"
+    guard panel.runModal() == .OK,let target=panel.url else{return}
+    guard target.pathExtension.lowercased()=="axis",!FileManager.default.fileExists(atPath:target.path) else{problem="请选择新的 .axis 文件名。";return}
+    busy=true;status="正在提取并验证封闭实体…";problem=""
+    DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+      let result=Result { try SWLook.convert(part,to:target) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else{return}
+        self.busy=false;self.status=""
+        switch result {
+        case .success:
+          self.status="已创建独立实体工程。"
+          self.owner?.book?.open([target])
+        case .failure(let error): self.problem=error.localizedDescription
+        }
+      }
+    }
+  }
+
   func chooseLibrary() {
     let p = NSOpenPanel()
     p.canChooseDirectories = true
     p.canChooseFiles = false
-    p.message = "选择存放引用零件的文件夹。"
+    p.message = "选择存放引用零件或贴图的文件夹。"
     if p.runModal() == .OK, let url = p.url { load(url) }
   }
   static func writeCopy(_ file:URL,to destination:URL,sha:String,edits:[String:String])throws{
@@ -419,6 +493,7 @@ private struct SWInspector: View {
     .frame(minWidth: 800, minHeight: 488)
     .background(Color.white, ignoresSafeAreaEdges: [])
   }
+  var isAssembly: Bool { model.kind == .assembly }
   func workspace(_ display: SWDisplay) -> some View {
     VStack(spacing: 0) {
       HStack {
@@ -439,18 +514,24 @@ private struct SWInspector: View {
           Image(systemName: "viewfinder")
         }.help("还原视角和可见零件")
         Spacer()
-        Button(model.exchange==nil ? "选择配套 STEP…":"导入同名 STEP 实体"){model.importSolid()}
+        if let part = selectedPart(display) {
+          Button("编辑实体副本…"){model.editSolid(part)}.disabled(model.busy)
+        }
+        Button(model.exchange==nil ? "配套 STEP…":"导入同名 STEP"){model.importSolid()}
           .help(model.exchange?.path ?? "选择 STEP 在新标签中建模")
         Button("另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
       }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
       Divider()
       HStack(spacing: 0) {
         VStack(spacing: 0) {
-          Picker("检查器", selection: $model.attributes) {
-            Text("零件").tag(false)
-            Text("属性").tag(true)
+          Picker("检查器", selection: $model.pane) {
+            Text("零件").tag(0)
+            Text(isAssembly ? "配合" : "特征").tag(1)
+            Text("属性").tag(2)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
-          if model.attributes {
+          if model.pane == 1 {
+            SWRecords(file:display.file,assembly:isAssembly)
+          } else if model.pane == 2 {
             properties(display)
           } else {
             parts(display)
@@ -461,7 +542,7 @@ private struct SWInspector: View {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
-          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden).id(reset)
+          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved).id(reset)
         }
       }
       Divider()
@@ -484,14 +565,29 @@ private struct SWInspector: View {
           }
         }
         Spacer()
+        if display.textureCount > 0 && !model.original {
+          Text("贴图 \(display.textureCount)").help("装配中已加载的贴图，包括法线贴图")
+        }
+        if display.textureFailures > 0 {
+          Text("未载入 \(display.textureFailures) 张贴图").foregroundStyle(.orange)
+            .help((display.file.missingTextures ?? []).joined(separator: "\n"))
+        }
         if display.file.unplaced > 0 {
           Text("未载入 \(display.file.unplaced) 个实例").foregroundStyle(.orange)
             .help(display.file.missing.joined(separator: "\n"))
+        }
+        if display.file.unplaced > 0 || display.textureFailures > 0 {
           Button("查找引用…") { model.chooseLibrary() }.disabled(model.busy)
         }
       }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 8)
     }
   }
+  func selectedPart(_ display:SWDisplay) -> URL? {
+    if !isAssembly { return model.source }
+    guard let i=model.isolated,display.file.items.indices.contains(i),let path=display.file.items[i].part else{return nil}
+    return URL(fileURLWithPath:path)
+  }
+
   func parts(_ display: SWDisplay) -> some View {
     let items=display.file.items
     let indices=items.indices.filter{model.search.isEmpty || items[$0].label.localizedCaseInsensitiveContains(model.search)}
@@ -526,8 +622,26 @@ private struct SWInspector: View {
                 Spacer(minLength:0)
               }.padding(.horizontal,12).frame(height:26).contentShape(Rectangle())
             }.buttonStyle(ToolButtonStyle(active:model.isolated==i)).help(item.label)
+              .contextMenu {
+                if isAssembly, let part=item.part {
+                  Button("打开零件与特征"){model.owner?.book?.open([URL(fileURLWithPath:part)])}
+                  Button("编辑实体副本…"){model.editSolid(URL(fileURLWithPath:part))}.disabled(model.busy)
+                }
+              }
           }
         }
+      }
+      if let i=model.isolated,display.file.items.indices.contains(i) {
+        let info=display.file.items[i]
+        VStack(alignment:.leading,spacing:5){
+          if let m=info.material {Text(m).font(.callout)}
+          if let tx=info.texture {Text(tx).font(.caption).foregroundStyle(.secondary)}
+          if let p=info.part,isAssembly{Button("打开零件与特征"){model.owner?.book?.open([URL(fileURLWithPath:p)])}}
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+      }
+      if !display.variants.isEmpty {
+        Toggle("使用装配缓存",isOn:$model.saved).help("切换外包尺寸有差异的关联零件，碳板保留装配状态。")
+          .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14).padding(.top,10)
       }
       if items.contains(where:{$0.hidden}){
         Divider()
