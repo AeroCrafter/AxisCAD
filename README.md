@@ -10,10 +10,10 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 
 ![AxisCAD document chooser with part, assembly and drawing templates](Docs/new-file.png)
 
-- **装配**。选择装配体，按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
+- **装配**。选择装配体，点左侧「开始装配体 → 浏览…」或按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
 - **外观**。点选零部件或一个面，在视图工具栏选择「编辑外观」。调节颜色、金属度、粗糙度和纹理方向，点绿色勾应用。密度在「编辑材质」中独立设置。
 - **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。
-- **直接打开 SOLIDWORKS 原件**　按 ⌘O 选择 .SLDASM 或 .SLDPRT。用「三维」旋转查看保存的显示网格，点左侧零件可单独查看。「原图」显示内嵌预览。「属性」可修改已有文档属性并另存同格式副本。保留零件目录和文件名。需要本机 Python 3.11 或以上，可用 FreeCAD 自带解释器。
+- **[直接打开 SOLIDWORKS 原件](Docs/Native-SOLIDWORKS.md)**　按 ⌘O 选择 .SLDASM 或 .SLDPRT。用「三维」旋转查看保存的显示网格，点左侧零件可单独查看。「原图」显示内嵌预览。「属性」可修改已有文档属性并另存同格式副本。保留零件目录和文件名。需要本机 Python 3.11 或以上，可用 FreeCAD 自带解释器。
 - **新建几何的保存**　⌘S / Ctrl+S 根据文档类型选择零件 .SLDPRT 或装配体 .SLDASM。Windows 写入端须运行已授权的 SOLIDWORKS 2024 或 2025。也可先准备离线转换包。纯 Mac 可直接生成 STEP 等交换文件。保留可编辑历史请用「文件 → 存储可编辑工程副本」。
 - **贡献**。欢迎用中文或英文提交最小复现、实测结果、翻译和代码。新手可从[三个可独立验证的小任务](Docs/WORKFLOWS.md#good-first-contributions)开始。
 
@@ -56,11 +56,12 @@ open .build/AxisCAD.app
 | Area | Current implementation |
 | --- | --- |
 | Sketches and features | Planar sketches, slots, regular polygons, tangent sketch fillets, construction contours, linked one- and two-sided offsets, conversion of planar boundaries, linked sketches, two-direction extrusions, feature and body patterns, revolve, loft, sweep, cuts, fillet, chamfer and shell. Not all sketch relations or termination modes are implemented. |
-| Documents | Single window, independent configurations, dimension edits, undo/redo, rebuild and rollback on failure. The project file is JSON with embedded exchange data. Keep a backup before saving older projects. |
+| Documents | One modeling window with independent native-file viewers, configurations, dimension edits, undo/redo, rebuild and rollback on failure. The project file is JSON with embedded exchange data. Keep a backup before saving older projects. |
 | Assemblies | Multi-file insertion, embedded snapshots, fixed and floating components, copy and drag placement, planar and concentric mates, interference, distance, exploded display and CSV bill of materials. No general mechanism simulator or linked external assembly tree. |
-| Visualization | Metal-backed physically based surface appearances, texture scale and rotation, studio lighting, shadows, section view, selection filters. Visual finishes do not affect mass properties. |\n| Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
+| Visualization | Metal-backed physically based surface appearances, texture scale and rotation, studio lighting, shadows, section view, selection filters. Visual finishes do not affect mass properties. |
+| Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
 | SOLIDWORKS on Mac | Read saved meshes, placements, visibility and embedded previews locally. Edit existing document properties in new native copies. Geometry and mates remain unchanged. |
-| Exchange | STEP, IGES and BREP import/export. STL export. Save routes parts and assemblies to the [Windows writer](Bridge/README.md) for SLDPRT and SLDASM. It requires separately licensed SOLIDWORKS 2024 or 2025. Online and offline handoffs are tested on macOS. Actual Windows conversion remains unverified. No local native file reader or SLDDRW writer. |
+| Exchange | STEP, IGES and BREP import/export. STL export. Save routes parts and assemblies to the [Windows writer](Bridge/README.md) for SLDPRT and SLDASM. It requires separately licensed SOLIDWORKS 2024 or 2025. Online and offline handoffs are tested on macOS. Actual Windows conversion remains unverified. New native geometry requires the Windows writer. SLDDRW output is unavailable. |
 
 AxisCAD is an independent implementation. It is not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is referenced to describe interaction goals and interchange. Full feature equivalence has not been achieved. No vendor program, installer, proprietary icon pack or license component is included.
 
@@ -78,4 +79,4 @@ Run in a logged-in macOS desktop session. The regression driver opens and closes
 
 ## Dependencies
 
-AxisCAD uses facilities provided by Open CASCADE Technology 7.8.1 through dynamic linking. OCCT is distributed under [LGPL 2.1](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_8_1/LICENSE_LGPL_21.txt) with the [Open CASCADE exception](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_8_1/OCCT_LGPL_EXCEPTION.txt). Both texts are copied into the local build. Third-party libraries, including the optional bridge dependencies, keep their own licenses. Check notices, corresponding source and library replacement requirements for the exact dependencies before sharing a binary build. The public source tree does not bundle these libraries.
+AxisCAD uses facilities provided by Open CASCADE Technology 7.8.1 through dynamic linking. OCCT is distributed under [LGPL 2.1](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_8_1/LICENSE_LGPL_21.txt) with the [Open CASCADE exception](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_8_1/OCCT_LGPL_EXCEPTION.txt). Both texts are copied into the local build. Third-party libraries, including the optional bridge dependencies, keep their own licenses. Check notices, corresponding source and library replacement requirements for the exact dependencies before sharing a binary build. The public source tree does not bundle the OCCT runtime. The local native-file viewer includes Python source and license notices inside Resources/StepRelayNative.pyz. See [NOTICE](NOTICE).
