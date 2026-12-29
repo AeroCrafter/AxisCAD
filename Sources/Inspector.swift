@@ -12,7 +12,7 @@ struct Inspector:View{
     @FocusState var field:Bool
     func number(_ k:String)->Binding<Double>{Binding(get:{f.p[k] ?? 0},set:{v in f.p[k]=["count","rows","sides"].contains(k) ? v.rounded():v})}
     func param(_ k:String)->some View{
-        Scalar(title:k=="d" && f.profileIndex==6 ? "槽宽":k=="d" && f.profileIndex==7 ? "外接圆直径":k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
+        Scalar(title:k=="r" && f.kind=="chamfer" ? "距离 1":k=="r" && f.p["variable"]==1 ? "起点半径":k=="d" && f.profileIndex==6 ? "槽宽":k=="d" && f.profileIndex==7 ? "外接圆直径":k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
     }
     func check(_ k:String,_ label:String)->some View{
         Toggle(label,isOn:Binding(get:{f.p[k]==1},set:{v in f.p[k]=v ? 1:0})).toggleStyle(.checkbox).font(.system(size:12))
@@ -88,15 +88,24 @@ struct Inspector:View{
                             Button("编辑草图"){s.sketching=true;s.tab=6;s.previewMesh=nil}.controlSize(.small)
                         }
                         if ["pad","cut","surface"].contains(f.kind) {
-                            ExtrudeDirections(f:$f)
+                            ExtrudeDirections(s:s,f:$f)
                         }
+                        if f.kind=="revolve"{RevolveDirections(f:$f)}
+                        if ["pad","cut","revolve"].contains(f.kind){ThinOptions(f:$f)}
                     }
+                    if f.kind=="reference" {
+                        Caption("第一参考")
+                        if f.basis.isEmpty{options("axis",["上视基准面","前视基准面","右视基准面"])}
+                        else{Text("所选平面");Button("改用基准面"){f.basis=[]}}
+                        Button("反向"){f.p["distance"] = -(f.p["distance"] ?? 10)}
+                    }
+                    if f.kind=="scale"{check("fromOrigin","以原点为中心");check("copy","保留原件")}
                     if f.kind=="curve" || f.kind=="sweep" {options("spline",["折线","插值样条","三点圆弧"])}
                     if !f.linkedOffset && f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
                     if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
-                    if ["fillet","chamfer"].contains(f.kind){options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
+                    if ["fillet","chamfer"].contains(f.kind){EdgeTreatment(f:$f);options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
                     if f.kind=="strip"{StripPanel(f:$f)}
                     if f.kind=="sheet" {
                         Picker("折弯",selection:number("bends")){Text("L 型").tag(1.0);Text("U 型").tag(2.0)}.pickerStyle(.segmented)
@@ -112,20 +121,23 @@ struct Inspector:View{
                     if f.kind=="hole"{check("through","双向贯穿")}
                     if f.kind=="hole"{check("four","四角对称孔");check("cone","90° 锥形沉头")}
                     if f.kind=="loft"{check("ruled","直纹放样")}
-                    if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1{check("solid","封闭为实体")}
+                    if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && f.p["thin"] != 1{check("solid","封闭为实体")}
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
                     if f.kind=="move"{check("copy","保留原件")}
-                    let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !(s.sketching && ["angle","pivot"].contains($0))}
+                    let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if f.placed && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if f.placed && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
                         else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
                         ForEach(["x","y","z"],id:\.self){param($0)}
+                    }
+                    if f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
+                        Caption("相对基准面位置");param("du");param("dv")
                     }
                     if f.kind=="hole"{Text("盲孔沿负法向，沉台从板顶起。").font(.caption).foregroundStyle(infoGray);check("reverse","反向开孔")}
                     if ["pad","sphere","sheet","revolve","sweep","loft","paint"].contains(f.kind){

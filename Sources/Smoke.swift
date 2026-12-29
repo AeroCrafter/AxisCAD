@@ -144,7 +144,7 @@ func smoke(_ s:Studio,folder:String){
                 precondition(!key("q",12,.command))
                 s.orient(0)
                 print("PASS Windows keys, normal, menus, text focus and Mac passthrough")
-                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip()),("10-双槽联轴盘",Project.coupling()),("11-圆角安装框",Project.roundedFrame())] {
+                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip()),("10-双槽联轴盘",Project.coupling()),("11-圆角安装框",Project.roundedFrame()),("12-双向旋转套筒",Project.rotarySleeve())] {
                     try! JSONEncoder().encode(pr).write(to:dir.appendingPathComponent(name+".axis"),options:.atomic)
                 }
                 s.edit(s.doc.features[0]);s.quick=true;s.draft?.p["w"]=108
@@ -518,6 +518,50 @@ func smoke(_ s:Studio,folder:String){
                 precondition(r["error"]==nil)
                 try! checkSketchDetails()
                 print("PASS corner picks, invalid radius rollback, linked bidirectional offset, construction, resize, undo and reopen")
+                s.dirty=false
+                s.openSample(10)
+            case 69:
+                record(dir,"sleeve")
+                let r=s.kernel.request(["action":"mass","keys":["rotor"]])
+                let annulus=Double.pi*((32*32-12*12)*8+(22*22-12*12)*24)
+                let bevel=Double.pi*4*((22*22+22*19+19*19)/3.0-12*12)
+                let expected=(annulus+bevel)*280/360
+                print("SLEEVE",expected,r["volume"] ?? 0)
+                precondition(abs((r["volume"] as? Double ?? 0)-expected)<0.001)
+                s.toggleSection()
+            case 70:
+                precondition(s.sectionView && !s.sectionBodies.isEmpty)
+                record(dir,"section")
+                s.endSection();s.edit(s.doc.features[1])
+            case 71:
+                record(dir,"revolve")
+                s.cancel();s.dirty=false;s.openSample(0)
+            case 72:
+                s.showFilters=true
+                s.toggleFilter(.vertex)
+                let part=s.parts[0]
+                let hit=s.filtered(Pick(id:part.id,face:0),tolerance:500)
+                precondition((hit?.vertex ?? 0)>0)
+                s.toggleFilter(.edge)
+                precondition((s.filtered(Pick(id:part.id,face:0),tolerance:500)?.edge ?? 0)>0)
+                s.toggleFilter(.none)
+                s.tab=3;s.taskPane="设计库"
+            case 73:
+                record(dir,"rail")
+                s.showFilters=false;s.taskPane=""
+                try! checkNewModeler()
+                s.dirty=false;s.openSample(4)
+            case 74:
+                s.presentHome()
+            case 75:
+                record(dir,"welcome");s.presentHome(2)
+            case 76:
+                record(dir,"learn")
+                s.newDocument(false)
+            case 77:
+                precondition(s.welcomePage==nil && s.parts.isEmpty)
+                record(dir,"blank")
+                print("PASS revolve, live section, selection filters, welcome and new document")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
@@ -575,5 +619,48 @@ private func checkSketchDetails()throws{
     let removal=24*(1/sqrt(3.0)-Double.pi/6)
     precondition(abs(v4-4*(600*sqrt(3.0)-removal))<0.001)
     print("PASS constrained corners, independent radii, circular offsets, construction-only sketch and rotated polygon")
+}
+#endif
+
+#if AXIS_TEST
+private func checkNewModeler()throws{
+    let k=AxisKernel()
+    func evaluate(_ input:Project)throws->(Double,[Piece]){
+        var p=input
+        for i in p.features.indices where !p.features[i].skip{try p.resolveSketch(at:i)}
+        let ops=try p.features.map{try $0.buildRecord(in:p)}
+        let result=k.request(["action":"build","features":ops])
+        if let error=result["error"] as? String{throw StatusError(error)}
+        let pieces=(result["bodies"] as! [Dict]).map(Piece.init)
+        let mass=k.request(["action":"mass","keys":pieces.filter{$0.surf["solids"] as? Int != 0}.map(\.id)])
+        return (mass["volume"] as? Double ?? 0,pieces)
+    }
+    var ring=Feature("pad","薄壁",["profile":1,"d":40,"thin":1,"wall":4,"wallMode":1,"depth":10],"","ring")
+    var p=Project(features:[ring])
+    let volume=try evaluate(p).0
+    precondition(abs(volume-1600*Double.pi)<1e-4 && p.fileRevision==4)
+    ring.p["wallMode"]=2;ring.p["wall2"]=1
+    let both=try evaluate(Project(features:[ring])).0
+    precondition(abs(both-2150*Double.pi)<1e-4)
+    let ref=Feature("reference","基准面1",["axis":1,"distance":25],"","plane")
+    var sketch=Feature("sketch","草图",["profile":0,"w":40,"h":20],"","guide")
+    sketch.planeID=ref.id
+    var pad=Feature("pad","拉伸",["depth":10],"","plate")
+    pad.useSketch(sketch)
+    p=Project(features:[ref,sketch,pad])
+    let initial=try evaluate(p)
+    let first=initial.1.first{$0.id=="plate"}!
+    precondition(abs(initial.0-8000)<1e-4 && abs(first.lo[1]+35)<1e-4)
+    p.features[0].p["distance"]=30
+    let moved=try evaluate(p).1.first{$0.id=="plate"}!
+    precondition(abs(moved.hi[1]+30)<1e-4)
+    var rotation=Feature("revolve","旋转",["w":10,"h":6,"pivot":20,"axisAngle":90,"angle":120,"revMid":1,"solid":1])
+    let r=try evaluate(Project(features:[rotation])).0
+    precondition(abs(r-800*Double.pi)<1e-4)
+    rotation.p["revMid"]=0;rotation.p["angle2"]=50;rotation.p["revTwo"]=1;rotation.p["flipRev"]=1
+    rotation.p["thin"]=1;rotation.p["wall"]=1;rotation.p["wallFlip"]=1
+    let thin=try evaluate(Project(features:[rotation])).0
+    precondition(abs(thin-(60-32)*40*Double.pi*170/360)<1e-4)
+    print("PASS exact thin walls and two-way thin revolve, horizontal axis, reference plane rebuild")
 }
 #endif

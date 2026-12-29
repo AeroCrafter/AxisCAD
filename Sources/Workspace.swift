@@ -19,7 +19,7 @@ struct NewDocument:View {
         s.panel=""
         let choice=mode
         DispatchQueue.main.asyncAfter(deadline:.now()+0.25){
-            if choice==2{s.trigger("drawing")}else{s.newDocument(choice==1)}
+            if choice==2{s.startDrawing()}else{s.newDocument(choice==1)}
         }
     }
     var body:some View{
@@ -29,16 +29,16 @@ struct NewDocument:View {
                 ForEach(0..<3,id:\.self){i in
                     Button{mode=i}label:{
                         VStack(spacing:9){
-                            Image(systemName:icons[i]).font(.system(size:40)).foregroundStyle(blueInk)
+                            DeskGlyph(["partTemplate","asmTemplate","drawingTemplate"][i],icons[i],48)
                             Text(names[i])
                         }.frame(width:138,height:110)
                     }.buttonStyle(ToolButtonStyle(active:mode==i))
                 }
             }
-            Text(["建立独立的三维零件。","插入零部件并添加装配配合。",s.showing.isEmpty ? "请先打开模型，再生成工程图。":"从当前模型生成三视图，可导出 PDF 与 DXF。"][mode])
+            Text(["建立独立的三维零件。","插入零部件并添加装配配合。",s.showing.isEmpty ? "选择零件或装配体以创建工程图。":"从当前模型生成三视图，可导出 PDF 与 DXF。"][mode])
             Divider()
             HStack{Spacer();Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
-                Button("确定"){create()}.keyboardShortcut(.defaultAction).disabled(mode==2 && s.showing.isEmpty)}
+                Button("确定"){create()}.keyboardShortcut(.defaultAction)}
         }.padding(20).frame(width:496)
     }
 }
@@ -49,11 +49,11 @@ struct AcceptCancel:View {
         HStack(spacing:corner ? 0:5){
             if !s.choosingPlane{
                 Button{s.apply()}label:{
-                    if s.sketching && !s.adjustment.active {CommandIcon(id:"sketch",size:corner ? 31:19)}
-                    else{Image(systemName:"checkmark").foregroundStyle(Color(nsColor:rgb("228534")))}
+                    if s.sketching && !s.adjustment.active {DeskGlyph("exitSketch","pencil.and.outline",corner ? 31:19)}
+                    else{DeskGlyph("ok","checkmark",corner ? 32:19)}
                 }.help(s.sketching && !s.adjustment.active ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching && !s.adjustment.active ? "退出草图":"确定")
             }
-            Button{if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{Image(systemName:"xmark").foregroundStyle(Color(nsColor:rgb("CF3432")))}.help("取消").accessibilityLabel("取消")
+            Button{if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{DeskGlyph("cancel","xmark",corner ? 32:19)}.help("取消").accessibilityLabel("取消")
         }.buttonStyle(.plain).font(.system(size:corner ? 27:18,weight:.bold)).padding(corner ? 10:2)
     }
 }
@@ -71,7 +71,8 @@ struct Tree:View {
                 Button(action:fold){Image(systemName:open ? "chevron.down":"chevron.right").font(.system(size:9,weight:.bold)).frame(width:14,height:20)}.buttonStyle(.plain)
             }else{Color.clear.frame(width:14,height:18)}
             if icon.hasPrefix("."){
-                Image(systemName:String(icon.dropFirst())).frame(width:17).foregroundStyle(icon==".folder.fill" ? Color(nsColor:rgb("D29924")):blueInk)
+                let key=[".clock.arrow.circlepath":"history",".text.bubble":"annotation",".square.stack.3d.up":"material",".folder.fill":"bodyFolder",".cube":"body",".move.3d":"origin",".gauge":"sensors"][icon] ?? ""
+                DeskGlyph(key,String(icon.dropFirst()),16).frame(width:17)
             }else{CommandIcon(id:icon,size:17)}
             Text(title).lineLimit(1).truncationMode(.middle)
             Spacer(minLength:1)
@@ -109,14 +110,14 @@ struct Tree:View {
     }
     var body:some View{
         VStack(spacing:0){
-            HStack(spacing:5){Image(systemName:"line.3.horizontal.decrease").foregroundStyle(infoGray)
-                TextField("过滤设计树",text:$s.search).textFieldStyle(.plain)
+            HStack(spacing:5){DeskGlyph("filterTree","line.3.horizontal.decrease",17)
+                TextField("",text:$s.search).textFieldStyle(.plain).help("过滤设计树").accessibilityLabel("过滤设计树")
                 if !s.search.isEmpty{Button{s.search=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)}
             }.padding(.horizontal,8).frame(height:25).background(.white).border(lineColor)
             Divider()
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:0){
-                    row(s.basename+" ("+s.doc.configurationName+")"+(s.dirty ? " *":""),s.doc.assembly==true ? ".square.stack.3d.up":"pad",level:0,open:root){root.toggle()}
+                    row(s.basename+" ("+s.doc.configurationName+")"+(s.dirty ? " *":""),s.doc.assembly==true ? "asm":"part",level:0,open:root){root.toggle()}
                         .fontWeight(.medium).onTapGesture{s.clearSelection()}
                     if root{
                         if matches("历史记录"){
@@ -124,6 +125,14 @@ struct Tree:View {
                                 .onTapGesture{fold("history")}
                             if expanded.contains("history"){
                                 ForEach(s.doc.features.suffix(5).reversed()){f in row(f.name,f.kind,level:2).onTapGesture{s.selectFeature(f)}}
+                            }
+                        }
+                        if matches("传感器"){
+                            row("传感器",".gauge",open:expanded.contains("sensors")){fold("sensors")}
+                                .onTapGesture{fold("sensors")}
+                            if expanded.contains("sensors"){
+                                row("可见实体  \(s.showing.count)",".cube",level:2)
+                                row("质量属性","mass",level:2).onTapGesture{s.massProperties()}
                             }
                         }
                         if matches("注解"){
@@ -206,9 +215,8 @@ struct Manager:View {
             HStack(spacing:0){
                 ForEach([0,1,3,2],id:\.self){i in
                     Button{s.manager=i}label:{
-                        Image(systemName:["list.bullet.indent","slider.horizontal.3","eye","square.stack.3d.up"][i])
-                            .foregroundStyle(i==0 ? Color(nsColor:rgb("BB791C")):blueInk).font(.system(size:16))
-                            .frame(width:38,height:27).background(i==s.manager ? .white:barColor).border(lineColor)
+                        DeskGlyph(["tree","panel","displayTab","config"][i],["list.bullet.indent","slider.horizontal.3","eye","square.stack.3d.up"][i],18)
+                            .frame(width:36,height:26).background(i==s.manager ? .white:Color(nsColor:rgb("E5E5E5"))).border(lineColor)
                     }.buttonStyle(.plain).help(["特征管理器设计树","属性管理器","显示管理器","配置管理器"][i])
                 }
                 Spacer()
@@ -252,31 +260,51 @@ struct DisplayManager:View {
 }
 struct HeadsUp:View{
     @ObservedObject var s:Studio
-    func item(_ icon:String,_ title:String,_ on:Bool=false,_ action:@escaping()->Void)->some View{
-        Button(action:action){Image(systemName:icon).frame(width:25,height:24)}.buttonStyle(ToolButtonStyle(active:on)).help(title).accessibilityLabel(title)
+    func item(_ id:String,_ fallback:String,_ title:String,_ on:Bool=false,_ action:@escaping()->Void)->some View{
+        Button(action:action){DeskGlyph(id,fallback,19).frame(width:26,height:25)}
+            .buttonStyle(ToolButtonStyle(active:on)).help(title).accessibilityLabel(title)
+    }
+    func drop(_ id:String,_ symbol:String)->some View{
+        HStack(spacing:1){DeskGlyph(id,symbol,19);TriangleMenuMark()}.padding(.horizontal,2)
     }
     var body:some View{
-        HStack(spacing:1){
-            item("arrow.up.left.and.arrow.down.right","整屏显示全图  F"){s.goView(5)}
-            item("plus.magnifyingglass","放大"){s.orbit?.zoom(0.24)}
-            item("minus.magnifyingglass","缩小"){s.orbit?.zoom(-0.24)}
-            Divider().frame(height:18)
-            Menu{ViewCommands(s:s)}label:{Image(systemName:"cube")}.menuStyle(.borderlessButton).fixedSize().help("视图定向  空格")
-            item("rotate.3d","等轴测  Ctrl+7"){s.goView(0)}
-            item("viewfinder","正视于  Ctrl+8"){s.goView(8)}
-            Divider().frame(height:18)
+        HStack(spacing:0){
+            item("fit","arrow.up.left.and.arrow.down.right","整屏显示全图  F"){s.goView(5)}
+            item("area","plus.magnifyingglass","局部放大",s.zoomBox){
+                s.zoomBox.toggle();s.show(s.zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
+            }
+            item("iso","rotate.3d","等轴测  Ctrl+7"){s.goView(0)}
+            item("normal","viewfinder","正视于  Ctrl+8"){s.goView(8)}
+            item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}
+            Menu{ViewCommands(s:s)}label:{drop("orient","cube")}.help("视图定向  空格")
             Menu{
                 Button("带边线上色"){s.wireframe=false;s.drawEdges=true}
                 Button("上色"){s.wireframe=false;s.drawEdges=false}
-                Button("线框图"){s.wireframe=true}
-            }label:{Image(systemName:"cube.fill")}.menuStyle(.borderlessButton).fixedSize().help("显示样式")
-            item("eye","显示管理器",s.manager==2){s.treeVisible=true;s.manager=s.manager==2 ? 0:2}
-            item("circle.lefthalf.filled","透明显示未选件",s.ghost){s.ghost.toggle()}
-            item("grid","参考网格",s.grid){s.grid.toggle()}
-        }.foregroundStyle(blueInk).font(.system(size:15)).padding(.horizontal,5).frame(height:30)
-            .background(Color.white.opacity(0.77)).border(lineColor.opacity(0.8))
+                Button("线架图"){s.wireframe=true}
+            }label:{drop(s.wireframe ? "wireframe":s.drawEdges ? "shadedEdges":"shaded","cube.fill")}.help("显示样式")
+            Menu{
+                Toggle("基准面",isOn:$s.showPlanes)
+                Toggle("网格",isOn:$s.grid)
+                Toggle("透明显示未选中实体",isOn:$s.ghost)
+                Button("显示所有实体"){s.showAll()}
+                Button("显示管理器"){s.manager=2;s.treeVisible=true}
+            }label:{drop("hide","eye")}.help("隐藏/显示项目")
+            item("appearance","paintpalette","编辑外观"){s.trigger("paint")}
+            Menu{
+                Button("普通灰色"){s.sceneStyle=0}
+                Button("纯白色"){s.sceneStyle=1}
+                Button("渐变蓝色"){s.sceneStyle=2}
+            }label:{drop("scene","photo")}.help("应用布景")
+            Menu{
+                Toggle("上色模式中显示阴影",isOn:$s.shadows)
+                Toggle("显示边线",isOn:$s.drawEdges)
+                Toggle("显示选择过滤器",isOn:$s.showFilters)
+                Button("全屏   F11"){NSApp.mainWindow?.toggleFullScreen(nil)}
+            }label:{drop("viewSettings","display")}.help("视图设定")
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().font(.system(size:12))
     }
 }
+
 // Keep the selection path near the design tree without covering the view tools.
 private struct SelectionPath:View{
     @ObservedObject var s:Studio
@@ -321,17 +349,18 @@ struct CADCanvas:View{
     @ObservedObject var s:Studio
     var body:some View{
         ZStack(alignment:.top){
-            Stage(studio:s).padding(.trailing,30)
-            if s.ribbonVisible{HeadsUp(s:s).padding(.top,5)}
+            Stage(studio:s)
+            if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
             if let hit=s.focus,let part=s.selection,!s.hasCommand,!s.busy,s.second==nil,s.boxIDs.isEmpty{
                 SelectionPath(s:s,part:part,pick:hit).frame(maxWidth:340,alignment:.leading)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
             }
-            if s.parts.isEmpty && s.outlines.isEmpty && s.draft==nil && !s.busy{
+            if s.parts.isEmpty && s.outlines.isEmpty && s.draft==nil && !s.busy && s.choosingPlane{
                 PlaneChooser(s:s).frame(maxWidth:.infinity,maxHeight:.infinity).padding(.top,30)
             }
             VStack{
                 Spacer()
+                if s.sectionView{SectionPlaneBar(s:s).padding(.horizontal,32)}
                 if s.exploded>0{
                     HStack{Text("爆炸距离");Slider(value:$s.exploded,in:0.001...1.25);Button("还原"){s.exploded=0}}.padding(8).background(.white).frame(maxWidth:340)
                 }
@@ -380,59 +409,84 @@ struct PlaneChooser:View{
 }
 struct TaskRail:View{
     @ObservedObject var s:Studio
-    let titles=["最近文档","设计库","属性","快捷键"]
+    let titles=["资源","设计库","文件探索器","最近文档","外观","属性","快捷键"]
+    let icons=["home","book","explorer","open","displayTab","paneProps","help"]
+    let symbols=["house","books.vertical","folder","clock","paintpalette","list.bullet.rectangle","keyboard"]
     var body:some View{
-        HStack(spacing:0){
-            if !s.taskPane.isEmpty{
-                VStack(spacing:0){
-                    HStack{Text(s.taskPane).bold();Spacer();Button{s.taskPane=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)}.padding(8).background(barColor)
-                    Divider()
-                    if s.taskPane=="属性"{Properties(s:s)}
-                    else if s.taskPane=="快捷键"{ShortcutGuide()}
-                    else{ScrollView{
-                        VStack(alignment:.leading,spacing:0){
-                            if s.taskPane=="设计库"{
-                                ForEach([9,8,0,5,1,2,3,7,6],id:\.self){i in
-                                    Button{s.openSample(i)}label:{
-                                        HStack{CommandIcon(id:["pad","mate","loft","sheet","","sketch","mate","strip","radial","sketchFillet"][i],size:22)
-                                            Text(["法兰安装板","定位轴装配","变截面放样","U 形折弯板","","全约束矩形","三层闭环装配","异向折弯支架","双槽联轴盘","圆角安装框"][i]);Spacer()
-                                        }.padding(9)
-                                    }
-                                }
-                            }else{
-                                Button("打开文件…"){s.open()}.padding(9)
-                                ForEach(NSDocumentController.shared.recentDocumentURLs.prefix(16),id:\.self){url in
-                                    Button(url.lastPathComponent){s.open(url)}.lineLimit(1).padding(8)
-                                }
-                            }
-                        }.buttonStyle(ToolButtonStyle())
-                    }}
-                    Spacer(minLength:0)
-                }.frame(width:245).background(.white).border(lineColor)
-            }
+        HStack(alignment:.top,spacing:0){
             VStack(spacing:0){
                 ForEach(titles.indices,id:\.self){i in
                     Button{s.taskPane=s.taskPane==titles[i] ? "":titles[i]}label:{
-                        Image(systemName:["house","books.vertical.fill","list.bullet.rectangle","keyboard"][i]).font(.system(size:16))
-                            .foregroundStyle(i==1 ? Color(nsColor:rgb("BB771F")):blueInk).frame(width:30,height:34)
+                        DeskGlyph(icons[i],symbols[i],19).frame(width:25,height:26)
                     }.buttonStyle(ToolButtonStyle(active:s.taskPane==titles[i])).help(titles[i]).accessibilityLabel(titles[i])
-                    Divider().frame(width:29)
+                    if i+1<titles.count{Divider().frame(width:25)}
                 }
-                Spacer()
-            }.background(barColor).border(lineColor)
-        }
+            }.background(barColor).border(lineColor).padding(.top,65)
+            if !s.taskPane.isEmpty{
+                VStack(spacing:0){
+                    HStack(spacing:7){
+                        Button{s.taskPane=""}label:{Image(systemName:"chevron.right.2")}.buttonStyle(.plain)
+                        Text(s.taskPane).bold();Spacer()
+                        Button{s.panel="options"}label:{DeskGlyph("options","gearshape",15)}.buttonStyle(.plain)
+                        Button{s.taskPane=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)
+                    }.padding(.horizontal,8).frame(height:25).background(Color(nsColor:rgb("D2D2D2")))
+                    Divider()
+                    if s.taskPane=="属性"{Properties(s:s)}
+                    else if s.taskPane=="外观"{DisplayManager(s:s)}
+                    else if s.taskPane=="快捷键"{ShortcutGuide()}
+                    else{
+                        ScrollView{
+                            VStack(alignment:.leading,spacing:0){
+                                if s.taskPane=="设计库"{
+                                    ForEach([10,9,8,0,5,1,2,3,7,6],id:\.self){i in
+                                        let e=Studio.samples[i]
+                                        Button{s.openSample(i)}label:{
+                                            HStack{CommandIcon(id:e.icon,size:20);Text(e.name);Spacer()}.padding(8)
+                                        }
+                                    }
+                                }else if s.taskPane=="资源"{
+                                    action("home","欢迎使用 AxisCAD"){s.presentHome()}
+                                    Divider()
+                                    action("book","学习和样例"){s.presentHome(2)}
+                                    action("help","使用手册"){s.openGuide()}
+                                    action("options","系统选项"){s.panel="options"}
+                                }else if s.taskPane=="文件探索器"{
+                                    action("open","浏览文件…"){s.open()}
+                                    ForEach(s.recentFolders,id:\.self){url in
+                                        action("plainFolder",url.lastPathComponent){s.open(inFolder:url)}
+                                    }
+                                }else{
+                                    action("open","打开文件…"){s.open()}
+                                    ForEach(s.recentFiles.prefix(16),id:\.self){url in
+                                        action("part",url.lastPathComponent){s.open(url)}
+                                    }
+                                }
+                            }.buttonStyle(ToolButtonStyle())
+                        }
+                    }
+                    Spacer(minLength:0)
+                }.frame(width:245).background(.white).border(lineColor)
+            }
+        }.font(.system(size:12))
+    }
+    func action(_ icon:String,_ title:String,_ block:@escaping()->Void)->some View{
+        Button(action:block){HStack(spacing:6){
+            DeskGlyph(icon,"folder",18);Text(title).lineLimit(1).truncationMode(.middle);Spacer()
+        }.padding(8)}
     }
 }
+
 struct LayoutBody:View{
     @ObservedObject var s:Studio
-    @AppStorage("AxisManagerWidth") private var managerWidth:Double=266
+    @AppStorage("AxisManagerWidth") private var managerWidth:Double=242
     @State private var initialWidth:Double?
     var body:some View{
         VStack(spacing:0){
-            if s.ribbonVisible{
-                StandardBar(s:s).zIndex(10)
-                CommandBar(s:s)
-            }
+            StandardBar(s:s).zIndex(10)
+            if s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty{
+                Color(nsColor:rgb("D5D6D8")).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }else{
+            if s.ribbonVisible{CommandBar(s:s)}
             Divider()
             HStack(spacing:0){
                 if s.treeVisible {
@@ -441,7 +495,7 @@ struct LayoutBody:View{
                         .onHover{inside in if inside{NSCursor.resizeLeftRight.push()}else{NSCursor.pop()}}
                         .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global).onChanged{e in
                             if initialWidth==nil{initialWidth=managerWidth}
-                            managerWidth=min(410,max(248,(initialWidth ?? managerWidth)+e.translation.width))
+                            managerWidth=min(410,max(216,(initialWidth ?? managerWidth)+e.translation.width))
                         }.onEnded{_ in initialWidth=nil})
                 }
                 ZStack(alignment:.topTrailing){
@@ -449,6 +503,9 @@ struct LayoutBody:View{
                     else{CADCanvas(s:s)}
                     TaskRail(s:s)
                 }.frame(minWidth:440,maxWidth:.infinity,maxHeight:.infinity)
+            }
+            if s.showFilters{SelectionBar(s:s)}
+            DocumentStrip(s:s)
             }
             Divider()
             HStack(spacing:7){
@@ -461,6 +518,13 @@ struct LayoutBody:View{
                 Divider()
                 Text("MMGS").help("毫米、克、秒")
             }.font(.system(size:11.5)).frame(height:22).padding(.horizontal,9).background(barColor)
+        }.overlay{
+            if s.welcomePage != nil{
+                ZStack{
+                    Color.black.opacity(0.035).contentShape(Rectangle()).onTapGesture{s.welcomePage=nil}
+                    WelcomeDialog(s:s)
+                }.padding(.top,31)
+            }
         }
     }
 }

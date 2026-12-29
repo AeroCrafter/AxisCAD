@@ -7,6 +7,26 @@ final class Studio:ObservableObject {
     let kernel=AxisKernel(), queue=DispatchQueue(label:"axis.kernel",qos:.userInitiated)
     let temp=FileManager.default.temporaryDirectory.appendingPathComponent("Axis-"+UUID().uuidString)
     @Published var doc=Project()
+    @Published var welcomePage:Int?
+    @Published var showFilters=false
+    @Published var selectionFilter=SelectionFilter.none
+    @Published var shadows=UserDefaults.standard.object(forKey:"AxisShadows") as? Bool ?? true {
+        didSet{
+            #if !AXIS_TEST
+            UserDefaults.standard.set(shadows,forKey:"AxisShadows")
+            #endif
+        }
+    }
+    @Published var sectionView=false
+    @Published var sectionBodies=[Piece]()
+    @Published var sectionAxis=1
+    @Published var station=0.0
+    @Published var stationRange=0.0...1.0
+    @Published var sectionFlip=false
+    @Published var sceneStyle=0
+    @Published var showPlanes=false
+    @Published var zoomBox=false
+    @Published var instant3D=true
     @Published var parts=[Piece]()
     @Published var draft:Feature? { didSet { refreshPreview() } }
     @Published var manager=0
@@ -51,6 +71,7 @@ final class Studio:ObservableObject {
     @Published var panelData=Dict()
     @Published var measure=""
     @Published var pickingPair=false
+    @Published var pickingLimit=false
     @Published var solo=""
     @Published var search=""
     @Published var quick=false
@@ -127,20 +148,22 @@ final class Studio:ObservableObject {
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
                 let pending=draft
-                let sketches=Set(next.features.filter{$0.kind=="sketch"}.map(\.id))
+                let sketches=Set(next.features.filter{$0.kind=="sketch" || $0.kind=="reference"}.map(\.id))
                 let geometry=rows.map(Piece.init)
+                if sectionView{endSection()}
                 doc=next
                 outlines=geometry.filter{sketches.contains($0.id)}
                 parts=geometry.filter{!sketches.contains($0.id)}.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
                 resetCommand()
                 solo=""
                 clearSelection();exploded=0
-                if mode==3{repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
+                if mode==3{welcomePage=nil;selectionFilter = .none;zoomBox=false;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
                 if mode==0 && next.assembly==true && submitted.features.last?.kind=="import"{tab=3}
                 if let op=pending,mode==0{
                     if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
                     let id=parts.first{$0.id==op.id}?.id ?? parts.first{$0.id==op.target}?.id
                     if id != nil,op.kind != "sketch"{selectedFeature=op.id}
+                    if op.kind=="reference"{selectFeature(op)}
                 }
                 show("重建完成")
                 if fit || parts.count==1 && next.features.count<=2 || parts.isEmpty{orient(0)}
@@ -153,10 +176,18 @@ final class Studio:ObservableObject {
         guard !hasCommand else{notice("请先确认或取消当前操作。");return}
         if let item=forward ? future.last:history.last{rebuild(item,mode:forward ? 2:1)}}
     func orient(_ i:Int){orientation=i;fitRequest+=1}
+    static let samples:[(name:String,icon:String,make:()->Project)]=[
+        ("法兰安装板","pad",Project.demo),("定位轴装配","mate",Project.fixture),
+        ("变截面放样","loft",Project.skin),("U 形折弯板","sheet",Project.sheet),
+        ("零件1","part",{Project()}),("全约束矩形","sketch",Project.constrained),
+        ("三层闭环装配","asm",Project.closedLoop),("异向折弯支架","strip",Project.strip),
+        ("双槽联轴盘","radial",Project.coupling),("圆角安装框","sketchFillet",Project.roundedFrame),
+        ("双向旋转套筒","revolve",Project.rotarySleeve)
+    ]
     func openSample(_ i:Int){
-        guard canDiscard() else{return}
-        let a:[(Project,String)]=[(.demo(),"法兰安装板"),(.fixture(),"定位轴装配"),(.skin(),"变截面放样"),(.sheet(),"U 形支架"),(Project(),"零件1"),(.constrained(),"全约束矩形"),(.closedLoop(),"三层闭环装配"),(.strip(),"异向折弯支架"),(.coupling(),"双槽联轴盘"),(.roundedFrame(),"圆角安装框")]
-        rebuild(a[i].0,mode:3,fit:true){self.url=nil;self.name=a[i].1}
+        guard Self.samples.indices.contains(i),canDiscard() else{return}
+        let item=Self.samples[i]
+        rebuild(item.make(),mode:3,fit:true){self.url=nil;self.name=item.name}
     }
     func canDiscard()->Bool{
         if busy{return false}
@@ -171,7 +202,7 @@ final class Studio:ObservableObject {
     }
     private func remember(_ file:URL){
         #if !AXIS_TEST
-        NSDocumentController.shared.noteNewRecentDocumentURL(file)
+        RecentModels.remember(file);NSDocumentController.shared.noteNewRecentDocumentURL(file);cachePreview(file)
         #endif
     }
     func save(asCopy:Bool=false){
@@ -190,10 +221,11 @@ final class Studio:ObservableObject {
             remember(dst);url=dst;dirty=false;show("已保存 \(dst.lastPathComponent)")
         }catch{notice(error.localizedDescription)}}
     }
-    func open(_ file:URL?=nil,append:Bool=false){
+    func open(_ file:URL?=nil,append:Bool=false,forDrawing:Bool=false,inFolder:URL?=nil){
         var u=file
         if u==nil{
-            let p=NSOpenPanel();p.allowsMultipleSelection=false
+            let p=NSOpenPanel();p.allowsMultipleSelection=false;p.directoryURL=inFolder
+            if forDrawing{p.message="选择要生成工程图的零件或装配体。"}
             let formats=["step","stp","brep","igs","iges"]+(append ? []:["axis"])
             p.allowedContentTypes=formats.compactMap{UTType(filenameExtension:$0)}
             guard p.runModal() == .OK else{return};u=p.url
@@ -204,20 +236,21 @@ final class Studio:ObservableObject {
         do{
             if ext=="axis"{
                 let project=try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-                guard (1...3).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
-                rebuild(project,mode:3,fit:true){self.remember(file);self.url=file;self.name=file.deletingPathExtension().lastPathComponent}
+                guard (1...4).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
+                rebuild(project,mode:3,fit:true){self.remember(file);self.url=file;self.name=file.deletingPathExtension().lastPathComponent;if forDrawing{self.trigger("drawing")}}
                 return
             }
-            guard ["step","stp","iges","igs","brep"].contains(ext) else{throw StatusError("支持 STEP、IGES、BREP 和 .axis 项目。原生 SLDPRT 请在 2024 中另存为 STEP。")}
+            guard ["step","stp","iges","igs","brep"].contains(ext) else{throw StatusError("支持 STEP、IGES、BREP 和 .axis 项目。请在 Windows 工作站将 SLDPRT 或 SLDASM 另存为 STEP。")}
             var op=Feature("import",file.deletingPathExtension().lastPathComponent)
             var next=append ? doc:Project()
             op.asset=op.id+"."+ext
             next.assets[op.asset]=try Data(contentsOf:file);next.features.append(op);if append{next.assembly=true}
-            rebuild(next,mode:append ? 0:3,fit:true){if !append{self.remember(file);self.url=nil;self.name=op.name}}
+            rebuild(next,mode:append ? 0:3,fit:true){if !append{self.remember(file);self.url=nil;self.name=op.name;if forDrawing{self.trigger("drawing")}}}
         }catch{notice(error.localizedDescription)}
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if pickingLimit{chooseEndFace(pick);return}
         guard let hit=pick else{clearSelection();return}
         problem=""
         if let a=focus,(pair||pickingPair),hit != a{
@@ -226,6 +259,11 @@ final class Studio:ObservableObject {
         boxIDs=[];selectedPlane=nil;selectedFeature=nil;focus=hit;second=nil;measure="";info=[:]
         let r=kernel.request(["action":"info","id":hit.id,"face":hit.face,"point":hit.point])
         if let e=r["error"] as? String{notice(e)}else{info=r;status=hit.face>=0 ? "已选面 · Ctrl 加选":"已选实体"}
+        if hit.edge>0{
+            info["edge"]=hit.edge;status="已选边线 \(hit.edge)  ·  长度 "+fmt(info["length"] as? Double ?? 0)+" mm"
+        }else if hit.vertex>0{
+            info.removeValue(forKey:"edgeData");status="顶点 \(hit.vertex)    "+hit.point.map{fmt($0)}.joined(separator:", ")+" mm"
+        }
         if choosingPlane {
             if info["basis"] != nil {beginSketch()}else{notice("请选择平面。")}
         }
@@ -233,7 +271,7 @@ final class Studio:ObservableObject {
     func measurePair(_ collision:Bool=false){
         guard let a=focus,let b=second else{pickingPair=true;show("选第一处，按住 ⇧ 加选");return}
         if collision && a.id==b.id{notice("干涉检查需要两个不同实体");return}
-        run(["action":collision ? "collision":"measure","id":a.id,"face":a.face,"other":b.id,"ref":b.face],"计算中…"){[self] r in
+        run(["action":collision ? "collision":"measure","id":a.id,"face":a.face,"other":b.id,"ref":b.face,"edge":a.edge,"refEdge":b.edge,"vertex":a.vertex,"refVertex":b.vertex],"计算中…"){[self] r in
             if let v=r["volume"] as? Double{measure=v>0.000001 ? "干涉体积  \(fmt(v,5)) mm³":"未检出正体积干涉"}
             if let v=r["distance"] as? Double{
                 measure="最短距离  \(fmt(v,5)) mm"
@@ -264,6 +302,7 @@ final class Studio:ObservableObject {
     }
     func commitDraft(_ success:(()->Void)?=nil) {
         guard let f=draft,!busy else{return}
+        if f.limited && (f.other.isEmpty || f.p["endFace"]==nil){notice("请先选择终止平面。");return}
         if ["count","rows"].contains(where:{ if let d=f.p[$0]{return d.rounded() != d};return false}){notice("阵列数必须是整数。");return}
         var next=doc
         if let k=editing,let i=doc.features.firstIndex(where:{$0.id==k}){next.features[i]=f}
@@ -280,6 +319,7 @@ final class Studio:ObservableObject {
     func trigger(_ k:String){
         guard !busy else{return}
         showPalette=false;floatingBar="";problem=""
+        if sectionView{endSection()}
         if adjustment.active{if adjustment.command==k{endAdjustment()}else{notice("请先确定或取消当前草图操作。")};return}
         if ["sketchOffset","sketchFillet","construction"].contains(k){startAdjustment(k);return}
         if sketchTools[k] != nil {chooseTool(k);return}
@@ -296,6 +336,7 @@ final class Studio:ObservableObject {
             return
         }
         if k=="snap" {snap.toggle();return}
+        if k=="instant" {instant3D.toggle();show(instant3D ? "Instant3D 已打开":"Instant3D 已关闭");return}
         if k=="smart" || k=="relations" || k=="solve" {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
@@ -341,7 +382,7 @@ final class Studio:ObservableObject {
         default:break
         }
         let selected=focus?.id ?? (parts.count==1 ? parts[0].id:"")
-        if ["push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
+        if ["push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
         if ["mate","boolean"].contains(k) && (second==nil || second?.id==selected){pickingPair=true;notice("用 ⇧ 选中两个对象后重试");return}
         if k=="mate" && ((focus?.face ?? -1)<0 || (second?.face ?? -1)<0){notice("在模型上选两个平面或两个圆柱面。");return}
         var q=Feature(k,tool(k).title,[:],selected)
@@ -362,6 +403,11 @@ final class Studio:ObservableObject {
         case "linear","radial":
             add(["count":4,"angle":360,"dx":35,"dy":0,"dz":0,"rows":1,"pitch":30])
             if let seed=activeFeature,seed.cutter,!seed.skip,seed.target==selected{q.selectSource(seed)}
+        case "scale":add(["factor":1.5])
+        case "reference":
+            q.target="";q.name=nextName("基准面")
+            add(["axis":Double(selectedPlane?.rawValue ?? 0),"distance":10])
+            q.basis=info["basis"] as? [Double] ?? []
         case "move":add(["rx":0,"ry":0,"rz":0])
         case "fillet","chamfer":add(["r":1,"edges":(q.p["edge"] ?? 0)>0 ? 0:1])
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])

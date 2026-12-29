@@ -1,9 +1,9 @@
 import SwiftUI
 import AppKit
 
-let barColor=Color(nsColor:rgb("F2F3F5"))
+let barColor=Color(nsColor:rgb("F1F1F1"))
 let selectionBlue=Color(nsColor:rgb("CDE8FF"))
-let lineColor=Color(nsColor:rgb("B5BBC1"))
+let lineColor=Color(nsColor:rgb("B2B3B4"))
 let blueInk=Color(nsColor:rgb("24659D"))
 
 struct ToolButtonStyle:ButtonStyle {
@@ -32,7 +32,9 @@ struct CommandIcon:View{
     var size:CGFloat=24
     var body:some View{
         Group{
-            if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
+            if let img=CommandImages.lookup(id=="reference" ? "plane":id,size){
+                Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
+            }else if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in
                     g.scaleBy(x:sz.width/32,y:sz.height/32)
                     let pen=Color(nsColor:rgb("324E66")),blue=Color(nsColor:rgb("3889CF"))
@@ -137,60 +139,75 @@ struct StandardBar:View{
         return toolset.flatMap{$0}.filter{seen.insert($0.id).inserted && ($0.title.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query))}
     }
     func run(_ command:String){searching=false;query="";NSApp.keyWindow?.makeFirstResponder(nil);s.trigger(command)}
-    func button(_ symbol:String,_ title:String,_ action:@escaping()->Void)->some View{
-        Button(action:action){Image(systemName:symbol).font(.system(size:15)).foregroundStyle(blueInk).frame(width:28,height:26)}
+    func button(_ key:String,_ symbol:String,_ title:String,_ action:@escaping()->Void)->some View{
+        Button(action:action){DeskGlyph(key,symbol,19).frame(width:26,height:27)}
             .help(title).accessibilityLabel(title)
     }
-    var body:some View{
-        HStack(spacing:1){
-            Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("AE2830"))).padding(.horizontal,11)
-            Menu("文件"){
-                Button("新建…     Ctrl+N"){s.panel="new"};Button("打开…     Ctrl+O"){s.open()}
-                Button("保存     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
-                Divider();ForEach(toolset[5]){t in Button(t.title){s.trigger(t.id)}}
-            }.fixedSize()
-            Menu("编辑"){
-                Button("撤销"){s.historyStep(false)};Button("重做"){s.historyStep(true)}
-                if let f=s.activeFeature{Button("编辑特征"){s.edit(f)};if f.isProfile{Button("编辑草图"){s.editSketch(f)}}}
-                Button("重建模型"){s.rebuildCurrent()}
-            }.fixedSize()
-            Menu("视图"){
-                ViewCommands(s:s);Divider()
-                Toggle("设计树   F9",isOn:$s.treeVisible);Toggle("工具栏   F10",isOn:$s.ribbonVisible)
-            }.fixedSize()
-            Menu("插入"){ForEach([0,6,1,2,3],id:\.self){i in Menu(tabs[i]){ForEach(toolset[i]){t in Button(t.title){s.trigger(t.id)}}}}}.fixedSize()
-            Menu("工具"){ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}};Divider();Button("快捷键"){s.taskPane="快捷键"}}.fixedSize()
-            Divider().padding(.horizontal,6)
-            button("doc","新建  Ctrl+N"){s.panel="new"}
-            button("folder","打开  Ctrl+O"){s.open()}
-            button("externaldrive","保存  Ctrl+S"){s.save()}
-            button("arrow.uturn.backward","撤销  Ctrl+Z"){s.historyStep(false)}.disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
-            button("arrow.uturn.forward","重做  Ctrl+Y"){s.historyStep(true)}.disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
-            Divider().padding(.horizontal,4)
-            button("cursorarrow","选择  Esc"){s.escapeCommand()}
-            Button{s.rebuildCurrent()}label:{CommandIcon(id:"rebuild",size:21).frame(width:28,height:26)}.help("重建  Ctrl+B")
-            button("ruler","测量  M"){s.trigger("measure")}
-            Spacer(minLength:2)
-            HStack(spacing:4){
-                Image(systemName:"magnifyingglass").foregroundStyle(infoGray)
-                TextField("搜索命令",text:$query).textFieldStyle(.plain).focused($searching)
-                    .onSubmit{if let t=results.first{run(t.id)}}
-                    .onExitCommand{query="";searching=false}
-            }.padding(.horizontal,6).frame(width:150,height:22).background(.white).border(lineColor)
-            .overlay(alignment:.topLeading){
-                if searching && !query.isEmpty{
-                    VStack(alignment:.leading,spacing:0){
-                        if results.isEmpty{Text("未找到命令").padding(6)}
-                        ForEach(Array(results.prefix(10))){t in
-                            Button{run(t.id)}label:{HStack{CommandIcon(id:t.id,size:16);Text(t.title);Spacer();Text(t.key)}.padding(5)}
-                        }
-                    }.frame(width:170).background(.white).border(lineColor).shadow(radius:4).offset(x:-20,y:24)
-                }
+    private var search:some View{
+        HStack(spacing:4){
+            Image(systemName:"magnifyingglass").foregroundStyle(infoGray)
+            TextField("搜索命令",text:$query).textFieldStyle(.plain).focused($searching)
+                .onSubmit{if let t=results.first{run(t.id)}}
+                .onExitCommand{query="";searching=false}
+            Image(systemName:"arrowtriangle.down.fill").font(.system(size:6)).foregroundStyle(infoGray)
+        }.padding(.horizontal,5).frame(minWidth:95,idealWidth:168,maxWidth:184,minHeight:21,maxHeight:21).background(.white).border(lineColor)
+        .overlay(alignment:.topTrailing){
+            if searching && !query.isEmpty{
+                VStack(alignment:.leading,spacing:0){
+                    if results.isEmpty{Text("未找到命令").padding(6)}
+                    ForEach(Array(results.prefix(12))){t in
+                        Button{run(t.id)}label:{HStack{CommandIcon(id:t.id,size:17);Text(t.title);Spacer();Text(t.key)}.padding(5)}
+                    }
+                }.frame(width:189).background(.white).border(lineColor).shadow(radius:4).offset(y:24)
             }
-            button("questionmark.circle","使用说明"){if let url=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(url)}}
-        }.buttonStyle(ToolButtonStyle()).menuStyle(.borderlessButton).menuIndicator(.hidden).font(.system(size:12))
-            .padding(.trailing,6).frame(height:31).background(barColor)
+        }
     }
+    private func buttons(_ wide:Bool)->some View{
+        HStack(spacing:1){
+            button("home","house","欢迎使用 AxisCAD"){s.presentHome()}
+            button("new","doc","新建  Ctrl+N"){s.panel="new"}
+            button("open","folder","打开  Ctrl+O"){s.open()}
+            button("save","externaldrive","保存  Ctrl+S"){s.save()}
+            if wide{
+                Menu{
+                    Button("另存为…"){s.save(asCopy:true)}
+                    ForEach(toolset[5]){t in Button(t.title){s.trigger(t.id)}}
+                }label:{TriangleMenuMark()}.fixedSize()
+                button("print","printer","生成可打印工程图"){s.startDrawing()}
+            }
+            button("undo","arrow.uturn.backward","撤销  Ctrl+Z"){s.historyStep(false)}
+                .disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
+            button("redo","arrow.uturn.forward","重做  Ctrl+Y"){s.historyStep(true)}
+                .disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
+            Divider().frame(height:21).padding(.horizontal,3)
+            button("select","cursorarrow","选择   Esc"){s.escapeCommand()}
+            button("rebuild","arrow.triangle.2.circlepath","重建  Ctrl+B"){s.rebuildCurrent()}
+            if wide{
+                button("properties","list.bullet.rectangle","属性"){s.taskPane=s.taskPane=="属性" ? "":"属性"}
+                button("options","gearshape","选项"){s.panel="options"}
+            }
+        }.fixedSize()
+    }
+    var body:some View{
+        GeometryReader{geo in
+            HStack(spacing:3){
+                DesktopMenu(s:s)
+                Divider().frame(height:28)
+                buttons(geo.size.width>=1140)
+                Text(s.welcomePage != nil && s.doc.features.isEmpty ? "AxisCAD":s.basename+(s.dirty ? " *":""))
+                    .lineLimit(1).truncationMode(.middle).frame(minWidth:26,maxWidth:.infinity)
+                    .padding(.horizontal,4).frame(height:30).overlay(TitleDrag())
+                if geo.size.width>1060{search.frame(width:geo.size.width>1200 ? 172:122)}
+                button("help","questionmark.circle","帮助"){s.openGuide()}
+                CaptionButtons()
+            }.frame(width:geo.size.width,height:30)
+        }.frame(height:31).background(barColor)
+        .buttonStyle(ToolButtonStyle()).menuStyle(.borderlessButton).menuIndicator(.hidden).font(.system(size:12))
+    }
+}
+
+struct TriangleMenuMark:View{
+    var body:some View{Image(systemName:"arrowtriangle.down.fill").font(.system(size:6)).foregroundStyle(ink).frame(width:11,height:15)}
 }
 
 struct CommandBar:View {
@@ -198,7 +215,7 @@ struct CommandBar:View {
     @AppStorage("AxisCompactCommands") var compact=false
     var groups:[[[String]]] {
         switch s.tab {
-        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["boolean","radial","material"]],[["sketch"],["dim","measure","mass"]]]
+        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["reference"],["curve"]],[["instant"]],[["boolean","radial","scale"]]]
         case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["sketchFillet"],["convert","convertAll","solve"],["sketchOffset"],["relations"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]
         }
@@ -208,12 +225,12 @@ struct CommandBar:View {
         let title=id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
         let active = (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
-        let label=title.replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
+        let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}
             else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
-            else{VStack(spacing:2){CommandIcon(id:id,size:29);Text(label).multilineTextAlignment(.center).frame(height:30,alignment:.top)}.padding(.horizontal,5).frame(minWidth:50).frame(height:63)}
-        }.buttonStyle(ToolButtonStyle(active:active)).help(title+"  "+t.key).accessibilityLabel(title)
+            else{VStack(spacing:3){CommandIcon(id:id,size:22);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48).frame(height:66)}
+        }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D))).help(title+"  "+t.key).accessibilityLabel(title)
     }
     var body:some View{
         VStack(alignment:.leading,spacing:0){
@@ -227,19 +244,19 @@ struct CommandBar:View {
                         }
                     }
                 }.padding(.horizontal,7)
-            }.frame(height:compact ? 34:69).background(.white).border(lineColor)
+            }.frame(height:compact ? 34:75).background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)
             HStack(spacing:0){
                 ForEach(tabOrder,id:\.self){i in
                     Button{s.tab=i}label:{
-                        Text(tabs[i]).fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,15).frame(height:23)
-                            .background(s.tab==i ? Color.white:barColor).border(lineColor)
+                        Text(tabs[i]).fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,13).frame(height:21)
+                            .background(s.tab==i ? Color(nsColor:rgb("F7F7F7")):Color(nsColor:rgb("DEDEDE"))).border(lineColor)
                             .overlay(alignment:.top){if s.tab==i{Rectangle().fill(.white).frame(height:2).padding(.horizontal,1)}}
                     }.buttonStyle(.plain).offset(y:-1)
                 }
                 Spacer()
                 Button{compact.toggle()}label:{Image(systemName:compact ? "chevron.down":"chevron.up").frame(width:23,height:20)}.buttonStyle(.plain).help("切换大按钮与紧凑工具栏")
             }.padding(.horizontal,5)
-        }.font(.system(size:11.5)).background(barColor)
+        }.font(.system(size:12)).background(barColor)
         .contextMenu{Toggle("紧凑按钮",isOn:$compact);Button("隐藏工具栏  F10"){s.ribbonVisible=false}}
     }
 }

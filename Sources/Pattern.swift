@@ -11,12 +11,13 @@ extension Feature {
     // The persistent reference is a feature ID. Use its current dimensions,
     // including linked sketches, when rebuilding or previewing a pattern.
     func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
-        var record=try request(file)
+        var record=try modelingRecord(file)
         if let previewTarget,cutter{record["previewBounds"]=[previewTarget.lo,previewTarget.hi]}
         if usesCutter {
             guard let source=patternSources(in:project).first(where:{$0.id==other}) else{
                 throw StatusError("阵列引用的孔或切除特征缺失、已压缩或顺序错误。")
             }
+            if source.limited{throw StatusError("到面切除请先改用给定深度，再执行特征阵列。")}
             record["seed"]=try source.buildRecord(in:project,previewTarget:previewTarget)
         }
         return record
@@ -47,9 +48,11 @@ struct PatternSource:View {
     }
 }
 struct ExtrudeDirections:View {
+    @ObservedObject var s:Studio
     @Binding var f:Feature
     var endCondition:Binding<Int>{
         Binding(get:{
+            if f.limited{return f.p["limitPlane"]==1 ? 4:5}
             if f.p["through"]==1{return f.p["oneWay"]==1 ? 3:1}
             return f.p["midplane"]==1 ? 2:0
         },set:{v in
@@ -58,7 +61,11 @@ struct ExtrudeDirections:View {
             p["oneWay"]=v==3 ? 1:0
             p["midplane"]=v==2 ? 1:0
             if v != 0{p["secondDir"]=0}
+            p["limitPlane"]=v==4 ? 1:v==5 ? 2:0
             f.p=p
+            if v<4{f.clearEndReference()}
+            s.pickingLimit=v>=4 && f.other.isEmpty
+            if s.pickingLimit{s.show("选择与草图平行的终止面。")}
         })
     }
     func field(_ key:String,_ title:String,_ fallback:Double=0)->some View{
@@ -71,14 +78,25 @@ struct ExtrudeDirections:View {
         HStack{
             Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{
                 Image(systemName:(f.p["depth"] ?? 10)<0 ? "arrow.down":"arrow.up")
-            }.help("反向").disabled([1,2].contains(endCondition.wrappedValue))
+            }.help("反向").disabled(f.limited || [1,2].contains(endCondition.wrappedValue))
             Picker("终止条件",selection:endCondition){
                 Text("给定深度").tag(0)
                 if f.kind=="cut"{Text("完全贯穿").tag(3);Text("完全贯穿 - 两者").tag(1)}
+                Text("成形到一面").tag(4)
+                Text("到离指定面指定的距离").tag(5)
                 Text("两侧对称").tag(2)
             }.labelsHidden()
         }
-        if f.p["through"] != 1 {field("depth",f.p["midplane"]==1 ? "总深度":"深度",10)}
+        if f.limited{
+            Button{s.pickingLimit=true;s.show("单击模型的平行平面。")}label:{
+                Text(f.other.isEmpty || s.pickingLimit ? "选择终止面":"面<"+String(Int(f.p["endFace"] ?? 0)+1)+">")
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(5).background(selectionBlue).border(blueInk)
+            }.buttonStyle(.plain)
+            if f.p["limitPlane"]==2{
+                field("surfaceGap","等距距离")
+                Toggle("反向等距",isOn:Binding(get:{f.p["flipGap"]==1},set:{f.p["flipGap"]=$0 ? 1:0})).toggleStyle(.checkbox)
+            }
+        }else if f.p["through"] != 1 {field("depth",f.p["midplane"]==1 ? "总深度":"深度",10)}
         if endCondition.wrappedValue==0{
             Toggle("方向 2",isOn:Binding(get:{f.p["secondDir"]==1},set:{enabled in
                 f.p["secondDir"]=enabled ? 1:0
@@ -98,6 +116,7 @@ extension Project {
             ["oneWay","secondDir","startOffset"].contains{(feature.p[$0] ?? 0) != 0}
         }
         func usesDetails(_ f:Feature)->Bool{f.detail != nil || (f.contours ?? []).contains{$0.detail != nil}}
+        if revision>=4 || features.contains(where:{$0.needsNewModeler}) || (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.needsNewModeler})}){return 4}
         if revision>=3 || features.contains(where:usesDetails) || (configurations ?? [:]).values.contains(where:{$0.features.contains(where:usesDetails)}){return 3}
         if revision==2 || features.contains(where:newGeometry){return 2}
         return (configurations ?? [:]).values.contains{$0.features.contains(where:newGeometry)} ? 2:1

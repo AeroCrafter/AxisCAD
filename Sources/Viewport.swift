@@ -22,6 +22,8 @@ extension SCNVector3 {
 }
 final class OrbitView:SCNView {
     let cameraNode=SCNNode(),stage=SCNNode(),floorGrid=SCNNode(),sun=SCNNode()
+    let ground=SCNNode(),keyLight=SCNNode(),marker=SCNNode()
+    var currentStyle = -1
     weak var studio:Studio?
     var stateID = -1, fitID = -1
     var eye=0.66,lift=0.65,radius=90.0,focusPoint=SCNVector3(),last=NSPoint.zero,dragged=false
@@ -55,13 +57,17 @@ final class OrbitView:SCNView {
         cameraNode.camera?.automaticallyAdjustsZRange=false
         cameraNode.camera?.orthographicScale=120
         cameraNode.camera?.zNear=0.01;cameraNode.camera?.zFar=1e6
-        for n in [stage,cameraNode,floorGrid,arrow,highlight,hoverNode,preview,wires]{s.rootNode.addChildNode(n)}
+        for n in [stage,cameraNode,floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground,keyLight]{s.rootNode.addChildNode(n)}
+        for helper in [floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground]{helper.castsShadow=false}
+        let key=SCNLight();key.type = .directional;key.intensity=410;key.castsShadow=false;keyLight.light=key
+        let point=SCNSphere(radius:1);point.firstMaterial?.lightingModel = .constant;point.firstMaterial?.diffuse.contents=rgb("FF8122")
+        marker.geometry=point;marker.isHidden=true
         pointOfView=cameraNode
-        for (type,lightness,x,y,z) in [(SCNLight.LightType.ambient,385.0,0.0,0.0,0.0),(.directional,740.0,-1.1,0.35,-0.42),(.directional,325.0,1.1,-0.78,0.0),(.directional,265.0,0.1,1.7,2.9)]{
+        for (type,lightness,x,y,z) in [(SCNLight.LightType.ambient,275.0,0.0,0.0,0.0),(.directional,570.0,-1.1,0.35,-0.42),(.directional,325.0,1.1,-0.78,0.0),(.directional,265.0,0.1,1.7,2.9)]{
             let n=SCNNode(),l=SCNLight();l.type=type;l.intensity=lightness;n.light=l
             n.eulerAngles=SCNVector3(x,y,z);cameraNode.addChildNode(n)
         }
-        let main=SCNLight();main.type = .directional;main.intensity=410;sun.light=main;sun.eulerAngles=SCNVector3(-0.32,-0.5,0.25);cameraNode.addChildNode(sun)
+        let main=SCNLight();main.type = .directional;main.intensity=270;sun.light=main;sun.eulerAngles=SCNVector3(-0.32,-0.5,0.25);cameraNode.addChildNode(sun)
     }
     required init?(coder:NSCoder){fatalError()}
     func orient(_ i:Int){
@@ -97,29 +103,69 @@ final class OrbitView:SCNView {
         floorGrid.geometry=surface(data,nil,rgb("DDE7EF"));floorGrid.position=SCNVector3(round(x0/step)*step,round(y0/step)*step,0)
         locate()
     }
+    func refreshEdges(){
+        let scale=(cameraNode.camera?.orthographicScale ?? 1)/max(1,bounds.height)
+        let bias=radius*0.0005
+        let shift=cameraNode.convertVector(SCNVector3(0,0,bias),to:nil)
+        let side=cameraNode.convertVector(SCNVector3(scale*0.54,scale*0.54,0),to:nil)
+        let other=cameraNode.convertVector(SCNVector3(scale * -0.54,scale*0.54,0),to:nil)
+        for node in partNodes.values{
+            if let strokes=node.childNodes.first{
+                strokes.position=shift
+                if strokes.childNodes.count==2{
+                    strokes.childNodes[0].position=side;strokes.childNodes[1].position=other
+                }
+            }
+        }
+        marker.scale=SCNVector3(scale*8,scale*8,scale*8)
+    }
     func centerOrigin(){focusPoint=SCNVector3();locate()}
     func locate(){
         let dist=radius*6
         cameraNode.position=SCNVector3(focusPoint.x+dist*sin(eye)*cos(lift),focusPoint.y-dist*cos(eye)*cos(lift),focusPoint.z+dist*sin(lift))
         cameraNode.look(at:focusPoint,up:SCNVector3(0,0,1),localFront:SCNVector3(0,0,-1))
+        refreshEdges()
+        if let studio{ground.isHidden=lift<0.06 || !studio.shadows || studio.wireframe || studio.exploded>0 || studio.ghost || renderMemo.isEmpty}
         needsDisplay=true;guides.needsDisplay=true
     }
     func update(_ s:Studio){
         guides.needsDisplay=true;studio=s;s.orbit=self;let isNew=stateID != s.viewID
+        if currentStyle != s.sceneStyle{
+            currentStyle=s.sceneStyle
+            if currentStyle==1{scene?.background.contents=NSColor.white}
+            else{
+                let shades=currentStyle==0 ? ["F4F4F4","E5E5E5","D6D6D6"]:["FFFFFF","EFF5FB","BED1E4"]
+                let bg=NSImage(size:NSSize(width:10,height:720))
+                bg.lockFocus()
+                NSGradient(colors:shades.map{rgb($0)})?.draw(in:NSRect(x:0,y:0,width:10,height:720),angle:90)
+                bg.unlockFocus();scene?.background.contents=bg
+            }
+        }
         if isNew {
             hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
             renderMemo.removeAll();partNodes.removeAll()
-            for p in s.showing{
+            let displayed=s.sectionView ? s.sectionBodies:s.showing
+            for p in displayed{
                 let node=SCNNode();node.name=p.id
                 let verts=p.surf["verts"] as! Data,n=p.surf["normals"] as! Data
                 if !verts.isEmpty{node.geometry=surface(verts,n,rgb(p.color))}
                 if let el=p.surf["lines"] as? Data,!el.isEmpty{
                     let line=SCNNode(geometry:surface(el,nil,rgb("263D4B")));line.name="edges";line.renderingOrder=7
-                    line.geometry?.firstMaterial?.writesToDepthBuffer=false;node.addChildNode(line)
+                    line.geometry?.firstMaterial?.writesToDepthBuffer=false;line.castsShadow=false
+                    if displayed.count<60 && el.count<2_000_000{
+                        for _ in 0..<2{
+                            let extra=SCNNode(geometry:line.geometry)
+                            extra.renderingOrder=7;extra.castsShadow=false;line.addChildNode(extra)
+                        }
+                    }
+                    node.addChildNode(line)
                 }
                 partNodes[p.id]=node;renderMemo[p.id]=p;stage.addChildNode(node)
             }
+            updateGround();refreshEdges()
         }
+        ground.isHidden=lift<0.06 || !s.shadows || s.wireframe || renderMemo.isEmpty
+        if s.exploded>0 || s.ghost{ground.isHidden=true}
         if fitID != s.fitRequest || stateID==0 && isNew || lastExp==0 && s.exploded>0 || lastExp>0 && s.exploded==0 {
             fitID=s.fitRequest;orient(s.orientation)
         }
@@ -145,7 +191,10 @@ final class OrbitView:SCNView {
         let key="\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         if key != lastShow || isNew || s.exploded != lastExp {
             lastShow=key;lastExp=s.exploded
-            arrow.geometry=nil;highlight.geometry=nil
+            arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
+            if let selected=s.focus,selected.vertex>0{
+                marker.position=SCNVector3(selected.point);marker.isHidden=false
+            }
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
                 let on=s.focus?.id==id && s.draft?.usesCutter != true,other=s.second?.id==id
@@ -156,14 +205,14 @@ final class OrbitView:SCNView {
                     n.position=SCNVector3(off.map{$0*s.exploded*1.4})
                 }else{n.position=SCNVector3()}
                 n.opacity=s.ghost && !on && !other ? 0.24:1
-                n.geometry?.firstMaterial?.diffuse.contents=rgb(other ? "FA8950":(on && s.focus?.face == -1 || s.boxIDs.contains(id)) ? "4A9BE9":p.color)
+                n.geometry?.firstMaterial?.diffuse.contents=rgb(other ? "FA8950":(on && s.focus?.face == -1 || s.boxIDs.contains(id)) ? "4A9BE9":p.color=="A5AFBE" ? "9B9C9E":p.color)
                 n.geometry?.firstMaterial?.colorBufferWriteMask=s.wireframe ? []:.all
                 n.geometry?.firstMaterial?.writesToDepthBuffer = !s.wireframe
-                if on {tintFace(s.focus,node:highlight,color:"348AFF")}
+                if on && s.focus?.edge==0 && s.focus?.vertex==0 {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {
                     e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
-                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"151719")
-                    e.opacity = n.geometry==nil ? 1:0.91
+                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"0C0D10")
+                    e.opacity = 1
                 }
                 if on,let data=s.info["edgeData"] as? Data,!data.isEmpty{
                     arrow.geometry=surface(data,nil,rgb("FF8122"));arrow.position=n.position
@@ -204,8 +253,21 @@ final class OrbitView:SCNView {
         if depthDrag != nil{depthDrag=nil;return}
         guard let s=studio else{return}
         let adding = !e.modifierFlags.intersection([.shift,.control]).isEmpty
-        if dragged {completeWindow(adding:adding);return}
-        let p=hit(local(e))
+        if dragged {
+            if s.zoomBox,let rect=guides.rect{
+                guides.rect=nil;guides.needsDisplay=true;s.zoomBox=false
+                if rect.width>4 && rect.height>4{
+                    let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(1,bounds.height)
+                    let q=cameraNode.convertVector(SCNVector3((rect.midX-bounds.midX)*scale,(rect.midY-bounds.midY)*scale,0),to:nil)
+                    focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
+                    zoom(log(min(bounds.width/rect.width,bounds.height/rect.height)))
+                }
+                return
+            }
+            completeWindow(adding:adding);return
+        }
+        let tolerance=18*(cameraNode.camera?.orthographicScale ?? 1)/max(1,bounds.height)
+        let p=s.filtered(hit(local(e)),tolerance:tolerance)
         s.select(p,pair:adding)
         if e.clickCount>=2,p != nil,!s.hasCommand{s.trigger("dim")}
     }

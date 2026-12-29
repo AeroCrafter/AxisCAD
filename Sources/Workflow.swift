@@ -15,6 +15,7 @@ let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","
 
 extension Feature {
     var planeTitle:String {
+        if planeID != nil{return "基准面"}
         if !basis.isEmpty { return "所选平面" }
         return ReferencePlane(rawValue:Int(p["axis"] ?? 0))?.title ?? "基准面"
     }
@@ -24,7 +25,7 @@ extension Feature {
         points=sketch.points
         relations=sketch.relations
         basis=sketch.basis
-        sketchID=sketch.id
+        sketchID=sketch.id;planeID=sketch.planeID
     }
 }
 
@@ -32,6 +33,12 @@ extension Project {
     // Only earlier, enabled sketches can drive a feature. Save resolved values with
     // the feature as well, so older project readers still see its last dimensions.
     mutating func resolveSketch(at index:Int) throws {
+        if features[index].kind=="sketch",let planeID=features[index].planeID{
+            guard let source=features[..<index].first(where:{$0.id==planeID && $0.kind=="reference" && !$0.skip}) else{
+                throw StatusError("缺少草图的驱动基准面。")
+            }
+            features[index].basis=source.offsetBasis
+        }
         try features[index].validateContours()
         if let source=features[index].sketchID {
             guard features[index].kind != "sketch",
@@ -56,7 +63,8 @@ extension Studio {
         boxIDs.union([focus?.id,second?.id].compactMap{$0})
     }
     var visibleSketches:[Piece]{
-        let hidden=doc.absorbed.union(doc.hidden)
+        var hidden=doc.absorbed.union(doc.hidden)
+        if !showPlanes{hidden.formUnion(doc.features.filter{$0.kind=="reference"}.map(\.id))}
         return outlines.filter{(!hidden.contains($0.id) || $0.id==selectedFeature) && solo.isEmpty}
     }
     func newDocument(_ assembly:Bool) {
@@ -69,6 +77,11 @@ extension Studio {
         }
     }
     func selectFeature(_ feature:Feature) {
+        if feature.kind=="reference" && !feature.skip && draft==nil{
+            clearSelection();selectedFeature=feature.id;info=["basis":feature.offsetBasis]
+            if choosingPlane{beginSketch()}else{show(feature.name+" · 等距 "+fmt(feature.p["distance"] ?? 0)+" mm")}
+            return
+        }
         guard !hasCommand else{return}
         clearSelection()
         if feature.kind != "sketch", !feature.skip {
@@ -109,6 +122,7 @@ extension Studio {
         let id=focus?.id ?? (parts.count==1 ? parts[0].id:"")
         var f=Feature("sketch",nextName("草图"),["axis":axis,"x":0,"y":0,"z":0,"w":45,"h":28,"d":20,"profile":0],id)
         f.basis=info["basis"] as? [Double] ?? []
+        if activeFeature?.kind=="reference"{f.planeID=activeFeature?.id}
         choosingPlane=false
         draft=f
         editing=nil
@@ -250,6 +264,7 @@ extension Studio {
         choosingPlane=false
         pendingFeature=nil
         pendingTool=nil
+        pickingLimit=false
         stagedSketch=nil
         sketching=false
         sketchBlank=false
@@ -264,7 +279,10 @@ extension Studio {
         previewMesh=nil
     }
     func escapeCommand() {
+        if sectionView{endSection();return}
+        if zoomBox{zoomBox=false;return}
         if !floatingBar.isEmpty {floatingBar="";return}
+        if pickingLimit, draft?.p["endFace"] != nil{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
             if sketchAnchor != nil || slotSizing {undoSketch(false)}

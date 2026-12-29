@@ -320,7 +320,7 @@ struct SketchView:View {
                 AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(5)
                 dimensionEditor(g.size)
             }.clipped()
-        }.padding(.trailing,30)
+        }
     }
 }
 

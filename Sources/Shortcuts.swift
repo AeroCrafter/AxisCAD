@@ -103,6 +103,14 @@ extension Studio {
         let flags=e.modifierFlags.intersection([.command,.control,.option,.shift])
         let ctrl=flags.contains(.control),shift=flags.contains(.shift)
         let code=e.keyCode,key=e.charactersIgnoringModifiers?.lowercased() ?? ""
+        if welcomePage != nil{
+            if code==53{welcomePage=nil;return true}
+            if code==36 && welcomePage==0{newDocument(false);return true}
+            if ctrl && key=="o"{open();return true}
+            if ctrl && key=="n"{panel="new";return true}
+            if flags.isEmpty && key=="r"{presentHome(1);return true}
+            return false
+        }
         if (flags == .control || flags == .command),let i=Self.numberCodes.firstIndex(of:code){
             if !e.isARepeat{goView(Self.directions[i])};return true
         }
@@ -144,6 +152,8 @@ extension Studio {
         case 49:pointerBar(views:true)
         case 36,76:
             if draft != nil{apply()}else if let last=repeatCommand{trigger(last)}else{return false}
+        case 96:showFilters.toggle()
+        case 97:selectionFilter = .none;show("已清除选择过滤器")
         case 101:treeVisible.toggle()
         case 109:ribbonVisible.toggle()
         case 103:window.toggleFullScreen(nil)
@@ -153,13 +163,17 @@ extension Studio {
         default:
             switch key {
             case "s":pointerBar(views:false)
-            case "r":popup("recent")
+            case "r":presentHome(1)
             case "f":goView(5)
             case "l":drawProfile(3)
             case "c":drawProfile(1)
             case "a":drawProfile(5)
             case "b":drawProfile(4)
-            case "g","h","e","x","m","j","p","o","v":
+            case "e","x","v":
+                if !sketching && !hasCommand && selectedSketch==nil && selectedPlane==nil && !parts.isEmpty{
+                    toggleFilter(key=="e" ? .edge:key=="x" ? .face:.vertex)
+                }else{trigger(key=="e" ? "pad":key=="x" ? "cut":"revolve")}
+            case "g","h","m","j","p","o":
                 guard let t=toolset.flatMap({$0}).first(where:{$0.key.lowercased()==key}) else{return false}
                 trigger(t.id)
             default:return false

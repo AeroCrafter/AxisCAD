@@ -53,6 +53,7 @@ final class ViewGuides:NSView {
 
 extension OrbitView {
     func hit(_ point:CGPoint)->Pick?{
+        if studio?.sectionView==true{return nil}
         let hits=hitTest(point,options:[.backFaceCulling:false,.searchMode:SCNHitTestSearchMode.all.rawValue])
         for h in hits{
             guard let id=h.node.name,let p=renderMemo[id] else{continue}
@@ -157,7 +158,7 @@ struct DepthHandle {
 }
 extension OrbitView {
     var depthHandle:DepthHandle?{
-        guard let s=studio,!s.sketching,let f=s.draft,["pad","surface","cut"].contains(f.kind),f.p["through"] != 1 else{return nil}
+        guard let s=studio,!s.sketching,s.instant3D,let f=s.draft,["pad","surface","cut"].contains(f.kind),f.p["through"] != 1,!f.limited else{return nil}
         let p=f.p
         let axis=Int(p["axis"] ?? 0)
         let start=SIMD3(p["x"] ?? 0,p["y"] ?? 0,p["z"] ?? 0)

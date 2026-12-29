@@ -6,7 +6,7 @@ import SceneKit
 typealias Dict = [String:Any]
 typealias Params = [String:Double]
 let teal = Color(red:0.06,green:0.34,blue:0.64)
-let ink = Color(red:0.13,green:0.15,blue:0.18)
+let ink = Color(nsColor:rgb("161616"))
 let infoGray = Color(red:0.35,green:0.42,blue:0.49)
 let paper = Color(red:0.959,green:0.967,blue:0.978)
 let palette = ["A5AFBE","4E86AA","277F7C","D69344","C15F50","838EA5","364D61","93ADA9","B5C5CA"]
@@ -27,7 +27,7 @@ let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图"]
 let tabOrder = [0,6,1,2,3,4,5]
 let toolset:[[Tool]] = [
     [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
-     Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("material","材质","cube.transparent")],
+     Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("material","材质","cube.transparent"),Tool("scale","缩放比例","arrow.up.left.and.arrow.down.right"),Tool("instant","Instant3D","arrow.up.and.down"),Tool("reference","参考几何体","square.3.layers.3d")],
     [Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
     [Tool("insert","插入零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
@@ -46,6 +46,7 @@ let sweep0:[[Double]]=[[-37,-18,0],[-23,8,4],[0,15,12],[24,-8,23],[36,6,33]]
 struct Feature: Codable, Identifiable, Equatable {
     var id=UUID().uuidString, kind:String, name:String, p:Params
     var sketchID:String?
+    var planeID:String?
     var contours:[SketchContour]?
     var detail:SketchDetail?
     var openings:[[Double]]?
@@ -79,7 +80,7 @@ struct Feature: Codable, Identifiable, Equatable {
             if profile==1{a=["d"]}else if profile<3{a=["w","h"]}
             else if profile==6{a=["span","d","rotation"]}
             else if profile==7{a=["sides","d","rotation"]}
-            if kind=="revolve"{a+=["angle","pivot"]}else if kind != "sketch" && !(kind=="cut" && p["through"]==1){a+=["depth"]}
+            if kind=="revolve"{a+=["angle","pivot"]}else if !limited && kind != "sketch" && !(kind=="cut" && p["through"]==1){a+=["depth"]}
         }else{
             switch kind {
             case "hole":a=["d"];if p["four"]==1{a+=["px","py"]};if p["through"] != 1{a+=["depth"]};a+=["head"];if (p["head"] ?? 0)>0 && p["cone"] != 1{a+=["recess"]}
@@ -89,7 +90,8 @@ struct Feature: Codable, Identifiable, Equatable {
             case "strip":a=["w","h","t","k"]
             case "sheet":a=["w","h","leg","t","r","angle","k"]
             case "sphere","sweep","resize":a=["d"]
-            case "push":a=["distance"]
+            case "push","reference":a=["distance"]
+            case "scale":a=["factor"]
             case "fillet","chamfer":a=["r"]
             case "offset","shell":a=["t"]
             case "mate":a=(p["mode"]==3 ? ["angle"]:(p["mode"]==4 || (p["mode"] ?? 0)==0 ? ["gap"]:[]))
@@ -105,7 +107,7 @@ struct Feature: Codable, Identifiable, Equatable {
     }
     var allowance:Double {(p["angle"] ?? 90)*Double.pi/180*((p["r"] ?? 2)+(p["t"] ?? 1.5)*(p["k"] ?? 0.4))}
 }
-let dimNames:[String:String]=["span":"槽口中心距","sides":"边数","rotation":"旋转角度 °","depth2":"反向深度","startOffset":"起始等距","distance":"面偏移量","du":"面内 U","dv":"面内 V","w":"宽度","h":"高度","d":"直径 Ø","r":"半径 R","depth":"拉伸深度","pivot":"轴线偏距 U","angle":"角度 °","x":"X","y":"Y","z":"Z","rx":"绕 X °","ry":"绕 Y °","rz":"绕 Z °","dx":"步距 X","dy":"步距 Y","dz":"步距 Z","px":"横向孔距","py":"纵向孔距","head":"沉头 Ø，0 关闭","recess":"沉台深度","leg":"翻边直段","count":"总数","t":"厚度 / 偏距","k":"K 系数","gap":"配合偏距","pitch":"排距","rows":"排数"]
+let dimNames:[String:String]=["span":"槽口中心距","sides":"边数","rotation":"旋转角度 °","depth2":"反向深度","startOffset":"起始等距","factor":"比例因子","distance":"面偏移量","du":"面内 U","dv":"面内 V","w":"宽度","h":"高度","d":"直径 Ø","r":"半径 R","depth":"拉伸深度","pivot":"轴线偏距 U","angle":"角度 °","x":"X","y":"Y","z":"Z","rx":"绕 X °","ry":"绕 Y °","rz":"绕 Z °","dx":"步距 X","dy":"步距 Y","dz":"步距 Z","px":"横向孔距","py":"纵向孔距","head":"沉头 Ø，0 关闭","recess":"沉台深度","leg":"翻边直段","count":"总数","t":"厚度 / 偏距","k":"K 系数","gap":"配合偏距","pitch":"排距","rows":"排数"]
 struct Project:Codable,Equatable{
     var features:[Feature]=[]
     var assets=[String:Data]()
@@ -165,6 +167,7 @@ struct Piece:Identifiable {
 }
 struct Pick:Equatable{
     var id:String,face:Int = -1,point:[Double]=[0,0,0]
+    var edge:Int=0,vertex:Int=0
 }
 struct StatusError:LocalizedError{
     let text:String

@@ -368,14 +368,32 @@ static Shape makeShape(NSString *kind,D f){
         refs.push_back(wire);return compound(refs);
     }
     if(type=="revolve"){
-        double a=pos(p,@"angle",360)*M_PI/180;need(a<=M_PI*2+1e-10,"旋转角超过一周");
+        double first=pos(p,@"angle",360),back=0.;
+        if(val(p,@"revMid")){first*=.5;back=first;}
+        else if(val(p,@"revTwo"))back=pos(p,@"angle2",45);
+        need(first+back<=360.+1e-9,"两个方向的旋转角之和不能超过 360°");
+        const double tilt=val(p,@"axisAngle")*M_PI/180.;
+        V normal=cos(tilt)*pl.u-sin(tilt)*pl.v;
+        V direction=sin(tilt)*pl.u+cos(tilt)*pl.v;
+        if(val(p,@"flipRev"))direction.Reverse();
+        P pivot=pl.o.Translated(val(p,@"pivot")*normal);
         Shape v=val(p,@"solid",1)?face:wire;
-        return BRepPrimAPI_MakeRevol(v,gp_Ax1(pl.pt(val(p,@"pivot"),0),pl.v),a,true).Shape();
+        if(back>0)v=rotate(v,pivot,direction,-back*M_PI/180.);
+        BRepPrimAPI_MakeRevol body(v,gp_Ax1(pivot,direction),min(360.,first+back)*M_PI/180.,true);
+        need(body.IsDone(),"旋转失败，请检查轴线是否穿过轮廓。");return body.Shape();
     }
     need(abs(depth)>.0001,"拉伸长度不能为零");
     Shape seed=type=="surface"?Shape(wire):Shape(face);
     double start=val(p,@"startOffset"),sign=depth<0 ? -1.:1.;
-    if(val(p,@"midplane"))start-=depth/2;
+    if(val(p,@"limitPlane")){
+        need(p[@"endStation"]!=nil,"请选择终止平面。");
+        const double delta=val(p,@"endStation")-V(pl.o.XYZ()).Dot(pl.n)-start;
+        const double setback=val(p,@"limitPlane")==2?val(p,@"surfaceGap"):0;
+        need(abs(delta)>.0001 && setback>=0,"起始面与终止面重合或等距值无效。");
+        depth=delta-copysign(setback,delta)*(val(p,@"flipGap")?-1.:1.);
+        need(delta*depth>0 && abs(depth)>.0001,"等距值超过可拉伸的长度。");
+    }
+    else if(val(p,@"midplane"))start-=depth/2;
     else if(type=="cut" && val(p,@"through",1)){
         // Old projects use "through" for both directions.
         auto [lo,hi]=throughSpan(f,pl.pt(0,0,start),pl.n);
@@ -433,6 +451,14 @@ static Shape adjust(Shape s,NSString*what,D f){
         bool inner=face.Orientation()==TopAbs_REVERSED;
         return booleanOp(s,ring,(r>radius)==inner?"cut":"union");
     }
+    if(kind=="scale"){
+        auto box=boxOf(s);
+        P c=val(p,@"fromOrigin")?P(0,0,0):box.CornerMin().Translated(.5*V(box.CornerMin(),box.CornerMax()));
+        double factor=pos(p,@"factor");
+        need(factor<=1000,"缩放比例过大");
+        gp_Trsf tr;tr.SetScale(c,factor);
+        return BRepBuilderAPI_Transform(s,tr,true).Shape();
+    }
     if(kind=="move"){
         Bnd_Box b=boxOf(s);P c=b.CornerMin().Translated(.5*V(b.CornerMin(),b.CornerMax()));
         for(auto kv:{make_pair(@"rx",gp::DX()),make_pair(@"ry",gp::DY()),make_pair(@"rz",gp::DZ())})
@@ -465,9 +491,39 @@ static Shape adjust(Shape s,NSString*what,D f){
     }
     need(!selected.empty(),"没有匹配的边");double r=pos(p,@"r",1);
     if(kind=="fillet"){
-        BRepFilletAPI_MakeFillet a(s);for(auto&e:selected)a.Add(r,e);a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return a.Shape();
+        BRepFilletAPI_MakeFillet a(s);
+        for(auto &e:selected){
+            if(val(p,@"variable")){
+                need(selector==0 && !BRep_Tool::IsClosed(e),"变半径圆角需选取一条非闭合边");
+                const double r2=pos(p,@"r2",2);
+                if(val(p,@"flipEnds"))a.Add(r2,r,e);else a.Add(r,r2,e);
+            }else a.Add(r,e);
+        }
+        a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return a.Shape();
     }
-    BRepFilletAPI_MakeChamfer a(s);for(auto&e:selected)a.Add(r,e);a.Build();need(a.IsDone(),"倒角失败，请减小尺寸或改选边");return a.Shape();
+    BRepFilletAPI_MakeChamfer a(s);
+    for(auto &e:selected){
+        int mode=val(p,@"chamferMode");
+        if(!mode){a.Add(r,e);continue;}
+        need(selector==0 || selector==2,"不对称倒角需先选择面和边。");
+        auto base=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"face",-1)));
+        need(allEdges(base).Contains(e),"所选边不在基准面上。");
+        if(val(p,@"flipEnds")){
+            bool found=false;
+            for(TopExp_Explorer ex(s,TopAbs_FACE);ex.More();ex.Next()){
+                if(!ex.Current().IsSame(base)&&allEdges(ex.Current()).Contains(e)){
+                    base=TopoDS::Face(ex.Current());found=true;break;
+                }
+            }
+            need(found,"所选边没有另一相邻面。");
+        }
+        if(mode==1)a.Add(r,pos(p,@"r2",2),e,base);
+        else{
+            double angle=pos(p,@"chamferAngle",45);need(angle<90,"倒角角度需在 0° 和 90° 之间。");
+            a.AddDA(r,angle*M_PI/180.,e,base);
+        }
+    }
+    a.Build();need(a.IsDone(),"倒角失败，请减小尺寸或改选边");return a.Shape();
 }
 static Shape mate(const Shape&sh,const Shape&ref,D p){
     auto f1=TopoDS::Face(at(sh,TopAbs_FACE,val(p,@"face",-1))),f2=TopoDS::Face(at(ref,TopAbs_FACE,val(p,@"ref",-1)));
@@ -532,6 +588,23 @@ static vector<Shape> patternTools(D f){
         "找不到阵列源孔或切除特征，请恢复源特征");
     return instances(f,makeShape(source[@"kind"],source));
 }
+// Resolve the selected upstream face against this rebuild's topology. Never
+// silently use the old distance if a reference has disappeared or tilted.
+static D endReference(const Model &m,D f){
+    D p=f[@"p"];
+    if(!val(p,@"limitPlane"))return f;
+    auto s=get(m,str(f[@"other"])).s;
+    auto face=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"endFace",-1)));
+    BRepAdaptor_Surface adaptor(face);Plane plane(f);
+    need(adaptor.GetType()==GeomAbs_Plane,"终止面已改变，请重新选择平面。");
+    auto ref=adaptor.Plane();
+    V n(ref.Axis().Direction());if(face.Orientation()==TopAbs_REVERSED)n.Reverse();
+    need(n.IsParallel(plane.n,1e-6) && n.Dot(plane.n)*val(p,@"endSense",1)>0,"终止面方向已改变。");
+    NSMutableDictionary *copy=[f mutableCopy],*settings=[p mutableCopy];
+    settings[@"endStation"]=@(V(ref.Location().XYZ()).Dot(plane.n));
+    copy[@"p"]=settings;return copy;
+}
+#include "PatternKernel.hpp"
 static void build(Model&m,D f){
     string key=str(f[@"id"]),kind=str(f[@"kind"]),a=str(f[@"target"]),b=str(f[@"other"]);
     D p=f[@"p"];if([f[@"skip"] boolValue])return;
@@ -551,13 +624,17 @@ static void build(Model&m,D f){
         }
         need(j>0,"未读到曲面或实体");return;
     }
+    if(kind=="reference"){
+        Plane frame(f);double d=val(p,@"distance");
+        put(key,polygon({frame.pt(-55,-40,d),frame.pt(55,-40,d),frame.pt(55,40,d),frame.pt(-55,40,d)},true),title,col);
+        return;
+    }
     if(kind=="delete"){get(m,a);m.erase(a);return;}
     if(kind=="paint"){Item old=get(m,a);put(a,old.s,old.name,col);return;}
     if(kind=="linear"||kind=="radial"){
         Item old=get(m,a);
         if(val(p,@"patternFeature")){
-            Shape result=old.s;
-            for(const auto &tool:patternTools(f))result=booleanOp(result,tool,"cut");
+            Shape result=patternCut(old.s,patternTools(f));
             need(valid(result),"切除阵列无效");put(a,result,old.name,old.color);
         }else{
             int i=0;
@@ -572,11 +649,11 @@ static void build(Model&m,D f){
     else if(kind=="boolean"){
         need(a!=b,"请选择两个不同的实体");
         int op=val(p,@"op");out=booleanOp(get(m,a).s,get(m,b).s,op==0?"union":op==1?"cut":"common");m.erase(b);replace=true;
-    }else if(kind=="push"||kind=="resize"||kind=="move"||kind=="mirror"||kind=="offset"||kind=="shell"||kind=="section"||kind=="fillet"||kind=="chamfer"){
+    }else if(kind=="scale"||kind=="push"||kind=="resize"||kind=="move"||kind=="mirror"||kind=="offset"||kind=="shell"||kind=="section"||kind=="fillet"||kind=="chamfer"){
         out=adjust(get(m,a).s,f[@"kind"],f);
         replace=kind!="section"&&!(kind=="mirror"||val(p,@"copy"));
     }else{
-        out=makeShape(f[@"kind"],f);
+        out=makeShape(f[@"kind"],endReference(m,f));
         bool subtract=kind=="cut"||kind=="hole"||val(p,@"subtract");
         if(subtract||val(p,@"merge")){
             out=booleanOp(get(m,a).s,out,subtract?"cut":"union");replace=true;
@@ -614,6 +691,7 @@ static D tessellate(const Shape&s){
     }
     return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,@"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
 }
+#include "MeshInstances.hpp"
 // Project a supported planar boundary into the exact frame used by the sketch.
 // Unsupported curve types fail the entire conversion instead of being faceted.
 static D convertBoundary(const Shape&s,D args){
@@ -667,6 +745,31 @@ static D convertBoundary(const Shape&s,D args){
         }
     }
     return @{@"loops":loops};
+}
+static D nearestElement(const Shape &s,D q){
+    auto f=at(s,TopAbs_FACE,val(q,@"face",-1));
+    P cursor=point(q[@"point"]),nearest;
+    auto type=[q[@"vertex"] boolValue]?TopAbs_VERTEX:TopAbs_EDGE;
+    TopTools_IndexedMapOfShape table;TopExp::MapShapes(s,type,table);
+    int index=0;double distance=1.e12;
+    auto probe=BRepBuilderAPI_MakeVertex(cursor).Vertex();
+    for(TopExp_Explorer it(f,type);it.More();it.Next()){
+        if(type==TopAbs_EDGE && BRep_Tool::Degenerated(TopoDS::Edge(it.Current())))continue;
+        BRepExtrema_DistShapeShape ext(probe,it.Current());
+        if(ext.IsDone() && ext.Value()<distance){
+            nearest=ext.PointOnShape2(1);index=table.FindIndex(it.Current());distance=ext.Value();
+        }
+    }
+    need(index>0,"没有匹配的顶点或边");
+    return @{@"index":@(index),@"point":vec(nearest),@"distance":@(distance)};
+}
+static Shape measuredShape(const Shape &s,int face,int edge,int vertex){
+    if(edge>0)return edgeOf(s,edge);
+    if(vertex>0){
+        TopTools_IndexedMapOfShape table;TopExp::MapShapes(s,TopAbs_VERTEX,table);
+        need(vertex<=table.Extent(),"顶点引用已改变");return table(vertex);
+    }
+    return face<0?s:at(s,TopAbs_FACE,face);
 }
 static D details(const Shape&s,int face,P p){
     NSMutableDictionary*d=[NSMutableDictionary dictionary];d[@"volume"]=@(vol(s));d[@"area"]=@(area(s));
@@ -854,9 +957,12 @@ static D flow(const Shape&body,D args){
                 map<string,pair<Shape,NSDictionary*>> next;
                 Model adjusted=i?steps.back():Model{};
                 D report=solve::assembly(adjusted,fs);
+                MeshInstances instances;
                 if(i)for(auto &[id,entry]:adjusted){
                     auto old=_mesh.find(id);
-                    D surf=(old!=_mesh.end()&&old->second.first.IsSame(entry.s))?old->second.second:tessellate(entry.s);
+                    D surf=(old!=_mesh.end()&&old->second.first.IsEqual(entry.s))?old->second.second:instances.find(entry.s);
+                    if(!surf)surf=tessellate(entry.s);
+                    instances.remember(entry.s,surf);
                     next[id]={entry.s,surf};
                     [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
                 }
@@ -865,6 +971,34 @@ static D flow(const Shape&body,D args){
             }
             need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
             if([action isEqual:@"export"])return writeOut(m,args);
+            if([action isEqual:@"clip"]){
+                int axis=val(args,@"axis",1);
+                need(axis>=0 && axis<3,"请选择有效的剖切方向");
+                double offset=val(args,@"offset");
+                bool flip=[args[@"flip"] boolValue];
+                NSMutableArray *sections=[NSMutableArray array];
+                for(NSString *key in args[@"keys"]){
+                    Item object=get(m,str(key));
+                    auto box=boxOf(object.s);
+                    P minPt=box.CornerMin(),maxPt=box.CornerMax();
+                    if(flip ? maxPt.Coord(axis+1)<=offset:minPt.Coord(axis+1)>=offset)continue;
+                    Shape shape=object.s;
+                    if(flip ? minPt.Coord(axis+1)<offset:maxPt.Coord(axis+1)>offset){
+                        double margin=max(1.,minPt.Distance(maxPt)*.02);
+                        minPt.Translate(V(-margin,-margin,-margin));maxPt.Translate(V(margin,margin,margin));
+                        if(flip)minPt.SetCoord(axis+1,offset);else maxPt.SetCoord(axis+1,offset);
+                        Shape half=BRepPrimAPI_MakeBox(minPt,maxPt).Shape();
+                        TopTools_ListOfShape items,tools;items.Append(shape);tools.Append(half);
+                        BRepAlgoAPI_Common clip;clip.SetNonDestructive(true);
+                        clip.SetArguments(items);clip.SetTools(tools);clip.Build();
+                        need(clip.IsDone(),"截面计算失败，请微调剖切位置。");
+                        shape=clip.Shape();
+                        if(shape.IsNull() || countOf(shape,TopAbs_FACE)==0)continue;
+                    }
+                    [sections addObject:@{@"key":key,@"name":ns(object.name),@"color":ns(object.color),@"mesh":tessellate(shape)}];
+                }
+                return @{@"sections":sections};
+            }
             if([action isEqual:@"mass"]){
                 double volume=0,surface=0;
                 gp_XYZ moment(0,0,0);
@@ -883,6 +1017,7 @@ static D flow(const Shape&body,D args){
                 return @{@"volume":@(volume),@"area":@(surface),@"center":vec(P(moment/volume))};
             }
             auto a=get(m,str(args[@"id"])).s;
+            if([action isEqual:@"nearest"])return nearestElement(a,args);
             if([action isEqual:@"convert"])return convertBoundary(a,args);
             if([action isEqual:@"info"])return details(a,val(args,@"face",-1),point(args[@"point"]));
             if([action isEqual:@"flow3"]){_stopFlow.store(false);return volumeFlow(a,args,_stopFlow);}
@@ -890,10 +1025,11 @@ static D flow(const Shape&body,D args){
             auto b=get(m,str(args[@"other"])).s;
             if([action isEqual:@"measure"]){
                 int x=val(args,@"face",-1),y=val(args,@"ref",-1);
-                if(x>=0)a=at(a,TopAbs_FACE,x);if(y>=0)b=at(b,TopAbs_FACE,y);
+                a=measuredShape(a,x,val(args,@"edge"),val(args,@"vertex"));
+                b=measuredShape(b,y,val(args,@"refEdge"),val(args,@"refVertex"));
                 BRepExtrema_DistShapeShape dist(a,b);need(dist.IsDone(),"不能确定最小距离");
                 NSMutableDictionary *info=[@{@"distance":@(dist.Value()),@"a":vec(dist.PointOnShape1(1)),@"b":vec(dist.PointOnShape2(1))} mutableCopy];
-                if(x>=0&&y>=0){
+                if(a.ShapeType()==TopAbs_FACE && b.ShapeType()==TopAbs_FACE){
                     BRepAdaptor_Surface f(TopoDS::Face(a)),g(TopoDS::Face(b));
                     if(f.GetType()==GeomAbs_Cylinder&&g.GetType()==GeomAbs_Cylinder)
                         info[@"axisDistance"]=@(gp_Lin(f.Cylinder().Axis()).Distance(gp_Lin(g.Cylinder().Axis())));

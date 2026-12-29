@@ -25,10 +25,10 @@ struct QuickEdit:View {
 struct Workspace:View{
     @ObservedObject var s:Studio
     var body:some View{
-        LayoutBody(s:s).disabled(s.busy).foregroundStyle(ink).frame(minWidth:920,minHeight:638).tint(teal).preferredColorScheme(.light)
+        LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).frame(minWidth:920,minHeight:638).tint(teal).preferredColorScheme(.light)
         .navigationTitle(s.basename+(s.dirty ? " *":"")+" — AxisCAD")
         .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}})){
-            if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="new"{NewDocument(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}else{DrawingPanel(s:s)}
+            if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="new"{NewDocument(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}else{DrawingPanel(s:s)}
         }
         .onDrop(of:[UTType.fileURL.identifier],isTargeted:nil){providers in
             guard let item=providers.first else{return false}
@@ -58,6 +58,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
             studio.openSample(0);smoke(studio,folder:folder);return
         }
         #endif
+        if !UserDefaults.standard.bool(forKey:"AxisSkipWelcome"){studio.presentHome()}
         studio.show("选择基准面或绘制草图")
     }
     func application(_ application:NSApplication,open urls:[URL]){
@@ -84,7 +85,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     var body:some Scene{
         Window("AxisCAD",id:"workspace"){
             Workspace(s:studio).onAppear{delegate.bind(studio)}
-        }.defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
+        }.windowStyle(.hiddenTitleBar).defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
         .commands{
             CommandGroup(replacing:.newItem){
                 Button("新建…"){studio.panel="new"}.keyboardShortcut("n")
@@ -103,7 +104,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
             CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}
-            CommandGroup(replacing:.help){Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}
+            CommandGroup(replacing:.help){Button("欢迎使用 AxisCAD"){studio.presentHome()};Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}
         }
     }
 }
