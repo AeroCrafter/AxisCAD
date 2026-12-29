@@ -518,6 +518,10 @@ private struct SWInspector: View {
           Button("修改拉伸…"){model.editDepth(part, depth)}.disabled(model.busy)
         }
         Menu("转换") {
+          Button("恢复 AxisCAD 设计历史…") {
+            model.owner?.book?.restoreDesign(model)
+          }.disabled(model.busy)
+          Divider()
           if let part = selectedPart(display) {
             Button("经 STEP 转为独立实体副本…"){model.editSolid(part)}
           }

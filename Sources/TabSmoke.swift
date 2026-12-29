@@ -27,6 +27,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     let initial=book.current
     let env=ProcessInfo.processInfo.environment
+    if env["AXIS_NATIVE_ROUNDTRIP"]=="1"{nativeRoundTrip(book,dir);return}
     let inputs=["AXIS_NATIVE_PART","AXIS_NATIVE_ASSEMBLY","AXIS_NATIVE_LARGE"].compactMap{env[$0]}.map{URL(fileURLWithPath:$0)}
     var work=[()->Void]()
     var assembly:Studio?
@@ -199,5 +200,81 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         DispatchQueue.main.asyncAfter(deadline:.now()+0.55){tick()}
     }
     DispatchQueue.main.asyncAfter(deadline:.now()+0.5){tick()}
+}
+
+// Optional integration test with user-installed SP5 reference files. The
+// produced model is reloaded from disk and solved in a different Studio.
+private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
+    let layer=Project.closedLoop()
+    let jobs:[(String,Project,Bool)]=[
+        ("三层装配",layer,false),("定位轴装配",Project.fixture(),false),
+        ("带孔底板",Project(features:[
+            Feature("pad","矩形拉伸",["w":80,"h":42,"depth":8],"","base"),
+            Feature("hole","中心孔",["d":12,"through":1],"base","bore")
+        ]),false),
+        ("圆角安装板",Project.constrained(),true)
+    ]
+    var index=0
+    func next(){
+        if index==jobs.count{
+            print("NATIVE ROUNDTRIP PASS");fflush(stdout);exit(0)
+        }
+        let (name,model,faceted)=jobs[index]
+        book.newModel(model.assembly==true)
+        let s=book.current
+        let path=folder.appendingPathComponent(name+(model.assembly==true ? "":".SLDPRT"))
+        func render(){
+            if s.working {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.3){render()}
+                return
+            }
+            s.rebuild(model,mode:3,fit:true,failure:{fatalError($0)},success:{
+                let source=s.doc, total=s.parts.count
+                s.writeLocal2025(to:path,faceted:faceted,replay:index==0){result in
+                    guard case .success(let output)=result else{fatalError("Failed to write \(name) \(result)")}
+                    let saved=try! MacSolidWorks.restore(output)
+                    precondition(saved.features==source.features && saved.fixed==source.fixed)
+                    if index==0{
+                        let macro=try! String(contentsOf:path.appendingPathComponent("RestoreMates.swb"),encoding:.ascii)
+                        precondition(macro.contains("kind(2) = 5") && macro.contains("model.AddMate5"))
+                    }
+                    book.open([output])
+                    let opened=book.current
+                    var restored=false
+                    func poll(){
+                        if book.current.working{
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.3){poll()}
+                        }else if !restored{
+                            guard let file=opened.native,let display=file.display else{fatalError(opened.native?.problem ?? opened.problem)}
+                            precondition(display.file.visible==total)
+                            tabCapture(opened,folder,"native-"+String(index))
+                            restored=true
+                            book.restoreDesign(file)
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.45){poll()}
+                        }else{
+                            let editable=book.current
+                            if let native=editable.native{fatalError("History: \(native.problem)")}
+                            precondition(editable !== s && editable.parts.count==total && editable.doc.features==source.features && editable.dirty)
+                            print("PASS local save, independent open and design rebuild",name,total,editable.doc.features.count);fflush(stdout)
+                            tabCapture(editable,folder,"editable-"+String(index))
+                            if index==2 {
+                                var edit=editable.doc
+                                edit.features[1].p["d"]=16
+                                editable.rebuild(edit,mode:0,fit:false,failure:{fatalError($0)},success:{
+                                    precondition(editable.doc.features[1].p["d"]==16)
+                                    print("PASS restored bore edited from 12 to 16 mm");fflush(stdout)
+                                    index+=1;next()
+                                })
+                            }else{index+=1;next()}
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.6){poll()}
+                }
+            })
+        }
+        render()
+    }
+    DispatchQueue.main.asyncAfter(deadline:.now()+240){fatalError("Local native test timeout")}
+    DispatchQueue.main.asyncAfter(deadline:.now()+0.6){next()}
 }
 #endif

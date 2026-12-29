@@ -1,4 +1,4 @@
-"""Local, experimental SOLIDWORKS 2025 SP5 writer for known extrusion topologies.
+"""Local, experimental SOLIDWORKS 2025 SP5 writer for extrusions, imported solids and assemblies.
 
 No vendor documents are bundled. Each layout is tied to the fingerprint of
 a document in the user's own tutorial set. Unknown layouts are never patched.
@@ -18,6 +18,9 @@ from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
+sys.path.insert(1, str(Path(__file__).resolve().parent))
+import SWBody2025
+import SWComponents2025
 from sldprt.assembly import read_assembly, read_directory
 from sldprt.blocks import read_blocks
 from sldprt.savedmesh import iter_tables, mesh_from_tables, read_saved_mesh
@@ -26,6 +29,7 @@ from swformat.io.reader import read_document_bytes
 from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
 SAMPLES = {
+    "polyhedron": ("valve_guide.sldprt", "3cd4a75dafa03b5684d9ba56a86aa715647f33aadfbe6404d017ef94f8360e1b"),
     "box": ("testpart100.sldprt", "e6e12fce24a761ab5316241e9d662cf1bc24f5b639bf37c2d5df6cc9a31389b4"),
     "cylinder": ("part1.sldprt", "bd651b2c3cfab69c928d1501e8200f93648ec092ec3def22c2f9365abb321634"),
     "tube": ("shaft washer.sldprt", "ff1742c18831dae1ab8cb98e0ccf9130f80a6ae5d4ac88050551ab6a5ae3a4a8"),
@@ -391,6 +395,13 @@ def verify_mesh(mesh, box, kind, inner):
         "显示数据超出实体范围。",
     )
     require(abs(min(p[2] for p in points) - lo[2]) < eps and abs(max(p[2] for p in points) - hi[2]) < eps)
+    if kind == "polyhedron":
+        for axis in range(3):
+            require(
+                abs(min(p[axis] for p in points) - lo[axis]) < eps
+                and abs(max(p[axis] for p in points) - hi[axis]) < eps
+            )
+        return
     if kind == "box":
         require(all(any(math.dist(a, p) < eps for p in points) for a in itertools.product(*zip(lo, hi))))
     else:
@@ -429,7 +440,7 @@ def thumbnail(s, meshes):
                 continue
             nx, ny, nz = b * q - c * v, c * u - a * q, det
             light = math.copysign(1, nz) * (-0.38 * nx - 0.63 * ny + 0.67 * nz) / math.hypot(nx, ny, nz)
-            tone = 1 + idx * 32 + max(0, min(31, round(10 + 21 * light)))
+            tone = 1 + (idx % 2) * 32 + max(0, min(31, round(10 + 21 * light)))
             for py in range(
                 max(0, math.floor(min(y, y + b, y + v))), min(h, math.ceil(max(y, y + b, y + v)))
             ):
@@ -467,21 +478,7 @@ def thumbnail(s, meshes):
     s["Preview"] = struct.pack("<I", len(dib)) + dib
 
 
-def part(folder, item, assembly, filename):
-    kind = item["kind"]
-    doc, s = sample(folder, kind)
-    box, placement, inner = local_bounds(item, assembly)
-    old = model_bounds(s, box)
-    xt, tag, rest = read_partition(s[BODY])
-    if kind == "box":
-        box_body(xt, s[FEATURES], old, box)
-    elif kind == "cylinder":
-        round_body(xt, s[FEATURES], box)
-    else:
-        rest = tube_body(xt, s[FEATURES], box, inner, rest)
-    s[BODY] = partition(xt, tag, rest)
-    ref_planes(s, kind, box)
-    display_faces(s[DISPLAY], kind, old, box, inner)
+def part_name(s, filename):
     name = "swXmlContents/Features"
     root = ET.fromstring(s[name])
     file = root.find(".//{*}swFile")
@@ -497,6 +494,26 @@ def part(folder, item, assembly, filename):
     label = Path(path.split(chr(92))[-1]).stem.lower()
     for key in ("Header2", CONFIG + "-ModelHeader", FEATURES, "Contents/CMgr", MANAGER):
         text_records(s[key], {label: title})
+
+
+def part(folder, item, assembly, filename):
+    if item["kind"] == "polyhedron":
+        return SWBody2025.imported(sys.modules[__name__], folder, item, assembly, filename)
+    kind = item["kind"]
+    doc, s = sample(folder, kind)
+    box, placement, inner = local_bounds(item, assembly)
+    old = model_bounds(s, box)
+    xt, tag, rest = read_partition(s[BODY])
+    if kind == "box":
+        box_body(xt, s[FEATURES], old, box)
+    elif kind == "cylinder":
+        round_body(xt, s[FEATURES], box)
+    else:
+        rest = tube_body(xt, s[FEATURES], box, inner, rest)
+    s[BODY] = partition(xt, tag, rest)
+    ref_planes(s, kind, box)
+    display_faces(s[DISPLAY], kind, old, box, inner)
+    part_name(s, filename)
     d = bytes(s[DISPLAY])
     thumbnail(s, [(mesh_from_tables(d, list(iter_tables(d))), (0.0, 0.0, 0.0))])
     data, back = serialize(doc, s)
@@ -559,7 +576,7 @@ def radial_face(display, t, face, box, bore):
     )
 
 
-def face_record(entry, stamp, display, box, bore):
+def face_record(entry, stamp, display, box, bore, poly=False):
     faces = list(iter_tables(display))
     out = bytearray(struct.pack("<I8sI", entry.index, bytes.fromhex(entry.id), len(faces)))
     for face, t in enumerate(faces):
@@ -567,8 +584,8 @@ def face_record(entry, stamp, display, box, bore):
         # list. In an assembly that tail is replaced by a 12-byte stamp.
         first = display.index(b"\xff\xfe\xff", t.end + 92)
         second = display.index(b"\xff\xfe\xff", first + 4)
-        require(320 <= first - t.end <= 360 and 460 <= second - t.end <= 600)
-        if len(faces) == 6:
+        require(320 <= first - t.end <= 360 and 416 <= second - t.end <= 620)
+        if poly or len(faces) == 6:
             out.extend(display[t.start - 40 : t.end])
         else:
             out.extend(radial_face(display, t, face, box, bore))
@@ -641,7 +658,7 @@ def instance_xml(data, names, parts, overall, filename):
     return b'<?xml version="1.0" encoding="UTF-8"?>\r\n' + ET.tostring(root, encoding="utf-8")
 
 
-def assembly(folder, items, parts, filename):
+def fixed_layout(folder, items, parts, filename):
     doc, s = sample(folder, len(parts))
     keys = ["P%05d" % (i + 1) for i in range(len(parts))]
     if len(parts) == 2:
@@ -672,7 +689,11 @@ def assembly(folder, items, parts, filename):
         for stream, pos in [(CONFIG, config + 34), (DISPLAY, view + 33), (DISPLAY, other)]:
             put(s[stream], pos, *box)
         stamp = records[starts[i + 1] - 12 : starts[i + 1]]
-        updated.extend(face_record(entry, stamp, display, box, items[i]["inner"] / 1000))
+        updated.extend(
+            face_record(
+                entry, stamp, display, box, items[i]["inner"] / 1000, items[i]["kind"] == "polyhedron"
+            )
+        )
     s[key] = updated
     s[TREE] = instance_xml(s[TREE], names, parts, overall, filename)
     for stream in [
@@ -687,13 +708,40 @@ def assembly(folder, items, parts, filename):
     ]:
         text_records(s[stream], names, filename)
     thumbnail(s, [(p[3], p[2]) for p in parts])
-    data, back = serialize(doc, s)
+    # The configuration stores the length of the variable reference table.
+    # Shortening a Windows path or renaming a component changes this field.
+    struct.pack_into("<I", s[CONFIG], 18, s[CONFIG].index(b"moRelMgr_c") - 58)
+    if any(item["kind"] == "polyhedron" for item in items):
+        data = SWComponents2025.pack(doc, s)
+        return data, read_document_bytes(data).streams()
+    return serialize(doc, s)
+
+
+def assembly(folder, items, parts, filename):
+    if len(parts) > 2:
+        data, back = SWComponents2025.build(sys.modules[__name__], folder, items, parts, filename)
+    else:
+        data, back = fixed_layout(folder, items, parts, filename)
+    keys = ["P%05d" % (i + 1) for i in range(len(parts))]
     _, components, report = read_assembly(read_blocks(data))
     require(len(components) == len(parts) and not report.no_cached_mesh, "装配体显示记录不完整。")
     for key, c, item, p in zip(keys, components, items, parts):
         require(c.name == key + "-1@AxisSet" and not c.hidden)
         require(math.dist(c.transform[12:15], p[2]) < 1.0e-10, "装配位置回读不符。")
         expected = bounds([x / 1000 for x in item["low"]], [x / 1000 for x in item["high"]])
+        if item["kind"] == "polyhedron":
+            # The discretized display of even an exact tilted cylinder can
+            # miss a true extremum. Compare the placed mesh with the saved
+            # part display, and separately bound its deviation from OCCT.
+            local, shift = p[1:3]
+            actual = bounds(
+                [x + t for x, t in zip(local[6:9], shift)], [x + t for x, t in zip(local[3:6], shift)]
+            )
+            require(
+                max(abs(x - y) for x, y in zip(actual[3:9], expected[3:9])) <= 3.0e-5,
+                "组件显示边界与源实体偏差超过 0.03 mm。",
+            )
+            expected = actual
         verify_mesh(c.mesh, expected, item["kind"], item["inner"] / 1000)
         label = key + ".SLDPRT"
         for name in ("Header2", CONFIG + "-ModelHeader", MANAGER, DISPLAY):
@@ -702,8 +750,9 @@ def assembly(folder, items, parts, filename):
 
 
 def install(folder, source):
-    # Validate all five before publishing even the first sample.
+    # Validate the set before publishing even the first sample.
     paths = {
+        "polyhedron": "motionstudies",
         "box": "api",
         "cylinder": "api/AdvancedMates",
         "tube": "assemblyvisualize",
@@ -728,10 +777,62 @@ def install(folder, source):
                 file.write(data)
 
 
+def embed(files, filename, history, is_set):
+    import base64
+
+    import SWArchive2025 as archive
+
+    project = base64.b64decode(history, validate=True)
+    parsed = json.loads(project)
+    require(isinstance(parsed, dict) and bool(parsed.get("assembly")) == is_set)
+    bundle = dict(
+        version=1,
+        source=history,
+        geometry=archive.active_digest(files[filename]),
+        references=[hashlib.sha256(f).hexdigest() for k, f in files.items() if k != filename],
+    )
+    recipe = json.dumps(bundle, separators=(",", ":")).encode()
+    require(len(recipe) <= archive.MAX_DESIGN, "内嵌设计超过 32 MB。请单独保留完整工程。")
+    data = archive.attach(files[filename], recipe)
+    require(archive.get_design(data) == recipe)
+    require(archive.active_digest(data) == bundle["geometry"])
+    files[filename] = data
+
+
+def restore(path, destination):
+    import base64
+
+    import SWArchive2025 as archive
+
+    require(path.is_file() and path.stat().st_size < 256 * 1024 * 1024)
+    data = path.read_bytes()
+    manifest = json.loads(archive.get_design(data))
+    require(
+        manifest.get("version") == 1 and archive.active_digest(data) == manifest["geometry"],
+        "文件几何或配合已更改，内嵌历史可能过期。",
+    )
+    hashes = manifest["references"]
+    require(isinstance(hashes, list) and len(hashes) < 4095)
+    for i, digest in enumerate(hashes):
+        part = path.parent / ("P%05d.SLDPRT" % (i + 1))
+        require(
+            part.is_file()
+            and not part.is_symlink()
+            and part.stat().st_size < 256 * 1024 * 1024
+            and hashlib.sha256(part.read_bytes()).hexdigest() == digest,
+            f"{part.name} 已更改或缺失。请使用原导出目录。",
+        )
+    project = base64.b64decode(manifest["source"], validate=True)
+    require(bool(json.loads(project).get("assembly")) == (path.suffix.lower() == ".sldasm") == bool(hashes))
+    with destination.open("xb") as f:
+        f.write(project)
+
+
 def write(folder, dest, filename, job):
     items = job["parts"]
     is_set = job["assembly"]
-    require(isinstance(is_set, bool) and len(items) in ([1, 2] if is_set else [1]))
+    require(isinstance(is_set, bool) and len(items) > 0 and (is_set or len(items) == 1))
+    require(len(items) * 8 + 23 < 0x7FFF, "组件超过 2025 短引用表容量。")
     require(dest.is_dir() and not dest.is_symlink() and not any(dest.iterdir()))
     require(
         filename == Path(filename).name
@@ -744,6 +845,13 @@ def write(folder, dest, filename, job):
     files = {name: part_info[0] for name, part_info in zip(labels, parts)}
     if is_set:
         files[filename] = assembly(folder, items, parts, filename)
+    if job.get("history"):
+        embed(files, filename, job["history"], is_set)
+    if job.get("links"):
+        import SWMates2025
+
+        require(is_set)
+        files["RestoreMates.swb"] = SWMates2025.generate(job["links"], parts)
     for name, data in files.items():
         with (dest / name).open("xb") as out:
             out.write(data)
@@ -754,7 +862,9 @@ def write(folder, dest, filename, job):
 if __name__ == "__main__":
     try:
         root = Path(sys.argv[1])
-        if sys.argv[2] == "install":
+        if sys.argv[2] == "restore":
+            restore(Path(sys.argv[3]), Path(sys.argv[4]))
+        elif sys.argv[2] == "install":
             install(root, Path(sys.argv[3]))
         else:
             require(sys.argv[2] == "write")

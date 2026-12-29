@@ -50,7 +50,7 @@ class Limits(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sw.write(LOCAL, dest, name, dict(assembly=False, parts=items))
             with self.assertRaises(ValueError):
-                sw.write(LOCAL, dest, "three.SLDASM", dict(assembly=True, parts=[BOX] * 3))
+                sw.write(LOCAL, dest, "empty.SLDASM", dict(assembly=True, parts=[]))
             self.assertFalse(list(dest.iterdir()))
 
     def test_wrong_version(self):
@@ -61,7 +61,9 @@ class Limits(unittest.TestCase):
                 sw.sample(src.parent, "box")
 
 
-@unittest.skipUnless(LOCAL.is_dir(), "SP5 samples not installed")
+@unittest.skipUnless(
+    all((LOCAL / name).is_file() for name, _ in sw.SAMPLES.values()), "SP5 samples not installed"
+)
 class NativeFiles(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
@@ -161,6 +163,134 @@ class NativeFiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sw.write(LOCAL, self.output, "bad.SLDASM", dict(assembly=True, parts=items))
             self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_variable_component_table(self):
+        import SWArchive2025 as storage
+
+        for n in (3, 7, 32):
+            with self.subTest(n=n):
+                dest = self.output / str(n)
+                dest.mkdir()
+                items = []
+                for i in range(n):
+                    x = dict((BOX, PIN, TUBE)[i % 3])
+                    for name in ["low", "high"]:
+                        x[name] = [p + d for p, d in zip(x[name], (105 * (i % 8), 64 * (i // 8), i * 0.25))]
+                    items.append(x)
+                name = "多组件.SLDASM"
+                sw.write(LOCAL, dest, name, {"parts": items, "assembly": True})
+                paths = {f.name for f in dest.iterdir()}
+                self.assertEqual(len(paths), n + 1)
+                result = (dest / name).read_bytes()
+                storage.verify(result)
+                data = self.verify(dest / name)
+                xml = ET.fromstring(data[sw.TREE])
+                external = [f.get("swPath") for f in xml.findall(".//{*}swFile")]
+                self.assertEqual(set(external), paths)
+                refs = xml.findall(".//{*}swReference")
+                self.assertEqual(len({r.get("swID") for r in refs}), n)
+                self.assertEqual(len(sw.read_directory(data[sw.DIR])), n)
+                raw = data[sw.CONFIG]
+                self.assertEqual(storage.word(raw, 90), n)
+                self.assertEqual(storage.uint(raw, 18) + 58, raw.index(b"moRelMgr_c"))
+                for stream in ["Header2", sw.MANAGER, sw.DISPLAY, sw.CONFIG + "-ModelHeader"]:
+                    for filename in paths:
+                        self.assertIn(filename.encode("utf-16le"), data[stream])
+                manager = data[sw.MANAGER]
+                self.assertEqual(storage.word(manager, manager.index(b"moBCNode_c") - 8), n + 1)
+                self.assertEqual(storage.uint(data["Contents/CMgr"], 1031), n + 1)
+                self.assertEqual(storage.word(data[sw.DISPLAY], 4465), n + 1)
+                _, components, summary = sw.read_assembly(sw.read_blocks(result))
+                self.assertEqual((len(components), summary.no_cached_mesh), (n, 0))
+
+    def test_embedded_model(self):
+        import base64
+
+        design = dict(
+            revision=1,
+            assembly=True,
+            features=[
+                dict(kind="pad", id="A", p=dict(depth=8)),
+                dict(kind="pad", id="B", p=dict(depth=6)),
+                dict(kind="mate", target="A", other="B", p=dict(face=4, ref=5, gap=1.5)),
+            ],
+        )
+        job = dict(
+            parts=[BOX, TUBE], assembly=True, history=base64.b64encode(json.dumps(design).encode()).decode()
+        )
+        sw.write(LOCAL, self.output, "Frame.SLDASM", job)
+        saved = self.output / "Frame.SLDASM"
+        decoded = self.root / "project.json"
+        sw.restore(saved, decoded)
+        self.assertEqual(json.loads(decoded.read_bytes()), design)
+        self.assertEqual(len(list(self.output.iterdir())), 3)
+        part = self.output / "P00001.SLDPRT"
+        part.write_bytes(part.read_bytes() + bytes(1))
+        with self.assertRaises(ValueError):
+            sw.restore(saved, self.root / "stale.json")
+        self.assertFalse((self.root / "stale.json").exists())
+
+    def test_imported_body_and_open_shell(self):
+        import base64
+
+        import SWBody2025 as body
+
+        vertices = [(0, 0, 0), (80, 0, 0), (0, 40, 0), (0, 0, 10)]
+        triangles = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
+        points = b"".join(struct.pack("<3d", *vertices[i]) for tri in triangles for i in tri)
+        item = dict(
+            kind="polyhedron",
+            low=[0, 0, 0],
+            high=[80, 40, 10],
+            volume=80 * 40 * 10 / 6,
+            triangles=base64.b64encode(points).decode(),
+            inner=0,
+            faceted=False,
+        )
+        job = dict(assembly=False, parts=[item])
+        sw.write(LOCAL, self.output, "Pyramid.SLDPRT", job)
+        contents = self.verify(self.output / "Pyramid.SLDPRT")
+        self.assertIn(b"moBaseBody_c", contents[sw.FEATURES])
+        self.assertEqual(len(list(sw.iter_tables(contents[sw.DISPLAY]))), 4)
+        # Display tessellation can miss an extremum by a few microns.
+        for d, ok in ((0.007, True), (0.06, False)):
+            stage = self.output / str(d)
+            stage.mkdir()
+            curved = dict(item, faceted=True, high=[80 + d, 40, 10])
+
+            def save():
+                sw.write(LOCAL, stage, "mesh.SLDASM", dict(assembly=True, parts=[curved, PIN, BOX]))
+
+            if ok:
+                save()
+            else:
+                with self.assertRaisesRegex(ValueError, "0.03 mm"):
+                    save()
+        xt = body.unpack(contents[body.LOCAL])
+        self.assertTrue(xt.startswith(b"PS"))
+        self.assertEqual(xt[-4:], bytes([0, 1, 0, 1]))
+        with self.assertRaises(ValueError):
+            body.geometry(dict(item, triangles=base64.b64encode(points[:-72]).decode()), False)
+        with self.assertRaises(ValueError):
+            body.geometry(dict(item, volume=10), False)
+
+    def test_replay_is_explicit_and_numeric(self):
+        import SWMates2025
+
+        face = dict(index=0, axis=[0, 0, 1], point=[0, 0, 0], area=0.001, radius=0)
+        link = dict(left=face, right=dict(face, index=1), type=5, distance=0.012, angle=0)
+        upper = dict(BOX, low=[-40, -20, 20], high=[40, 20, 28])
+        job = dict(assembly=True, parts=[BOX, upper], links=[link])
+        sw.write(LOCAL, self.output, "pair.SLDASM", job)
+        macro = (self.output / "RestoreMates.swb").read_text()
+        self.assertIn("model.AddMate5", macro)
+        self.assertIn('AxisFind(model, "P00002", Array(0#, 0#, 0#, 0#, 0#, 1#', macro)
+        self.assertNotIn("SaveAs", macro)
+        self.assertNotIn("Shell(", macro)
+        with self.assertRaises(ValueError):
+            SWMates2025.number("a")
+        with self.assertRaises(ValueError):
+            SWMates2025.number(math.inf)
 
 
 if __name__ == "__main__":

@@ -55,11 +55,135 @@ static D native2025Shape(const Shape &s) {
     return @{@"kind":kind,@"low":vec(lo),@"high":vec(hi),@"inner":@(inner),@"volume":@(v)};
 }
 
-static D native2025Parts(const Model &m,NSArray *keys,bool assembly) {
-    need(keys.count>0 && (assembly ? keys.count<=2 : keys.count==1),
-         assembly ? "Mac 直写当前支持一件或两件的装配体，不会省略其他组件。"
-                  : "Mac 直写当前支持单实体零件。请仅显示一个实体。");
+#include <BRepBuilderAPI_Copy.hxx>
+
+// Obtain a consistently oriented triangle soup in model units without ever
+// changing the active document's triangulation. SWBody2025 joins coplanar
+// regions, validates two opposite uses per edge and constructs a closed shell.
+static D nativeImportedShape(const Shape &shape,bool allowFacets){
+    need(countOf(shape,TopAbs_SOLID)==1 && countOf(shape,TopAbs_SHELL)==1,
+         "导入实体需要单一闭合外壳。多个实体请分为独立装配组件。");
+    auto solid=at(shape,TopAbs_SOLID,0);
+    need(countOf(solid,TopAbs_FACE)==countOf(shape,TopAbs_FACE) &&
+         countOf(solid,TopAbs_EDGE)==countOf(shape,TopAbs_EDGE),
+         "导出对象含游离曲线或曲面。");
+    auto bb=boxOf(solid);
+    bool curves=false;
+    NSMutableArray *cylinders=[NSMutableArray array];
+    for(TopExp_Explorer it(solid,TopAbs_FACE);it.More();it.Next()){
+        auto face=TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surf(face);
+        if(surf.GetType()==GeomAbs_Plane)continue;
+        if(surf.GetType()==GeomAbs_Cylinder){
+            auto cyl=surf.Cylinder();
+            vector<P> ends;
+            for(TopExp_Explorer ex(face,TopAbs_EDGE);ex.More();ex.Next()){
+                BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+                if(c.GetType()==GeomAbs_Circle && abs(c.LastParameter()-c.FirstParameter()-2*M_PI)<1.e-8)
+                    ends.push_back(c.Circle().Location());
+            }
+            if(ends.size()==2 && ends[0].Distance(ends[1])>1.e-6){
+                [cylinders addObject:@{@"start":vec(ends[0]),@"end":vec(ends[1]),@"radius":@(cyl.Radius())}];
+                continue;
+            }
+        }
+        curves=true;
+    }
+    for(TopExp_Explorer it(solid,TopAbs_EDGE);it.More();it.Next()){
+        BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+        if(curve.GetType()==GeomAbs_Line) continue;
+        if(curve.GetType()==GeomAbs_Circle && cylinders.count &&
+           abs(curve.LastParameter()-curve.FirstParameter()-2*M_PI)<1.e-8)continue;
+        curves=true;
+    }
+    need(allowFacets || !curves,
+         "曲面需要分面后写入导入实体。请在「另存为」中选择允许曲面分面，或在 CLI 指定 curves=facet。");
+    Shape copy=BRepBuilderAPI_Copy(solid,true,false).Shape();
+    BRepMesh_IncrementalMesh mesher(copy,.008,false,.085,false);
+    need(mesher.IsDone(),"实体三角化失败。");
+    vector<double> triangles;
+    for(TopExp_Explorer it(copy,TopAbs_FACE);it.More();it.Next()){
+        auto face=TopoDS::Face(it.Current());
+        TopLoc_Location loc;
+        auto mesh=BRep_Tool::Triangulation(face,loc);
+        need(!mesh.IsNull() && mesh->NbTriangles()>0,"存在无法分面的面。");
+        const auto &tr=loc.Transformation();
+        for(int i=1;i<=mesh->NbTriangles();++i){
+            int a,b,c;
+            mesh->Triangle(i).Get(a,b,c);
+            if(face.Orientation()==TopAbs_REVERSED)swap(b,c);
+            for(int j:{a,b,c}){
+                P p=mesh->Node(j).Transformed(tr);
+                triangles.insert(triangles.end(),{p.X(),p.Y(),p.Z()});
+            }
+        }
+    }
+    need(!triangles.empty() && triangles.size()<9ull*250000,"实体分面过多，未写出低精度替代品。");
+    NSData *bytes=[NSData dataWithBytes:triangles.data() length:triangles.size()*sizeof(double)];
+    return @{@"kind":@"polyhedron",@"volume":@(vol(solid)),@"inner":@0,@"faceted":@(curves),@"cylinders":cylinders,
+             @"low":vec(bb.CornerMin()),@"high":vec(bb.CornerMax()),
+             @"triangles":[bytes base64EncodedStringWithOptions:0]};
+}
+
+// For the optional SOLIDWORKS mate replay, identify geometry in component
+// coordinates. Exported components have identity rotation and local origin
+// at the lower centre of the primitive or the imported body's box centre.
+static D nativeMateFace(const Model &m,NSArray *keys,NSArray *items,NSString *key,int number){
+    NSUInteger index=[keys indexOfObject:key];
+    need(index!=NSNotFound && number>=0,"配合引用了未导出的零件或缺少选面。");
+    const auto &s=get(m,str(key)).s;
+    auto face=TopoDS::Face(at(s,TopAbs_FACE,number));
+    BRepAdaptor_Surface surface(face);
+    bool cylinder=surface.GetType()==GeomAbs_Cylinder;
+    need(cylinder || surface.GetType()==GeomAbs_Plane,"配合宏仅支持平面和整圆柱面。");
+    auto bb=boxOf(s);
+    P lo=bb.CornerMin(),hi=bb.CornerMax();
+    P origin((lo.X()+hi.X())/2,(lo.Y()+hi.Y())/2,
+             [items[index][@"kind"] isEqual:@"polyhedron"] ? (lo.Z()+hi.Z())/2 : lo.Z());
+    auto axis=cylinder ? surface.Cylinder().Axis():surface.Plane().Axis();
+    V radial(origin,axis.Location());
+    auto direction=axis.Direction();
+    return @{@"index":@(index),@"axis":dir(direction),@"point":vec(P(radial.XYZ()/1000.)),
+             @"radius":@(cylinder ? surface.Cylinder().Radius()/1000.:0.),@"area":@(area(face)*1.e-6)};
+}
+
+static NSArray *nativeMateRecipes(const Model &m,NSArray *keys,NSArray *items,NSArray *links){
+    NSMutableArray *out=[NSMutableArray array];
+    for(D link in links){
+        D p=link[@"p"];
+        int mode=int(val(p,@"mode"));
+        need(mode>=0&&mode<=3,"配合宏暂不支持质心距离。可使用随文档保存的 AxisCAD 历史。");
+        D a=nativeMateFace(m,keys,items,link[@"target"],int(val(p,@"face",-1)));
+        D b=nativeMateFace(m,keys,items,link[@"other"],int(val(p,@"ref",-1)));
+        double gap=fabs(val(p,@"gap"))/1000.;
+        bool cylinder=[a[@"radius"] doubleValue]>0;
+        int type=mode==1?3:mode==2?2:mode==3?6:cylinder?1:gap>1.e-10?5:0;
+        [out addObject:@{@"left":a,@"right":b,@"type":@(type),
+                         @"distance":@(type==5?gap:0.),@"angle":@(type==6?val(p,@"angle",90)*M_PI/180.:0.)}];
+    }
+    return out;
+}
+
+static D native2025Parts(const Model &m,NSArray *keys,bool assembly,bool allowFacets,NSArray *links) {
+    need(keys.count>0 && (assembly || keys.count==1),"零件需要单个实体。请使用装配体分别保存多个实体。");
     NSMutableArray *solids=[NSMutableArray array];
-    for (NSString *key in keys) [solids addObject:native2025Shape(get(m,str(key)).s)];
+    for(NSString *key in keys){
+        const Shape &s=get(m,str(key)).s;
+        D result=nil;
+        try{
+            result=native2025Shape(s);
+            if(!assembly){
+                NSArray *lo=result[@"low"],*hi=result[@"high"];
+                if(abs([lo[2] doubleValue])>1.e-7 ||
+                   (![result[@"kind"] isEqual:@"box"] &&
+                    (abs([lo[0] doubleValue]+[hi[0] doubleValue])>1.e-7 ||
+                     abs([lo[1] doubleValue]+[hi[1] doubleValue])>1.e-7)))result=nil;
+            }
+        }catch(const runtime_error &){ /* Non-primitive. Inspect the complete solid below. */ }
+        [solids addObject:result ?: nativeImportedShape(s,allowFacets)];
+    }
+    if(assembly && links.count){
+        return @{@"parts":solids,@"assembly":@YES,@"links":nativeMateRecipes(m,keys,solids,links)};
+    }
     return @{@"parts":solids,@"assembly":@(assembly)};
 }

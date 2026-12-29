@@ -122,7 +122,7 @@ extension Studio {
         guard modeling,!busy,!hasCommand,waiting==nil else {notice("请先完成当前操作或等待上一次写入。");return}
         guard !showing.isEmpty else {notice("请先建立或显示要导出的零件。");return}
         if !writerConnected { writer=nil }
-        if !configure && MacSolidWorks.available && showing.count <= (doc.assembly==true ? 2 : 1) && parts.count==showing.count {
+        if !configure && MacSolidWorks.available && showing.count==1 && parts.count==showing.count {
             chooseLocal2025()
         } else {
             panel="send"
@@ -220,7 +220,7 @@ struct SendPanel:View {
     private func importSamples() {
         let picker=NSOpenPanel()
         picker.canChooseDirectories=true;picker.canChooseFiles=false
-        picker.message="选择 SOLIDWORKS 2025 SP5 的 samples/tutorial 文件夹。只复制通过校验的五个样件。"
+        picker.message="选择 SOLIDWORKS 2025 SP5 的 samples/tutorial 文件夹。只复制通过校验的六个样件。"
         picker.prompt="使用本机样件"
         guard picker.runModal() == .OK,let folder=picker.url else{return}
         do {
@@ -257,15 +257,15 @@ struct SendPanel:View {
             }
             Divider()
             Label("在这台 Mac 上保存 · 2025 SP5 实验版",systemImage:"desktopcomputer").font(.headline)
-            Text(assembly ? "支持 1 至 2 个长方体、圆柱或圆管，保留组件位置和外部引用。配合及建模历史不会写入。":"支持单个轴对齐长方体、圆柱或圆管。从 XY 平面向上拉伸，圆形截面须以原点为中心。")
+            Text(assembly ? "按可见组件生成装配和引用零件。完整导出可内嵌设计历史和配合，由 AxisCAD 恢复。":"支持单壳实体。基本拉伸保留简单特征，其余形状写为导入实体。无法精确写入的曲面可在保存时选择分面。")
                 .fixedSize(horizontal:false,vertical:true)
             if !localReady {
                 Button("选择本机 2025 SP5 教程样件…"){importSamples()}
             }
-            if s.showing.count > (assembly ? 2:1) {
+            if !assembly && s.showing.count > 1 {
                 Text("当前显示的对象数量超出本机支持范围。可隔离要导出的对象。").foregroundStyle(.orange)
             }
-            Text("仅用于试验。请在 SOLIDWORKS 中检查打开与重建结果。")
+            Text("SOLIDWORKS 无法直接编辑 AxisCAD 的设计记录。原厂打开和重建尚未验证。")
                 .font(.callout).foregroundStyle(.secondary)
             DisclosureGroup("其他导出方式") {
                 VStack(alignment:.leading,spacing:10) {
@@ -291,7 +291,7 @@ struct SendPanel:View {
                 Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
                 Button("本机保存 ."+s.doc.nativeExtension+"…"){closeAndRun{s.chooseLocal2025()}}
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!localReady || s.showing.count > (assembly ? 2:1))
+                    .disabled(!localReady || (!assembly && s.showing.count > 1))
             }
         }.frame(width:536).padding(22).background(Color(nsColor:.windowBackgroundColor))
     }

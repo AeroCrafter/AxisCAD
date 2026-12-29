@@ -15,7 +15,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 - **[Agent 建模](Docs/AGENT.md)**。点底部的 Agent，开启「允许本机控制」，复制 MCP 配置或 CLI 命令。在模型和设计树中逐步查看草图、拉伸、孔和阵列，点击右侧操作记录定位特征。
 - **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。
 - **[直接打开 SOLIDWORKS 原件](Docs/Native-SOLIDWORKS.md)**　按 ⌘O 选择 .SLDASM 或 .SLDPRT。用「三维」旋转查看保存的显示网格，点左侧零件可单独查看。「原图」显示内嵌预览。「属性」可修改已有文档属性并另存同格式副本。原生标签可另存同格式副本。可选择同名 STEP 在新标签导入实体。保留零件目录和文件名。需要本机 Python 3.11 或以上，可用 FreeCAD 自带解释器。
-- **[Mac 本机直写，实验版](Docs/Mac-Save.md)**　⌘S / Ctrl+S 可把一个长方体、Z 向圆柱或同轴圆管写入 .SLDPRT。1 至 2 件平移装配输出 .SLDASM 和引用零件。需要本机 2025 SP5 教程样件。已做独立几何回读，仍待原厂软件打开和重建验证。复杂模型可选 STEP。请用「存储可编辑工程副本」保留历史。
+- **[Mac 本机直写，实验版](Docs/Mac-Save.md)**　⌘S / Ctrl+S 按文档保存 .SLDPRT 或 .SLDASM 和引用零件。支持单壳实体、圆孔和多件装配，其他曲面可选分面。完整导出可在 AxisCAD 恢复特征和配合。需要个人的 2025 SP5 样件。原版中打开、编辑与重建尚未验证。
 - **贡献**。欢迎用中文或英文提交最小复现、实测结果、翻译和代码。新手可从[三个可独立验证的小任务](Docs/WORKFLOWS.md#good-first-contributions)开始。
 
 ![Per-face appearance and metal finishes on the coupling sample](Docs/finishes.png)
@@ -62,7 +62,7 @@ open .build/AxisCAD.app
 | Visualization | Metal-backed physically based surface appearances, texture scale and rotation, studio lighting, shadows, section view, selection filters. Visual finishes do not affect mass properties. |
 | Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
 | SOLIDWORKS on Mac | Read saved meshes, placements, visibility and embedded previews locally. Edit existing document properties in new native copies. Geometry and mates remain unchanged. |
-| Exchange | STEP, IGES and BREP import/export. STL export. [Experimental local SLDPRT and SLDASM](Docs/Mac-Save.md) for limited profiles and one or two components, using your own 2025 SP5 tutorial files. SOLIDWORKS open and rebuild remain unverified. The [optional Windows writer](Bridge/README.md) requires separately licensed SOLIDWORKS. No SLDDRW output. |
+| Exchange | STEP, IGES and BREP import/export. STL export. [Experimental local SLDPRT and SLDASM](Docs/Mac-Save.md) for single-shell solids and multi-component assemblies, using your own 2025 SP5 tutorial files. Embedded design history and mates reopen in AxisCAD only. SOLIDWORKS open and rebuild remain unverified. The [optional Windows writer](Bridge/README.md) requires separately licensed SOLIDWORKS. No SLDDRW output. |
 
 AxisCAD is an independent implementation. It is not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is referenced to describe interaction goals and interchange. Full feature equivalence has not been achieved. No vendor program, installer, proprietary icon pack or license component is included.
 

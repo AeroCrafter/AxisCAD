@@ -88,6 +88,34 @@ final class DocumentBook:ObservableObject {
             }
         }
     }
+    func restoreDesign(_ source:NativeDocument){
+        guard canSwitch,!source.busy,current.native===source else{return}
+        let file=source.source
+        source.busy=true
+        source.problem=""
+        source.status="正在核对设计记录和外部引用…"
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result=Result{try MacSolidWorks.restore(file)}
+            DispatchQueue.main.async {
+                source.busy=false
+                source.status=""
+                guard self.current.native===source,self.canSwitch else{return}
+                do{
+                    let model=try result.get()
+                    let next=self.fresh()
+                    next.name=file.deletingPathExtension().lastPathComponent+" · 设计"
+                    next.rebuild(model,mode:3,fit:true,failure:{message in
+                        self.close(next)
+                        self.activate(source.owner ?? self.current)
+                        source.problem=message
+                    },success:{
+                        next.dirty=true
+                        next.show("已恢复 AxisCAD 设计 · \(model.features.count) 项特征")
+                    })
+                }catch{source.problem=error.localizedDescription}
+            }
+        }
+    }
     func close(_ tab:Studio){
         guard canSwitch,!tab.working,let index=tabs.firstIndex(where:{$0===tab}) else{return}
         if tab.unsaved || tab.waiting != nil {
@@ -161,6 +189,11 @@ private struct DocumentTab:View {
         .background(active ? Color.white:hover ? Color.white.opacity(0.5):.clear,ignoresSafeAreaEdges:[])
         .overlay(alignment:.bottom){if active{Rectangle().fill(teal).frame(height:2)}}
         .overlay(alignment:.trailing){Divider().padding(.vertical,5)}
+        .contextMenu{
+            if let file=s.native{
+                Button("恢复 AxisCAD 设计历史…"){book.activate(s);book.restoreDesign(file)}.disabled(s.working)
+            }
+        }
         .onHover{hover=$0}
     }
 }

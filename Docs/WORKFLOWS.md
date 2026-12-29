@@ -42,7 +42,7 @@ AXIS_SKETCH_TEST="$PWD/.build/sketch-test" AXIS_SMOKE="$PWD/.build/sketch-test" 
 
 - 新建窗口独立于主窗口，⌘N / Ctrl+N 重新打开。用方向键和回车选择装配体，Esc 取消应保留当前文档。双击已有文件直接打开。
 - 插入两个相交的实体，先检查整机干涉，再按 G 移动第二件使它们分离。确认后再次检查，结果从一对变为零。固定、撤销和重开要保留位置。
-- 按 Ctrl+S 保存单个矩形拉伸件及一件、两件装配体，检查文件类型、实际体积、引用与放置位置。验证多实体零件和三件装配会提示超出范围。可选的 Windows 工作流见[写入端](../Bridge/README.md)。
+- 按 Ctrl+S 保存带通孔的底板和三层装配，检查体积、组件位置和相对引用。重开后选「转换 → 恢复 AxisCAD 设计历史…」，改孔径并重建。确认缺件时不会恢复旧历史。支持范围与可选配合宏见 [Mac 本机直写](Mac-Save.md)。
 - 在双槽联轴盘上应用整件阳极氧化和单面黄铜，切换视角并重开，确认面拾取、质量和外形不变。纹理不写入中性文件或 Windows 输出。几何拓扑变化后需复核面编号。
 - [新建文档](https://help.solidworks.com/2025/English/Solidworks/sldworks/c_creating_new_sw_document.htm)和[创建工程图](https://help.solidworks.com/2025/english/SolidWorks/sldworks/c_create_drawing.htm)为操作参考。高级页目前提供三种内置模板。外观调节参考 [Shapr3D Visualization](https://support.shapr3d.com/hc/en-us/articles/7874459464092-Visualization)。
 

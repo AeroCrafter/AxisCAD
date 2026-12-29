@@ -213,7 +213,7 @@ final class AgentSession:ObservableObject {
                 }
             }
             if offline { s.writeNative(to:destination,offline:true,completion:finished) }
-            else { s.writeLocal2025(to:destination,completion:finished) }
+            else { s.writeLocal2025(to:destination,faceted:args["curves"] as? String == "facet",includeHistory:args["history"] as? String != "omit",completion:finished) }
             return
         }
         let temp=s.temp.appendingPathComponent(UUID().uuidString+"."+format)
