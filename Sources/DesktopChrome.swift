@@ -125,7 +125,7 @@ struct DesktopMenu:View{
                 Menu("插入"){
                     Menu("凸台/基体"){items(["pad","revolve","sweep","loft"])}
                     Menu("切除"){items(["cut","revolveCut","sweepCut","loftCut"])}
-                    Menu("特征"){items(["hole","fillet","chamfer","draft","shell","boolean","move","scale"])}
+                    Menu("特征"){items(["hole","fillet","chamfer","rib","draft","shell","dome","split","intersect","boolean","move","heal","scale"])}
                     Menu("阵列/镜像"){items(["linear","radial","mirror"])}
                     Menu("曲线"){items(["helix","curve"])}
                     ForEach([6,1,2,3],id:\.self){i in Menu(tabs[i]){ForEach(toolset[i]){t in Button(t.title){s.trigger(t.id)}}}}

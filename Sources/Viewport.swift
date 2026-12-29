@@ -157,7 +157,7 @@ final class OrbitView:SCNView {
         previewID=s.previewID
         preview.geometry=nil
         if let verts=data["verts"] as? Data,!verts.isEmpty,let normals=data["normals"] as? Data {
-            let replacing=s.editing.flatMap{partNodes[$0]} != nil || s.draft?.kind=="draft"
+            let replacing=s.editing.flatMap{partNodes[$0]} != nil || s.draft?.previewsBody==true
             preview.geometry=surface(verts,normals,rgb("FFD138"))
             preview.geometry?.firstMaterial?.writesToDepthBuffer=replacing
             preview.geometry?.firstMaterial?.isDoubleSided = !replacing || (data["solids"] as? Int)==0
@@ -257,7 +257,7 @@ final class OrbitView:SCNView {
         // on exactly the same surface. Restore the committed node on cancel,
         // invalid input, and switching to a different feature.
         let replaces = preview.geometry != nil && previewComponent == nil ? s.editing : nil
-        let draftFocus = s.draft?.kind=="draft" && preview.geometry != nil ? s.draft?.target : nil
+        let draftFocus = s.draft?.previewsBody==true && preview.geometry != nil ? s.draft?.target : nil
         if replaces != replacedPreviewID || isNew {
             if let previous=replacedPreviewID { partNodes[previous]?.isHidden=false }
             replacedPreviewID=replaces.flatMap { partNodes[$0] == nil ? nil : $0 }

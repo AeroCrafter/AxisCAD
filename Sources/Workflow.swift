@@ -33,9 +33,9 @@ extension Project {
     // Only earlier, enabled sketches can drive a feature. Save resolved values with
     // the feature as well, so older project readers still see its last dimensions.
     mutating func resolveSketch(at index:Int) throws {
-        if features[index].kind=="sketch",let planeID=features[index].planeID{
+        if ["sketch","split"].contains(features[index].kind),let planeID=features[index].planeID{
             guard let source=features[..<index].first(where:{$0.id==planeID && $0.kind=="reference" && !$0.skip}) else{
-                throw StatusError("缺少草图的驱动基准面。")
+                throw StatusError("缺少特征的驱动基准面。")
             }
             features[index].basis=source.offsetBasis
         }
@@ -269,7 +269,7 @@ extension Studio {
         if zoomBox{toggleZoomBox()}
         draft=nil
         editing=nil
-        holePage=0;pickNeutral=false
+        ribPoint=0;holePage=0;pickNeutral=false
         choosingPlane=false
         pendingFeature=nil
         pendingTool=nil
@@ -309,14 +309,14 @@ extension Studio {
     }
     func refreshPreview() {
         previewJob?.cancel()
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.kind=="draft" || f.usesGuideEditor || f.kind=="curve",
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
         let baseKernel = kernel
         let before = doc.features.firstIndex { $0.id == f.id } ?? 0
         let job=DispatchWorkItem { [weak self] in
-            let r = f.kind=="draft"
-                ? baseKernel.request(["action":"draftPreview","feature":record,"before":before])
+            let r = f.previewsBody
+                ? baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
                 : AxisKernel().request(["action":"preview","feature":record])
             DispatchQueue.main.async {
                 guard let self,self.draft==f,!self.sketching else{return}

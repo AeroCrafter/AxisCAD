@@ -250,9 +250,11 @@ static pair<double,double> throughSpan(D f,P origin,V direction){
     return {lo-margin,hi+margin};
 }
 #include "Machining.hpp"
+#include "DirectFeatures.hpp"
 static Shape makeShape(NSString *kind,D f){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
+    if(type=="rib")return direct::rib(f);
     if(type=="helix")return guides::helix(f);
     if(type=="loft" && f[@"sections"])return guides::loft(f);
     if(type=="sweep" && (f[@"rail"] || f[@"section"]))return guides::sweep(f);
@@ -667,7 +669,18 @@ static void build(Model&m,D f){
         return;
     }
     Shape out;bool replace=false;
-    if(kind=="draft"){
+    if(kind=="split"){
+        auto old=get(m,a);
+        auto halves=direct::split(old.s,f);
+        int keep=val(p,@"keepSide");
+        put(a,keep==2?halves.second:halves.first,old.name,old.color);
+        if(keep==0)put(key,halves.second,title,col);
+        return;
+    }
+    if(kind=="heal" || kind=="dome" || kind=="thicken" || kind=="rib"){
+        out=direct::change(get(m,a).s,f);
+        replace=kind!="thicken" || !val(p,@"copy");
+    }else if(kind=="draft"){
         out=machining::draft(get(m,a).s,f);replace=true;
     }else if(kind=="hole" && val(p,@"positions")){
         out=patternCut(get(m,a).s,machining::holes(f));replace=true;
@@ -960,12 +973,14 @@ static D flow(const Shape&body,D args){
         try{
             NSString* action=args[@"action"];
             if([action isEqual:@"sketch"])return solve::sketch(args);
-            if([action isEqual:@"draftPreview"]){
+            if([action isEqual:@"draftPreview"] || [action isEqual:@"directPreview"]){
                 D f=args[@"feature"];
                 int before=[args[@"before"] intValue];
                 const Model *model=&_current;
                 if(before>0 && before<=int(_steps.size()))model=&_steps[before-1];
-                return @{@"mesh":tessellate(machining::draft(get(*model,str(f[@"target"])).s,f))};
+                auto shape=get(*model,str(f[@"target"])).s;
+                if([action isEqual:@"directPreview"])return @{@"mesh":tessellate(direct::change(shape,f))};
+                return @{@"mesh":tessellate(machining::draft(shape,f))};
             }
             // Tessellate the tool alone. Never touch the committed shape or rebuild cache.
             if([action isEqual:@"preview"]){

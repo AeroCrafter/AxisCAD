@@ -121,6 +121,7 @@ struct Inspector:View{
                         Text("优先采用已固定的零部件。未固定时，以首对的第二件为基准。").font(.caption).foregroundStyle(infoGray)
                     }
                     if ["hole","draft"].contains(f.kind){MachiningPanel(s:s,f:$f)}
+                    if f.bodyOperation{BodyOperationPanel(s:s,f:$f)}
                     if f.kind=="loft"{check("ruled","直纹放样")}
                     if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && f.p["thin"] != 1{check("solid","封闭为实体")}
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
@@ -140,7 +141,7 @@ struct Inspector:View{
                         else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
                         ForEach(["x","y","z"],id:\.self){param($0)}
                     }
-                    if f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
+                    if f.kind != "split" && f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
                     if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){

@@ -81,6 +81,7 @@ final class Studio:ObservableObject {
     @Published var panelData=Dict()
     @Published var measure=""
     @Published var pickingPair=false
+    @Published var ribPoint = 0
     @Published var holePage = 0
     @Published var pickNeutral=false
     @Published var pickingLimit=false
@@ -188,7 +189,8 @@ final class Studio:ObservableObject {
         ("双槽联轴盘","radial",Project.coupling),("圆角安装框","sketchFillet",Project.roundedFrame),
         ("双向旋转套筒","revolve",Project.rotarySleeve),
         ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle),
-        ("拔模安装板","draft",Project.moldPlate)
+        ("拔模安装板","draft",Project.moldPlate),
+        ("加强筋支座","rib",Project.ribbedBracket)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -283,7 +285,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
-        if selectMachining(pick){return}
+        if pickBodyReference(pick) || selectMachining(pick){return}
         if pickingLimit{chooseEndFace(pick);return}
         if let hit=pick,let item=doc.features.first(where:{$0.id==hit.id}),selectGuide(item){return}
         guard let hit=pick else{clearSelection();return}
@@ -402,6 +404,10 @@ final class Studio:ObservableObject {
         switch k {
         case "mass":massProperties();return
         case "material":panel="material";return
+        case "intersect":
+            trigger("boolean")
+            if draft?.kind=="boolean"{draft?.p["op"]=2;draft?.name="相交"}
+            return
         case "sweepCut","loftCut":
             guard let target=focus?.id ?? (parts.count==1 ? parts[0].id:nil) else{notice("请选择要切除的目标实体。");return}
             trigger(k=="sweepCut" ? "sweep":"loft")
@@ -446,7 +452,7 @@ final class Studio:ObservableObject {
             show(focus==nil ? "选择第一个配合面 · Esc 取消":"选择另一个零部件的配合面 · Esc 取消")
             return
         }
-        if ["draft","push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
+        if ["rib","heal","dome","split","thicken","draft","push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
         if ["mate","boolean"].contains(k) && (second==nil || second?.id==selected){pickingPair=true;notice("用 ⇧ 选中两个对象后重试");return}
         if k=="mate" && ((focus?.face ?? -1)<0 || (second?.face ?? -1)<0){notice("在模型上选两个平面或两个圆柱面。");return}
         var q=Feature(k,tool(k).title,[:],selected)
@@ -497,6 +503,7 @@ final class Studio:ObservableObject {
         case "delete":q.name="移除实体"
         default:break
         }
+        prepareBodyOperation(&q)
         prepareMachining(&q)
         if q.usesGuideEditor{prepareGuides(&q)}
         sketchFreedom=nil;draft=q;editing=nil;quick=false;sketching=false;manager=1;treeVisible=true

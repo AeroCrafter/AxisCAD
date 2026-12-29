@@ -919,6 +919,43 @@ func smoke(_ s:Studio,folder:String){
             case 98:
                 precondition(s.doc.revision==7 && s.doc.features.last?.points.count==2)
                 print("PASS selected planar face, multi-location hole wizard, draft plate and file round trip")
+                s.dirty=false;s.openSample(14)
+                i=101;proceed();return
+            case 101:
+                precondition(s.parts.count==1 && s.doc.fileRevision==8)
+                record(dir,"ribbed")
+                s.edit(s.doc.features[2])
+            case 102:
+                record(dir,"rib-edit")
+                s.cancel()
+                s.trigger("split")
+                s.draft?.p["axis"]=2;s.draft?.p["distance"]=0
+            case 103:
+                record(dir,"split")
+                s.apply()
+            case 104:
+                precondition(s.parts.count==2)
+                s.url=dir.appendingPathComponent("SplitBracket.axis")
+                s.archive();s.open(s.url)
+            case 105:
+                precondition(s.parts.count==2 && s.doc.revision==8)
+                s.dirty=false
+                let base=Feature("pad","凸台-拉伸1",["profile":1,"d":40,"depth":10],"","stem")
+                s.rebuild(Project(features:[base]),mode:3,fit:true)
+            case 106:
+                let top=(0..<3).first { i in
+                    let result=s.kernel.request(["action":"info","id":"stem","face":i,"point":[0,0,10]])
+                    let b=result["basis"] as? [Double] ?? []
+                    return b.count==9 && abs(b[2]-10)<1e-6
+                }!
+                s.select(Pick(id:"stem",face:top,point:[0,0,10]))
+                s.trigger("dome");s.draft?.p["height"]=12;s.apply()
+            case 107:
+                let volume=s.kernel.request(["action":"mass","keys":["stem"]])["volume"] as! Double
+                let expected=Double.pi*(400*10+12*(3*400+144)/6)
+                precondition(abs(volume-expected)<1e-4)
+                record(dir,"dome")
+                print("PASS direct features, rib editing, split bodies, dome analytic volume and archive")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
