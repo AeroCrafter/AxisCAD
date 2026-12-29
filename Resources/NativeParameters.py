@@ -125,41 +125,42 @@ def profile(path, raw):
     }
 
 
+# The separately installed geometry checker runs out of process. Feed the
+# native part to its in-memory B-rep API with no output paths or file writer.
+_BODY_CHECK = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from sld2step import convert_file
+report = convert_file(Path(sys.argv[2]), out=None, glb=None)
+print(json.dumps({"bodies": report.bodies, "errors": report.errors,
+                  "geom_checks": report.geom_checks}, allow_nan=False))
+"""
+
+
 def mass(path):
-    # Separate translation of the saved B-rep. Never use the temporary STEP as
-    # input to the native writer.
     with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "Part.SLDPRT"
-        shutil.copyfile(path, f)
         out = subprocess.check_output(
-            [
-                TOOLS / "py/bin/python",
-                "-IB",
-                TOOLS / "sld2step/sld2step.py",
-                f,
-                "-o",
-                tmp,
-                "--json",
-            ],
+            [TOOLS / "py/bin/python", "-IB", "-c", _BODY_CHECK,
+             TOOLS / "sld2step", path.resolve(strict=True)],
             cwd=tmp,
             stderr=subprocess.PIPE,
             text=True,
             timeout=240,
         )
-        i = out.find("\n{")
-        require(i >= 0, "无法读取实体检查结果。")
-        info = json.JSONDecoder().raw_decode(out, i + 1)[0]
-        require(
-            len(info["bodies"]) == 1
-            and not info["errors"]
-            and not any(t.get("bad") for t in info.get("geom_checks", {}).values())
-        )
-        body = info["bodies"][0]
-        require(
-            body["valid"] and body["solids"] == 1 and not body["face_errors"],
-            "修改后的实体无效。",
-        )
-        return body
+        require(not list(Path(tmp).iterdir()), "实体校验产生了意外文件，已停止。")
+    info = json.loads(out.strip().splitlines()[-1])
+    require(
+        len(info["bodies"]) == 1
+        and not info["errors"]
+        and not any(t.get("bad") for t in info.get("geom_checks", {}).values())
+    )
+    body = info["bodies"][0]
+    require(
+        body["valid"] and body["solids"] == 1 and not body["face_errors"],
+        "修改后的实体无效。",
+    )
+    return body
 
 
 def no_inversions(before, after):

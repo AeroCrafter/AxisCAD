@@ -14,7 +14,7 @@
 
 ## 本机复测
 
-需要应用内的 StepRelayNative.pyz，以及本机 StepRelay 的 Python、sldprt2xt、sld2step、swx_features 和 mates。脚本不会调用 Windows 或网络。独立转换器产生的临时 STEP 只用于几何检查，不参与写入。
+需要应用内的 StepRelayNative.pyz，以及本机 StepRelay 的 Python、sldprt2xt、sld2step、swx_features 和 mates。脚本不会调用 Windows 或网络。独立进程在内存中检查原生实体的拓扑和体积，关闭所有交换文件输出，校验和写入均不生成 STEP。
 
 在源码根目录设置 AXIS_NATIVE_SLOT 为受支持的 SLDPRT 路径，AXIS_NATIVE_GUIDE 为带可移动同轴件并具有完整引用的 SLDASM 路径，然后执行
 

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Resources"))
 import NativeParameters as api
@@ -17,6 +18,27 @@ def fixture(key):
 
 
 class NativeParameterTests(unittest.TestCase):
+    def test_mass_checker_uses_only_in_memory_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / "py/bin"
+            runtime.mkdir(parents=True)
+            (runtime / "python").symlink_to(sys.executable)
+            checker = root / "sld2step"
+            checker.mkdir()
+            (checker / "sld2step.py").write_text(
+                "from types import SimpleNamespace\n"
+                "def convert_file(path, *, out, glb):\n"
+                "    assert out is None and glb is None and path.read_bytes() == b'fixture'\n"
+                "    body = dict(valid=True, solids=1, face_errors=[], volume_mm3=125)\n"
+                "    return SimpleNamespace(bodies=[body], errors=[], geom_checks={})\n"
+            )
+            source = root / "part.SLDPRT"
+            source.write_bytes(b"fixture")
+            with patch.object(api, "TOOLS", root):
+                self.assertEqual(api.mass(source)["volume_mm3"], 125)
+            self.assertEqual(source.read_bytes(), b"fixture")
+
     def test_reject_unknown_and_existing_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
