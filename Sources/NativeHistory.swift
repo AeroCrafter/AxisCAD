@@ -139,7 +139,12 @@ struct SWFeatureList: View {
             if showFolders || (!row.type.contains("Folder") && !row.type.contains("Cabinet")) {
               HStack(spacing: 8) {
                 Image(systemName: row.symbol).frame(width: 16).foregroundStyle(teal)
-                Text(row.name).lineLimit(1).truncationMode(.middle)
+                if row.type == "moProfileFeature_c", row.state == "active" {
+                  Button(row.name) { model.selectParameter(row.name) }.buttonStyle(.link)
+                    .help("检查可编辑的原生草图尺寸")
+                } else {
+                  Text(row.name).lineLimit(1).truncationMode(.middle)
+                }
                 Spacer()
                 if row.state == "suppressed" { Text("已压缩").foregroundStyle(.secondary).font(.caption) }
               }.frame(height: 26).help(row.name + " · ID " + row.number)
@@ -155,7 +160,7 @@ struct SWFeatureList: View {
       if let depth {
         NativeDepthControl(model: model, part: model.source, depth: depth)
       } else {
-        Text("可查看已识别的特征与尺寸。此零件暂不支持原生修改。")
+        Text("点选草图或切换到「原生」检查可编辑的尺寸。")
           .font(.callout).foregroundStyle(.secondary).padding(12)
       }
     }.font(.system(size: 12.5))

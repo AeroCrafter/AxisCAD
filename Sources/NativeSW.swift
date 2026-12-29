@@ -44,15 +44,19 @@ struct SWFailure: LocalizedError {
 enum NativeSWEngine {
   static let formats = ["sldprt", "sldasm"]
   static func run(_ arguments: [String], request: Data? = nil) throws {
-    let python = [
+    let parametric = arguments.first == "parameters"
+    let local = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Library/Application Support/StepRelay/Native/py/bin/python").path
+    let python = (parametric ? [local] : [
       "/usr/local/bin/python3", "/opt/homebrew/bin/python3",
       "/Applications/FreeCAD.app/Contents/Resources/bin/python",
-    ].first {
+    ]).first {
       FileManager.default.isExecutableFile(atPath: $0)
     }
     let reader: String
     switch arguments.first {
     case "read": reader = "AssemblyReader"
+    case "parameters": reader = "NativeParameters"
     case "depth": reader = "NativeDepth"
     default: reader = "StepRelayNative"
     }
@@ -289,6 +293,10 @@ final class NativeDocument: ObservableObject {
   let exchange: URL?
   let source: URL
   @Published var display: SWDisplay?
+  @Published var parameters: NativeParameters?
+  @Published var parameterSelection = ""
+  @Published var parameterInputs = [String:String]() { didSet { owner?.objectWillChange.send() } }
+  var previewPositions = [Int:SIMD3<Float>]()
   @Published var problem = ""
   @Published var status = ""
   @Published var search = ""
@@ -339,14 +347,16 @@ final class NativeDocument: ObservableObject {
   }
   func canClose() -> Bool {
     if busy{return false}
-    if changes.isEmpty { return true }
+    if changes.isEmpty && !hasNativeEdits { return true }
     let alert = NSAlert()
-    alert.messageText = "放弃未保存的属性修改？"
+    alert.messageText = "放弃未保存的修改？"
     alert.addButton(withTitle: "继续编辑")
     alert.addButton(withTitle: "放弃修改")
     return alert.runModal() == .alertSecondButtonReturn
   }
   func load(_ library: URL? = nil) {
+    guard !hasNativeEdits else { problem = "请先保存或还原原生修改。"; return }
+    parameters = nil
     guard !busy else { return }
     problem = ""
     busy = true
@@ -421,6 +431,7 @@ final class NativeDocument: ObservableObject {
     guard try NativeRequest.hash(destination)==sha else{throw SWFailure("副本校验未通过。")}
   }
   func save() {
+    if hasNativeEdits { saveParameters(); return }
     guard let display, !busy else { return }
     let p = NSSavePanel()
     p.nameFieldStringValue =
@@ -512,7 +523,7 @@ private struct SWInspector: View {
           }
           Button(model.exchange==nil ? "打开配套 STEP…":"打开同名 STEP"){model.importSolid()}
         }.fixedSize().disabled(model.busy)
-        Button("另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
+        Button(model.hasNativeEdits ? "保存原生修改…" : "另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
       }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
       Divider()
       HStack(spacing: 0) {
@@ -520,12 +531,15 @@ private struct SWInspector: View {
           Picker("检查器", selection: $model.pane) {
             Text(isAssembly ? "装配树" : "零件").tag(0)
             Text(isAssembly ? "配合" : "特征").tag(1)
-            Text("属性").tag(2)
+            Text("原生").tag(3).disabled(!model.changes.isEmpty)
+            Text("属性").tag(2).disabled(model.hasNativeEdits)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
-          if model.pane == 1, let history = display.file.history, !history.isEmpty {
+          if model.pane == 3 {
+            NativeParameterEditor(model:model)
+          } else if model.pane == 1, let history = display.file.history, !history.isEmpty {
             SWFeatureList(model:model, history:history)
           } else if model.pane == 1 {
-            SWRecords(file:display.file,assembly:isAssembly)
+            SWRecords(file:display.file,assembly:isAssembly, onEdit:{ model.selectParameter($0) })
           } else if model.pane == 2 {
             properties(display)
           } else if let tree = display.file.structure, !tree.isEmpty {

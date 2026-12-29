@@ -123,7 +123,7 @@ final class DocumentBook:ObservableObject {
 extension Studio {
     var saveExtension:String{native?.source.pathExtension.uppercased() ?? doc.nativeExtension}
     var working:Bool{busy || native?.busy==true}
-    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false}
+    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false || native?.hasNativeEdits==true}
     var tabTitle:String {
         let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
         return name+(drawingFile==nil ? "":" · 工程图")+(unsaved ? " *":"")

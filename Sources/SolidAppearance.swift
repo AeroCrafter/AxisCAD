@@ -93,6 +93,7 @@ enum SWLook {
 struct SWRecords: View {
   let file: NativeSWFile
   let assembly: Bool
+  var onEdit: ((String) -> Void)? = nil
   let labels = [
     "coincident": "重合", "concentric": "同心", "parallel": "平行", "perpendicular": "垂直",
     "tangent": "相切", "distance": "距离", "angle": "角度", "sketch": "草图", "lock": "锁定",
@@ -107,14 +108,18 @@ struct SWRecords: View {
       } else {
         Text(assembly ? "原装配配合 · \(rows.count)" : "原文件特征与尺寸").font(.headline).padding(
           .horizontal, 14)
-        Text(assembly ? "已保存的配合记录，只读" : "原始特征只读，实体副本可改面").font(.caption).foregroundStyle(.secondary)
+        Text(assembly ? "点选重合或同心，检查可用的轴向配合" : "点选草图，检查可编辑的原生尺寸").font(.caption).foregroundStyle(.secondary)
           .padding(.horizontal, 14)
         List(rows.indices, id: \.self) { i in
           let r = rows[i]
           if r.count >= 3 {
             VStack(alignment: .leading, spacing: 4) {
               HStack {
-                Text(r[0]).lineLimit(1).fontWeight(.medium)
+                if let onEdit, ["sketch","coincident","concentric"].contains(r[1]) {
+                  Button(r[0]) { onEdit(r[0]) }.buttonStyle(.link).lineLimit(1)
+                } else {
+                  Text(r[0]).lineLimit(1).fontWeight(.medium)
+                }
                 Spacer()
                 Text(labels[r[1]] ?? r[1]).foregroundStyle(.secondary)
               }
