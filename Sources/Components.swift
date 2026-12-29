@@ -40,14 +40,19 @@ extension Project {
     // Rebuild in an independent kernel. A missing reference or invalid source cannot
     // replace the active assembly. Embed only the active configuration's visible bodies.
     static func snapshot(_ file:URL,in temp:URL)throws->Data {
-        var source=try readProject(file)
+        var source:Project
+        if NativeSWEngine.formats.contains(file.pathExtension.lowercased()) {
+            source=try MacSolidWorks.restore(file)
+        } else {
+            source=try readProject(file)
+        }
         let folder=temp.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
         defer{try? FileManager.default.removeItem(at:folder)}
         let kernel=AxisKernel()
         let result=kernel.request(try source.buildRequest(in:folder))
         if let why=result["error"] as? String {throw StatusError(why)}
-        let sketches=Set(source.features.filter{$0.kind=="sketch" || $0.kind=="reference"}.map(\.id))
+        let sketches=Set(source.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
         let ids=(result["bodies"] as? [Dict] ?? []).compactMap{$0["key"] as? String}
             .filter{!source.hidden.contains($0) && !sketches.contains($0)}
         guard !ids.isEmpty else{throw StatusError("插入的工程没有可见零件。")}
@@ -73,10 +78,29 @@ extension Studio {
                 next.assembly=true
                 for (index,file) in files.enumerated() {
                     let ext=file.pathExtension.lowercased()
-                    guard Self.formats.contains(ext) else{throw StatusError("请选择 STEP、IGES、BREP 或 AxisCAD 工程。")}
+                    let native=NativeSWEngine.formats.contains(ext)
+                    guard native || Self.formats.contains(ext) else{throw StatusError("请选择 SLDPRT、SLDASM、STEP、IGES、BREP 或 AxisCAD 工程。")}
                     var part=Feature("import",file.deletingPathExtension().lastPathComponent,["component":1])
-                    part.asset=part.id+"."+(ext=="axis" ? "brep":ext)
-                    next.assets[part.asset] = try ext=="axis" ? Project.snapshot(file,in:temp) : Data(contentsOf:file)
+                    let kind:String, data:Data
+                    if native || ext=="axis" {
+                        do {
+                            data=try Project.snapshot(file,in:temp)
+                            kind="brep"
+                        } catch {
+                            // Legacy models without embedded history still use the paired STEP.
+                            guard native else{throw error}
+                            guard let exchange=NativeDocument.exchangeFile(file) else{
+                                throw StatusError("无法插入 "+file.lastPathComponent+"。"+error.localizedDescription+" 可打开原件查看，或提供同名 STEP。")
+                            }
+                            data=try Data(contentsOf:exchange)
+                            kind=exchange.pathExtension.lowercased()
+                        }
+                    }else{
+                        data=try Data(contentsOf:file)
+                        kind=ext
+                    }
+                    part.asset=part.id+"."+kind
+                    next.assets[part.asset]=data
                     if groundFirst && index==0 { next.fixed=[part.id:[]] }
                     next.insertFeature(part)
                 }

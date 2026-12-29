@@ -309,9 +309,10 @@ func smoke(_ s:Studio,folder:String){
                 precondition(result["verified"] as? Int==4)
                 s.solo=keys[0];precondition(s.showing.count==1 && s.doc.nativeExtension=="SLDASM")
                 s.solo="";s.save()
-                precondition(s.panel=="send" && s.url==assembly)
+                precondition((s.panel=="send" || s.savePanel != nil) && s.url==assembly)
             case -6:
                 if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("save-sheet.png"))}
+                s.savePanel?.cancel(nil)
                 s.panel=""
                 let job=s.temp.appendingPathComponent("offline")
                 try! FileManager.default.createDirectory(at:job,withIntermediateDirectories:false)

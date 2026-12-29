@@ -195,7 +195,10 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     },verify:{abs(volume()-stockVolume)<0.001})
     add("mate",pair,"检查面对面配合重建",run:{s.focus=face("slider",0);s.second=face();s.trigger("mate");s.apply()},verify:{s.doc.features.last?.kind=="mate"})
     add("measure",pair,"计算两处间距",run:{s.focus=face("slider",0);s.second=face();s.trigger("measure")},verify:{!s.measure.isEmpty})
-    add("group",Project.closedLoop(),"检查原生保存面板入口",run:{s.trigger("group")},verify:{s.panel=="send"})
+    add("group",Project.closedLoop(),"检查原生保存面板入口",run:{s.trigger("group")},verify:{
+        if let panel=s.savePanel{panel.cancel(nil);return true}
+        return s.panel=="send"
+    })
     for id in ["step","assembly","iges","stl","brep","flatDXF","bom"] {
         let ext=["assembly":"step","flatDXF":"dxf","bom":"csv"][id] ?? id
         let dest=dir.appendingPathComponent(id+"."+ext)

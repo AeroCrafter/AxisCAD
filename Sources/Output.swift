@@ -123,7 +123,7 @@ extension Studio {
         if omitted>0 && !NSAlert.ask("此展开图会省略 \(omitted) 处后续加工","仅保留基本折弯轮廓、折线和可映射的底面通孔。请核对开料图。","导出参考图"){return}
         do{try dxf(contour,bends).write(to:dest,atomically:true,encoding:.utf8);show("展开图已保存 · BEND 图层不可切穿")}catch{notice(error.localizedDescription)}
     }
-    func export(_ kind:String){
+    func export(_ kind:String,to destination:URL?=nil){
         let ps=showing
         guard !ps.isEmpty else{notice("没有可见几何");return}
         if kind=="bom" {
@@ -137,10 +137,9 @@ extension Studio {
             return
         }
         if kind=="drawing"{projectViews(wholeModel:false);return}
-        if kind=="group"{saveSolidWorks(configure:false);return}
         let keys=ps.map{$0.id}
         let ext=kind=="assembly" ? "step":kind
-        guard let dest=exportURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}
+        guard let dest=destination ?? exportURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}
         let tempFile=temp.appendingPathComponent(UUID().uuidString+"."+ext)
         run(["action":"export","keys":keys,"format":kind,"name":basename,"file":tempFile.path],"写入可见几何并检查文件…"){[self] r in
             do{

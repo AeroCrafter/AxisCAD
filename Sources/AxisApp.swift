@@ -86,6 +86,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         if !pending.isEmpty{book.open(pending);pending=[];return}
         #if AXIS_TEST
         if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
+            if ProcessInfo.processInfo.environment["AXIS_SAVE_DIALOG_TEST"]=="1"{saveDialogSmoke(book,folder:folder);return}
             if ProcessInfo.processInfo.environment["AXIS_TABS_TEST"] != nil{tabsSmoke(book,folder:folder);return}
             // The legacy regression driver deliberately reuses a single Studio.
             studio.book=nil

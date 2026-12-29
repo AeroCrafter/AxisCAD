@@ -13,6 +13,7 @@ final class Studio:ObservableObject {
     var auditDestination:URL?
     #endif
     var afterSheet:(()->Void)?
+    weak var savePanel:NSSavePanel?
     let tabID=UUID()
     weak var book:DocumentBook?
     var openedFrom:URL?
@@ -215,23 +216,32 @@ final class Studio:ObservableObject {
         if r == .alertFirstButtonReturn {archive();return !dirty}
         return r == .alertThirdButtonReturn
     }
-    private func remember(_ file:URL){
+    func remember(_ file:URL){
         #if !AXIS_TEST
         RecentModels.remember(file);NSDocumentController.shared.noteNewRecentDocumentURL(file);cachePreview(file)
         #endif
     }
     func save(asCopy:Bool=false){
         if let native{native.save();return}
-        guard !busy,!atStart,chooser==nil,panel.isEmpty else{return}
+        if let savePanel{savePanel.makeKeyAndOrderFront(nil);return}
+        guard !atStart,chooser==nil,panel.isEmpty else{return}
+        guard !busy else{saveProblem("模型仍在处理，请完成后再保存。");return}
         if drawingFile != nil{saveDrawing();return}
-        if hasCommand{notice("先应用或取消当前特征。");return}
-        saveSolidWorks(configure:asCopy)
+        if hasCommand{
+            saveProblem(sketching ? "请先退出草图。保存为零件前，请用拉伸或旋转等操作生成实体。" : "请先确认或取消当前特征，再保存模型。")
+            return
+        }
+        guard !showing.isEmpty else{
+            let reason=parts.isEmpty ? "当前没有实体。请先拉伸草图或插入零件，也可以先保存工程。" : "所有实体都已隐藏。请先显示要保存的实体。"
+            saveProblem(reason,offerProject:true);return
+        }
+        saveSolidWorks(asCopy:asCopy)
     }
-    func archive(asCopy:Bool=false){
+    func archive(asCopy:Bool=false,to destination:URL?=nil){
         guard !busy else{return}
         if draft != nil{notice("先应用或取消当前特征。");return}
-        var f=url
-        if asCopy||f==nil{
+        var f=destination ?? url
+        if destination==nil && (asCopy || f==nil){
             let s=NSSavePanel();s.nameFieldStringValue=basename+".axis";s.allowedContentTypes=[UTType(filenameExtension:"axis") ?? .data]
             guard s.runModal() == .OK else{return};f=s.url
         }
@@ -258,7 +268,7 @@ final class Studio:ObservableObject {
             p.allowedContentTypes=types.compactMap{UTType(filenameExtension:$0)}
             guard p.runModal() == .OK else{return};files=p.urls
         }
-        if append || forDrawing{
+        if forDrawing && !append{
             var resolved=[URL]()
             for file in files{
                 if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
@@ -382,6 +392,7 @@ final class Studio:ObservableObject {
         dirty=true;viewID+=1
     }
     func trigger(_ k:String){
+        if k=="group"{save();return}
         guard modeling,!busy else{return}
         rollSelected=false
         if trimming {
@@ -468,7 +479,7 @@ final class Studio:ObservableObject {
             guard let f=doc.activeFeatures.last(where:{["strip","sheet"].contains($0.kind) && !$0.skip && (focus==nil || focus?.id==$0.id)}) else{notice("请先插入折弯板。");return}
             if k=="flatDXF"{flatExport(f);return}
             var q=f;q.p["flat"]=(q.p["flat"]==1 ? 0:1);draft=q;editing=q.id;apply();return
-        case "drawing","step","assembly","stl","iges","brep","group","bom":export(k);return
+        case "drawing","step","assembly","stl","iges","brep","bom":export(k);return
         default:break
         }
         let selected=focus?.id ?? (parts.count==1 ? parts[0].id:"")

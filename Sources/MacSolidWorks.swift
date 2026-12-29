@@ -1,5 +1,4 @@
 import Cocoa
-import UniformTypeIdentifiers
 
 enum MacSolidWorks {
     static var samples:URL {
@@ -75,13 +74,8 @@ enum MacSolidWorks {
 }
 
 extension Studio {
-    func chooseLocal2025() {
+    func chooseLocal2025(asCopy:Bool=false) {
         let assembly=doc.assembly==true
-        let save=NSSavePanel()
-        save.prompt="保存"
-        save.nameFieldStringValue=basename+(assembly ? "":".SLDPRT")
-        save.canCreateDirectories=true
-        if !assembly,let type=UTType(filenameExtension:"sldprt"){save.allowedContentTypes=[type]}
         let allVisible=showing.count==parts.count
         let history=NSButton(checkboxWithTitle:"内嵌 AxisCAD 设计历史、配合和配置",target:nil,action:nil)
         history.state=allVisible ? .on:.off
@@ -91,19 +85,16 @@ extension Studio {
         facets.state = .off
         let mateMacro=NSButton(checkboxWithTitle:"附带 SOLIDWORKS 配合重建宏（手动运行，未实测）",target:nil,action:nil)
         mateMacro.state = .off
-        let canReplay=assembly && allVisible && doc.features.contains(where:{$0.kind=="mate" && !$0.skip})
+        let canReplay=assembly && allVisible && doc.activeFeatures.contains(where:{$0.kind=="mate" && !$0.skip})
         let options=NSStackView(views:canReplay ? [history,facets,mateMacro]:[history,facets])
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing=6
-        options.frame=NSRect(x:0,y:0,width:405,height:canReplay ? 86:57)
-        save.accessoryView=options
-        save.isExtensionHidden=false
-        save.message=assembly
-            ? "Mac 本机直写 · 实验版。将装配体和引用零件放在同一目录。原厂软件中的位置、特征和配合仍需复核。"
-            : "Mac 本机直写 · 实验版。复杂零件以导入实体写入。完整建模历史仅可在 AxisCAD 恢复。"
-        guard save.runModal() == .OK,let dest=save.url else{return}
-        writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,replay:mateMacro.state == .on)
+        let suggested=basename+(asCopy && (url != nil || openedFrom != nil) ? " 副本":"")
+        let dialog=ModelSaveDialog(assembly:assembly,name:suggested,options:options)
+        dialog.present(in:self){[self] dest in
+            writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,replay:mateMacro.state == .on)
+        }
     }
 
     func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,replay:Bool=false,completion:((Result<URL,Error>)->Void)?=nil) {
@@ -116,7 +107,7 @@ extension Studio {
         let model=includeHistory && keys.count==parts.count ? doc:nil
         var links=[Dict]()
         if replay && assembly {
-            links=doc.features.filter{$0.kind=="mate" && !$0.skip}.map{
+            links=doc.activeFeatures.filter{$0.kind=="mate" && !$0.skip}.map{
                 ["target":$0.target,"other":$0.other,"p":$0.p]
             }
         }
@@ -137,13 +128,22 @@ extension Studio {
                 DispatchQueue.main.async {
                     self.busy=false
                     self.show("Mac 已保存 "+url.lastPathComponent+(approximate ? " · 包含近似曲面，请复核":" · 实验版，请复核"))
-                    if let completion{completion(.success(url))}else{NSWorkspace.shared.activateFileViewerSelecting([url])}
+                    if let completion{completion(.success(url));return}
+                    self.remember(url)
+                    if model != nil && self.url==nil && self.openedFrom==nil && self.doc==model {
+                        self.name=url.deletingPathExtension().lastPathComponent
+                        self.dirty=false
+                    }
+                    #if AXIS_TEST
+                    if self.auditDestination != nil{return}
+                    #endif
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }catch{
                 let message="."+ext+" 未保存 · "+error.localizedDescription
                 DispatchQueue.main.async {
                     self.busy=false
-                    if let completion{completion(.failure(StatusError(message)))}else{self.notice(message)}
+                    if let completion{completion(.failure(StatusError(message)))}else{self.saveProblem(message)}
                 }
             }
         }

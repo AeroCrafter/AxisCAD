@@ -118,12 +118,11 @@ extension Studio {
         guard let writer else{return false}
         return (try? NativeRequest.endpoint(writer.root)) == writer.host
     }
-    func saveSolidWorks(configure:Bool) {
-        guard modeling,!busy,!hasCommand,waiting==nil else {notice("请先完成当前操作或等待上一次写入。");return}
-        guard !showing.isEmpty else {notice("请先建立或显示要导出的零件。");return}
+    func saveSolidWorks(asCopy:Bool) {
+        guard waiting==nil else {saveProblem("正在等待上一次 SOLIDWORKS 写入，请稍后再试。");return}
         if !writerConnected { writer=nil }
-        if !configure && MacSolidWorks.available && showing.count==1 && parts.count==showing.count {
-            chooseLocal2025()
+        if MacSolidWorks.available && (doc.assembly==true || showing.count==1) && parts.count==showing.count {
+            chooseLocal2025(asCopy:asCopy)
         } else {
             panel="send"
         }
