@@ -87,8 +87,9 @@ M 测量距离。预选两个实体可检查这对的干涉，不预选时检查
 
 建模工作区
 ⌘S 或 Ctrl+S 按文档类型保存。零件对应 .SLDPRT，装配体对应 .SLDASM 和同目录下的全部零件。只写可见实体，装配体即使只显示一件也保留装配格式。请使用新名称，已有目标不会被覆盖。
-原生输出需要授权 Windows SOLIDWORKS 2024 或 2025。打开后关闭所有文档，启动 AxisSW24Host，选择专用空共享目录。在 Mac 点「连接写入端」并选同一目录。没有共享目录时选「准备转换包」，将整个文件夹带到 Windows 拖到 AxisSW24Host.exe 上确认。请只使用自己生成的转换包。
-生成的原生零件为导入实体，装配体为固定位置组件。Mac 端已检查协议，Windows 实机转换仍需验收。详见 https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge
+Mac 本机直写为 2025 SP5 实验功能。支持从 XY 基准面向上拉伸的轴对齐长方体、原点 Z 轴圆柱与同轴圆管，装配体支持 1 至 2 个这样的平移组件。保存当前几何及位置，配合、材质和编辑历史不会迁移。原厂软件的打开与重建仍待验证，请保留源工程。
+首次使用可在「另存为」选择本机的 SOLIDWORKS 2025 SP5 样件文件夹 samples/tutorial。选择过的样件不再重复导入。导出时无须 Windows、网络或转换服务。详细限制见 https://github.com/AeroCrafter/AxisCAD/blob/main/Docs/Mac-Save.md
+复杂模型可在「另存为 → 其他导出方式」选择 STEP，或使用可选的 Windows 写入端与转换包。设置见 https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge
 纯 Mac 可以在「输出」选择 STEP、装配 STEP、IGES、BREP 或 STL。要保留所有参数、外观和草图，请单独选择「文件 → 存储可编辑工程副本…」写入 .axis。
 
 五    二维流场

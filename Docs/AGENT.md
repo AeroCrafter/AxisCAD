@@ -59,7 +59,7 @@ END
 | `edit` | 用 feature、dimension、value 修改 inspect 中 editable 列出的尺寸。关联轮廓要编辑驱动草图。 |
 | `measure` | 计算体积、面积和体积中心。未指定 target 时统计全部可见实体，重叠体积重复计入。 |
 | `undo` / `redo` | 逐步撤销和重做连续的 Agent 建模操作。手动编辑后，Agent 无法再撤销之前的步骤。手动 ⌘Z 沿用应用原有历史。 |
-| `export` | 只填 name 时，默认按文档类型请求 .SLDPRT 或 .SLDASM。写入端不可用时明确返回错误。format 可指定 package 生成待转换包，也可指定 axis、step、stl、iges、brep。name 只填文件名，不含路径。保存到“下载/AxisCAD”，同名拒绝覆盖。.axis 副本含可编辑工程和所有配置，几何导出仅含可见实体。 |
+| `export` | 只填 name 时，默认按文档类型请求 .SLDPRT 或 .SLDASM。[Mac 本机直写](Mac-Save.md) 需要 2025 SP5 样件，支持单个长方体、Z 向圆柱或圆管及其一至两件装配。超出范围返回错误。format 可指定 package 生成待转换包，也可指定 axis、step、stl、iges、brep。name 只填文件名，不含路径。保存到“下载/AxisCAD”，同名拒绝覆盖。.axis 副本含可编辑工程和所有配置，几何导出仅含可见实体。 |
 
 ## 边界与并发
 

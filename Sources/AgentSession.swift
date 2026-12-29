@@ -203,18 +203,17 @@ final class AgentSession:ObservableObject {
             let ext=s.doc.nativeExtension
             let offline=format=="package"
             guard offline || format==ext.lowercased() else{throw StatusError("当前文档的默认格式是 ."+ext)}
-            guard offline || s.writerConnected else{
-                throw StatusError("未连接 SOLIDWORKS 写入端，无法生成 ."+ext+"。在应用中连接写入端，或明确指定 package 准备离线转换包。")
-            }
             let destination=offline ? file:folder.appendingPathComponent(ext=="SLDASM" ? name:name+"."+ext)
             guard !fm.fileExists(atPath:destination.path) else{throw StatusError("已存在同名文件，请更换名称。")}
             steps[0].detail=offline ? file.lastPathComponent:name+"."+ext
-            s.writeNative(to:destination,offline:offline){result in
+            let finished: (Result<URL,Error>)->Void = { result in
                 switch result {
                 case .success(let url):success(["path":url.path,"format":format,"conversionPending":offline])
                 case .failure(let error):failure(error.localizedDescription)
                 }
             }
+            if offline { s.writeNative(to:destination,offline:true,completion:finished) }
+            else { s.writeLocal2025(to:destination,completion:finished) }
             return
         }
         let temp=s.temp.appendingPathComponent(UUID().uuidString+"."+format)

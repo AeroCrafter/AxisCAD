@@ -1,0 +1,763 @@
+"""Local, experimental SOLIDWORKS 2025 SP5 writer for known extrusion topologies.
+
+No vendor documents are bundled. Each layout is tied to the fingerprint of
+a document in the user's own tutorial set. Unknown layouts are never patched.
+Dimensions from the kernel are in mm. SW streams use metres.
+"""
+
+import hashlib
+import itertools
+import json
+import math
+import re
+import struct
+import sys
+import zlib
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
+
+sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
+from sldprt.assembly import read_assembly, read_directory
+from sldprt.blocks import read_blocks
+from sldprt.savedmesh import iter_tables, mesh_from_tables, read_saved_mesh
+from swformat.chunks.toc import _find_toc_record
+from swformat.io.reader import read_document_bytes
+from swformat.io.writer import SpanPreserveError, serialize_with_toc
+
+SAMPLES = {
+    "box": ("testpart100.sldprt", "e6e12fce24a761ab5316241e9d662cf1bc24f5b639bf37c2d5df6cc9a31389b4"),
+    "cylinder": ("part1.sldprt", "bd651b2c3cfab69c928d1501e8200f93648ec092ec3def22c2f9365abb321634"),
+    "tube": ("shaft washer.sldprt", "ff1742c18831dae1ab8cb98e0ccf9130f80a6ae5d4ac88050551ab6a5ae3a4a8"),
+    1: ("top_assy.sldasm", "efbc6dc7dbc9b1668470bfc79e9535f09fb69ff3ac721eb44e6b786aa6d9a2c1"),
+    2: ("assem20.sldasm", "fb8cc5931151bbcfd4e307d9c081efe8ae2148fbc22f3967550314c47109e943"),
+}
+CONFIG = "Contents/Config-0"
+BODY = CONFIG + "-Partition"
+FEATURES = CONFIG + "-ResolvedFeatures"
+LW = CONFIG + "-LWDATA"
+DISPLAY = "Contents/DisplayLists"
+TREE = "swXmlContents/COMPINSTANCETREE"
+MANAGER = "SwDocContentMgr/SwDocContentMgrInfo"
+DIR = "FaceTessellations/Directory"
+
+
+def require(condition, message="2025 文件结构检查失败，未保存。"):
+    if not condition:
+        raise ValueError(message)
+
+
+def sample(folder, kind):
+    name, digest = SAMPLES[kind]
+    file = folder / name
+    require(
+        file.is_file() and not file.is_symlink() and file.stat().st_size < 200000,
+        f"缺少本机 2025 SP5 样件 {name}。",
+    )
+    data = file.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == digest, f"{name} 与已校验的 2025 SP5 版不符。")
+    doc = read_document_bytes(data)
+    return doc, {k: bytearray(v) for k, v in doc.streams().items()}
+
+
+def serialize(doc, streams):
+    originals = doc.streams()
+    for chunk in doc.chunks:
+        if streams[chunk.name] != originals[chunk.name]:
+            chunk.modified_payload = bytes(streams[chunk.name])
+    try:
+        data = serialize_with_toc(doc, level=9)
+    except SpanPreserveError as e:
+        # Assembly directories have additional offset invariants. Do not
+        # append or shift records to force a write into an undersized slot.
+        raise ValueError("新数据超出 2025 模板的原有记录空间，未写出文件。") from e
+    # The property-oriented writer keeps the original CRC. A CAD reader
+    # that follows the directory validates both copies against inflated data.
+    raw = bytearray(data)
+    for chunk in doc.chunks:
+        if chunk.modified_payload is None:
+            continue
+        record = _find_toc_record(data, doc, data[7], chunk.name)
+        require(record is not None)
+        checksum = zlib.crc32(chunk.modified_payload)
+        for offset in (chunk.offset + 14, record + 14):
+            require(struct.unpack_from("<I", raw, offset)[0] == zlib.crc32(originals[chunk.name]))
+            struct.pack_into("<I", raw, offset, checksum)
+    data = bytes(raw)
+    back = read_document_bytes(data)
+    readback = back.streams()
+    require(readback == streams, "2025 文件回读数据不一致。")
+    for chunk in back.chunks:
+        record = _find_toc_record(data, back, data[7], chunk.name)
+        require(record is not None)
+        for offset in (chunk.offset + 14, record + 14):
+            require(
+                struct.unpack_from("<III", data, offset)
+                == (zlib.crc32(readback[chunk.name]), chunk.csz, len(readback[chunk.name])),
+                "2025 文件目录校验失败。",
+            )
+    require(
+        [(c.name, c.offset, c.csz) for c in doc.chunks] == [(c.name, c.offset, c.csz) for c in back.chunks],
+        "2025 文件目录位置改变。",
+    )
+    return data, readback
+
+
+def put(buf, pos, *values, endian="<"):
+    struct.pack_into(endian + str(len(values)) + "d", buf, pos, *values)
+
+
+def doubles(buf, pos, n, endian="<"):
+    return struct.unpack_from(endian + str(n) + "d", buf, pos)
+
+
+def bounds(low, high):
+    return (
+        tuple((a + b) / 2 for a, b in zip(low, high)) + tuple(high) + tuple(low) + (math.dist(low, high) / 2,)
+    )
+
+
+def replace_box(buf, old, new):
+    src = struct.pack("<10d", *old)
+    require(src in buf)
+    buf[:] = buf.replace(src, struct.pack("<10d", *new))
+
+
+def model_bounds(s, box):
+    old = doubles(s[LW], 4, 10)
+    for key in ["Header2", CONFIG + "-ModelHeader", LW, CONFIG, DISPLAY]:
+        replace_box(s[key], old, box)
+    return old
+
+
+def ref_planes(s, kind, box):
+    # Construction planes extend 5 percent beyond the extrusion each side.
+    center, size = box[:3], [(a - b) * 0.55 for a, b in zip(box[3:6], box[6:9])]
+    planes = [(0, 1), (0, 2), (2, 1)]
+    for p, (u, v) in enumerate(planes):
+        lo, hi = [0.0] * 3, [0.0] * 3
+        for j in (u, v):
+            lo[j], hi[j] = center[j] - size[j], center[j] + size[j]
+        if kind == "tube":
+            continue
+        put(s[LW], (341, 735, 1133)[p], *bounds(lo, hi))
+        point, extent, origin = (
+            [(3262, 3409, 3456), (3781, 3975, 4022), (4351, 4545, 4592)]
+            if kind == "box"
+            else [(3533, 3680, 3727), (4052, 4246, 4293), (4622, 4816, 4863)]
+        )[p]
+        corner = [[lo[0], hi[1], 0.0], [lo[0], 0.0, lo[2]], [0.0, hi[1], hi[2]]][p]
+        put(s[FEATURES], point, *corner)
+        put(s[FEATURES], extent, size[u], -size[u], size[v], -size[v])
+        put(s[FEATURES], origin, *bounds(lo, hi)[:3])
+
+
+def read_partition(data):
+    length, tag, size, count = struct.unpack_from("<I16sII", data)
+    require(length == count + 32 and data[length - 4 : length + 4] == bytes(8))
+    primary = zlib.decompress(data[28 : 28 + count])
+    require(len(primary) == size and primary.startswith(b"PS") and b"(partition)" in primary[:96])
+    return bytearray(primary), tag, data[length:]
+
+
+def partition(xt, tag, rest):
+    raw = zlib.compress(xt, 9)
+    return struct.pack("<I16sII", len(raw) + 32, tag, len(xt), len(raw)) + raw + bytes(4) + rest
+
+
+# In the SP5 box partition: 12 line origins, 8 point records and 6 planes.
+# Local coordinates are selected from the high/low corners per axis.
+VERTICES = (1904, 2112, 2152, 2192, 2260, 2328, 2549, 2589)
+BOX_POINTS = (
+    1747,
+    1839,
+    *VERTICES,
+    2993,
+    3060,
+    3127,
+    3194,
+    3293,
+    3392,
+    3491,
+    3590,
+    3689,
+    3788,
+    4188,
+    4472,
+    4563,
+    4654,
+)
+
+
+def box_body(xt, features, old, box):
+    for pos in BOX_POINTS:
+        new = []
+        for i, value in enumerate(doubles(xt, pos, 3, ">")):
+            j = i + 3 if value == old[i + 3] else i + 6
+            require(abs(value - old[j]) < 1.0e-12)
+            new.append(box[j])
+        put(xt, pos, *new, endian=">")
+    put(xt, 4930, box[5], endian=">")
+    x, y, z = box[3:6]
+    a, b, _ = box[6:9]
+    for pos, px, py in [(6294, a, y), (6472, x, b), (6634, a, b), (6796, x, y)]:
+        put(features, pos, px, py)
+    for pos in [9160, 9386]:
+        put(features, pos, *box[:3], box[9] * 2)
+    for pos in [10371, 10443, 10931, 10955]:
+        put(features, pos, z)
+    for pos in [10403, 10427]:
+        put(features, pos, x, b)
+    for pos in [10769, 10793]:
+        put(features, pos, -z)
+    offset = (x - a) * 0.1
+    put(features, 10013, x + offset, b + 0.0001, z / 2)
+    put(features, 10600, -x)
+    put(features, 10616, -b)
+    put(features, 10689, offset)
+
+
+def round_body(xt, features, box):
+    r, h = box[3], box[5]
+    for offset in [1763, 2105, 3081]:
+        put(xt, offset, h, endian=">")
+    for offset in [1795, 1919, 2161]:
+        put(xt, offset, r, endian=">")
+    # The circle is defined by its centre and a sketch point on its rim.
+    a, b = doubles(features, 6709, 2)
+    factor = r / math.hypot(a, b)
+    put(features, 6709, factor * a, factor * b)
+    for pos in [9010, 9224]:
+        put(features, pos, h / 2, box[9] * 2)
+    for pos in [10193, 10265, 10753, 10777]:
+        put(features, pos, h)
+    for pos in [10225, 10249]:
+        put(features, pos, r)
+    put(features, 10422, -r)
+    put(features, 10511, r / 5)
+    for pos in [10591, 10615]:
+        put(features, pos, -h)
+
+
+def display_faces(d, kind, old, box, inner):
+    # Retain strip order, connectivity, face IDs and normals. Cylinder and
+    # ring scaling is radial, so the existing unit normals remain valid.
+    tables = list(iter_tables(bytes(d)))
+    require(len(tables) == {"box": 6, "cylinder": 3, "tube": 4}[kind])
+    for t in tables:
+        start, count = t.descriptors[1]
+
+        def remap(pt):
+            if kind == "box":
+                return tuple(box[j + 3] if abs(pt[j] - old[j + 3]) < 1.0e-6 else box[j + 6] for j in range(3))
+            x, y, z = pt
+            radial = math.hypot(x, y)
+            if radial < 1.0e-10:
+                return (0.0, 0.0, box[5] if z > old[5] / 2 else 0.0)
+            radius = inner if inner and abs(radial - 0.0024) < 1.0e-7 else box[3]
+            return (x * radius / radial, y * radius / radial, box[5] if z > old[5] / 2 else 0.0)
+
+        for j in range(count):
+            at = start + j * 12
+            point = struct.unpack_from("<3f", d, at)
+            struct.pack_into("<3f", d, at, *remap(point))
+        if kind == "box":
+            lo, hi = list(box[6:9]), list(box[3:6])
+            fixed = doubles(d, t.end + 12, 10)
+            for i in range(3):
+                if fixed[3 + i] == fixed[6 + i]:
+                    hi[i] = lo[i] = box[i + 3] if fixed[i] == old[i + 3] else box[i + 6]
+            put(d, t.end + 12, *bounds(lo, hi))
+        else:
+            face = doubles(d, t.end + 12, 10)
+            r = inner if inner and abs(face[3] - 0.0024) < 1.0e-7 else box[3]
+            put(
+                d,
+                t.end + 12,
+                *bounds((-r, -r, box[5] if face[8] > 0 else 0.0), (r, r, box[5] if face[5] > 0 else 0.0)),
+            )
+    # Matching edge coordinates are doubles widened from single precision.
+    values = {}
+    for i in (3, 4, 5, 6, 7):
+        if old[i]:
+            values[old[i]] = box[i]
+            values[struct.unpack("<f", struct.pack("<f", old[i]))[0]] = struct.unpack(
+                "<f", struct.pack("<f", box[i])
+            )[0]
+    if inner:
+        values.update({0.0024: inner, -0.0024: -inner})
+    subs = {struct.pack("<d", x): struct.pack("<d", y) for x, y in values.items()}
+    pattern = re.compile(b"|".join(map(re.escape, subs)))
+    for i, t in enumerate(tables):
+        a = t.end + 92
+        b = tables[i + 1].start - 40 if i + 1 < len(tables) else min(len(d), a + 520)
+        d[a:b] = pattern.sub(lambda m: subs[m.group()], d[a:b])
+
+
+def tube_body(xt, f, box, inner, rest):
+    r, h = box[3], box[5]
+    for pos in (1899, 2241, 2471, 2803, 2918):
+        put(xt, pos, h, endian=">")
+    for pos in (1931, 2055, 2297):
+        put(xt, pos, r, endian=">")
+    for pos in (2396, 2527, 2950):
+        put(xt, pos, inner, endian=">")
+    for pos, radius in [(6648, r), (7264, inner)]:
+        x, y = doubles(f, pos, 2)
+        k = radius / math.hypot(x, y)
+        put(f, pos, x * k, y * k)
+    for pos in [7861, 9186, 9420, 9444]:
+        put(f, pos, 2 * inner)
+    for pos in [8149, 10741, 10975, 10999]:
+        put(f, pos, 2 * r)
+    for pos in [13242, 13314, 13632, 13656, 13802, 13826]:
+        put(f, pos, h)
+    for pos in [13274, 13298]:
+        put(f, pos, r)
+    put(f, 12907, 1.2 * r)
+    put(f, 12923, h / 2)
+    put(f, 13479, -r)
+    put(f, 13560, r / 5)
+    # This template also retains the previous partition for a rollback.
+    length, tag, size, count = struct.unpack_from("<I16sII", rest, 4)
+    delta = bytearray(zlib.decompress(rest[32 : 32 + count]))
+    require(len(delta) == size and b"(deltas)" in delta[:96])
+    for positions, value in [
+        ((1856, 2107, 2581, 3003, 3107), h),
+        ((2139, 2533, 2637), inner),
+        ((2741, 3059, 3139), r),
+    ]:
+        for pos in positions:
+            put(delta, pos, value, endian=">")
+    return rest[:4] + partition(delta, tag, rest[4 + length :])
+
+
+def local_bounds(item, assembly):
+    kind = item["kind"]
+    require(kind in ("box", "cylinder", "tube"))
+    low = tuple(v / 1000 for v in item["low"])
+    high = tuple(v / 1000 for v in item["high"])
+    require(len(low) == len(high) == 3 and all(math.isfinite(v) and abs(v) < 100 for v in low + high))
+    x, y, z = (b - a for a, b in zip(low, high))
+    require(min(x, y, z) >= 0.000009999 and max(x, y, z) <= 10.0000001)
+    inner = item["inner"] / 1000
+    require((kind == "tube" and 0 < inner < x / 2) or (kind != "tube" and inner == 0))
+    if kind != "box":
+        require(abs(x - y) < 1.0e-9)
+    origin = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
+    if not assembly:
+        require(abs(low[2]) < 1.0e-9, "单零件须从 XY 基准面向上拉伸，当前模型有 Z 偏移。")
+        if kind == "box":
+            origin = (0.0, 0.0, 0.0)
+        else:
+            require(math.hypot(*origin[:2]) < 1.0e-9, "单个圆柱或圆管须沿原点的 Z 轴拉伸。")
+    box = bounds((low[0] - origin[0], low[1] - origin[1], 0.0), (high[0] - origin[0], high[1] - origin[1], z))
+    return box, origin, inner
+
+
+def verify_part(contents, data, item, box, inner):
+    # Check the actual PS partition, then independently inflate the display
+    # records through the reader also used by the macOS document viewer.
+    xt, _, _ = read_partition(contents[BODY])
+    kind = item["kind"]
+    if kind == "box":
+        vertices = set(doubles(xt, p, 3, ">") for p in VERTICES)
+        require(vertices == set(itertools.product(*zip(box[3:6], box[6:9]))))
+        xyz = list(zip(*vertices))
+        volume = math.prod(max(row) - min(row) for row in xyz)
+    else:
+        rpos, hpos = (1795, 1763) if kind == "cylinder" else (1931, 1899)
+        r = doubles(xt, rpos, 1, ">")[0]
+        h = doubles(xt, hpos, 1, ">")[0]
+        bore = doubles(xt, 2396, 1, ">")[0] if inner else 0.0
+        require((r, h, bore) == (box[3], box[5], inner))
+        volume = math.pi * (r * r - bore * bore) * h
+    require(
+        math.isclose(volume * 1.0e9, item["volume"], rel_tol=2.0e-8, abs_tol=1.0e-10),
+        "2025 实体体积与建模内核不一致。",
+    )
+    mesh = read_saved_mesh(read_blocks(data))
+    require(mesh is not None and mesh.triangles, "零件显示数据不完整。")
+    verify_mesh(mesh, box, kind, inner)
+    return mesh
+
+
+def verify_mesh(mesh, box, kind, inner):
+    lo, hi = box[6:9], box[3:6]
+    points = [tuple(v / 1000 for v in p) for p in mesh.vertices]
+    eps = max(2.0e-8, max(map(abs, box)) * 2.0e-7)
+    require(
+        points and all(all(a - eps <= x <= b + eps for a, x, b in zip(lo, p, hi)) for p in points),
+        "显示数据超出实体范围。",
+    )
+    require(abs(min(p[2] for p in points) - lo[2]) < eps and abs(max(p[2] for p in points) - hi[2]) < eps)
+    if kind == "box":
+        require(all(any(math.dist(a, p) < eps for p in points) for a in itertools.product(*zip(lo, hi))))
+    else:
+        radii = [math.hypot(p[0] - box[0], p[1] - box[1]) for p in points]
+        require(abs(max(radii) - (hi[0] - lo[0]) / 2) < eps)
+        if inner:
+            require(abs(min(radii) - inner) < eps)
+
+
+def thumbnail(s, meshes):
+    """Render both document thumbnails from the updated world-space triangles."""
+    w, h = 256, 192
+
+    def projection(point, offset):
+        x, y, z = (a + 1000 * b for a, b in zip(point, offset))
+        return 0.8 * x + 0.6 * y, 0.36 * x - 0.48 * y - 0.8 * z, 0.48 * x - 0.64 * y + 0.6 * z
+
+    shapes = [([projection(p, v) for p in mesh.vertices], mesh.triangles) for mesh, v in meshes]
+    xx, yy, _ = zip(*(p for points, _ in shapes for p in points))
+    scale = 0.84 * min(w / (max(xx) - min(xx)), h / (max(yy) - min(yy)))
+    dx = (w - scale * (min(xx) + max(xx))) / 2
+    dy = (h - scale * (min(yy) + max(yy))) / 2
+    depth = [-math.inf] * (w * h)
+    pixels = bytearray(w * h)
+    palette = [(248, 250, 252)]
+    for base in [(169, 186, 203), (213, 158, 95)]:
+        palette.extend(tuple(min(255, int(v * (0.54 + i / 31 * 0.66))) for v in base) for i in range(32))
+    for idx, (points, triangles) in enumerate(shapes):
+        pts = [(scale * x + dx, scale * y + dy, z * scale) for x, y, z in points]
+        for i, j, k in triangles:
+            x, y, z = pts[i]
+            a, b, c = pts[j][0] - x, pts[j][1] - y, pts[j][2] - z
+            u, v, q = pts[k][0] - x, pts[k][1] - y, pts[k][2] - z
+            det = a * v - b * u
+            if abs(det) < 1.0e-10:
+                continue
+            nx, ny, nz = b * q - c * v, c * u - a * q, det
+            light = math.copysign(1, nz) * (-0.38 * nx - 0.63 * ny + 0.67 * nz) / math.hypot(nx, ny, nz)
+            tone = 1 + idx * 32 + max(0, min(31, round(10 + 21 * light)))
+            for py in range(
+                max(0, math.floor(min(y, y + b, y + v))), min(h, math.ceil(max(y, y + b, y + v)))
+            ):
+                for px in range(
+                    max(0, math.floor(min(x, x + a, x + u))), min(w, math.ceil(max(x, x + a, x + u)))
+                ):
+                    r = ((px + 0.5 - x) * v - (py + 0.5 - y) * u) / det
+                    t = (a * (py + 0.5 - y) - b * (px + 0.5 - x)) / det
+                    if r >= -1.0e-7 and t >= -1.0e-7 and r + t <= 1.0000001:
+                        at = py * w + px
+                        distance = z + c * r + q * t
+                        if distance > depth[at]:
+                            depth[at] = distance
+                            pixels[at] = tone
+    rows = [pixels[y * w : (y + 1) * w] for y in range(h)]
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    s["PreviewPNG"] = b"".join(
+        [
+            b"\x89PNG\r\n\x1a\n",
+            chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)),
+            chunk(b"PLTE", b"".join(bytes(rgb) for rgb in palette)),
+            chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows), 9)),
+            chunk(b"IEND", b""),
+        ]
+    )
+    colors = b"".join(bytes(rgb[::-1]) + b"\0" for rgb in palette)
+    dib = (
+        struct.pack("<IiiHHIIiiII", 40, w, h, 1, 8, 0, len(pixels), 0, 0, len(palette), 0)
+        + colors
+        + b"".join(reversed(rows))
+    )
+    s["Preview"] = struct.pack("<I", len(dib)) + dib
+
+
+def part(folder, item, assembly, filename):
+    kind = item["kind"]
+    doc, s = sample(folder, kind)
+    box, placement, inner = local_bounds(item, assembly)
+    old = model_bounds(s, box)
+    xt, tag, rest = read_partition(s[BODY])
+    if kind == "box":
+        box_body(xt, s[FEATURES], old, box)
+    elif kind == "cylinder":
+        round_body(xt, s[FEATURES], box)
+    else:
+        rest = tube_body(xt, s[FEATURES], box, inner, rest)
+    s[BODY] = partition(xt, tag, rest)
+    ref_planes(s, kind, box)
+    display_faces(s[DISPLAY], kind, old, box, inner)
+    name = "swXmlContents/Features"
+    root = ET.fromstring(s[name])
+    file = root.find(".//{*}swFile")
+    path = file.get("swPath")
+    title = Path(filename).stem
+    xml = s[name].decode()
+    xml = xml.replace(path, escape(filename, {'"': "&quot;"}))
+    xml = xml.replace(
+        'swReference="' + Path(path.split(chr(92))[-1]).stem + '"',
+        'swReference="' + escape(title, {'"': "&quot;"}) + '"',
+    )
+    s[name] = xml.encode()
+    label = Path(path.split(chr(92))[-1]).stem.lower()
+    for key in ("Header2", CONFIG + "-ModelHeader", FEATURES, "Contents/CMgr", MANAGER):
+        text_records(s[key], {label: title})
+    d = bytes(s[DISPLAY])
+    thumbnail(s, [(mesh_from_tables(d, list(iter_tables(d))), (0.0, 0.0, 0.0))])
+    data, back = serialize(doc, s)
+    mesh = verify_part(back, data, item, box, inner)
+    return data, box, placement, mesh, back[DISPLAY]
+
+
+def radial_face(display, t, face, box, bore):
+    # Lightweight assembly rendering uses a closed strip. The referenced
+    # SLDPRT always retains the analytic circles and cylindrical surfaces.
+    pts, normals = [], []
+    radius, height = box[3], box[5]
+    sides = 32
+
+    def xy(i):
+        a = math.tau * (i % sides) / sides
+        return round(math.cos(a), 12), round(math.sin(a), 12)
+
+    if (bore and face < 2) or (not bore and face > 0):
+        top = face == (0 if bore else 1)
+        z = height if top else 0.0
+        if bore:
+            for i in range(sides + 1):
+                x, y = xy(i if top else -i)
+                pts.extend([(bore * x, bore * y, z), (radius * x, radius * y, z)])
+        else:
+            for i in range(sides):
+                angle = (i + 1) // 2 if i % 2 else -(i // 2)
+                x, y = xy(angle if top else -angle)
+                pts.append((radius * x, radius * y, z))
+        normals = [(0.0, 0.0, 1.0 if top else -1.0)] * len(pts)
+    else:
+        inner = face == 3
+        for i in range(sides + 1):
+            x, y = xy(i)
+            r = bore if inner else radius
+            for z in (0.0, height) if inner else (height, 0.0):
+                pts.append((r * x, r * y, z))
+                normals.append((-x, -y, 0.0) if inner else (x, y, 0.0))
+
+    def vector(values):
+        return b"".join(struct.pack("<3f", *pt) for pt in values)
+
+    def descriptor(size, count, data):
+        return struct.pack("<4I", size, 100 if size == 12 else 8, 2, count) + data
+
+    n = len(pts)
+    count = 2 * n - 2
+    return b"".join(
+        [
+            struct.pack("<II", n - 2, 1),
+            display[t.start - 32 : t.start],
+            descriptor(4, 1, struct.pack("<I", n)),
+            descriptor(12, n, vector(pts)),
+            descriptor(12, n, vector(normals)),
+            descriptor(4, count, struct.pack("<I", 1) + bytes(4 * count - 4)),
+            descriptor(4, 1, struct.pack("<I", count)),
+            descriptor(1, count, bytes(count)),
+        ]
+    )
+
+
+def face_record(entry, stamp, display, box, bore):
+    faces = list(iter_tables(display))
+    out = bytearray(struct.pack("<I8sI", entry.index, bytes.fromhex(entry.id), len(faces)))
+    for face, t in enumerate(faces):
+        # Part face records include an extra UI reference after the vertex
+        # list. In an assembly that tail is replaced by a 12-byte stamp.
+        first = display.index(b"\xff\xfe\xff", t.end + 92)
+        second = display.index(b"\xff\xfe\xff", first + 4)
+        require(320 <= first - t.end <= 360 and 460 <= second - t.end <= 600)
+        if len(faces) == 6:
+            out.extend(display[t.start - 40 : t.end])
+        else:
+            out.extend(radial_face(display, t, face, box, bore))
+        out.extend(display[t.end : second - 42])
+        out.extend(stamp)
+    return out
+
+
+def text_records(data, names, assembly_file=None):
+    # SW CArchive Unicode strings. A change in spelling must also change
+    # the count of UTF-16 units, including the instance paths in the cache.
+    marker = b"\xff\xfe\xff"
+    edits = []
+    for m in re.finditer(marker, data):
+        i = m.end()
+        if i >= len(data) or not 0 < data[i] < 255:
+            continue
+        end = i + 1 + 2 * data[i]
+        try:
+            old = data[i + 1 : end].decode("utf-16le")
+        except UnicodeDecodeError:
+            continue
+        new = old
+        for src, target in names.items():
+            if old.lower().endswith(("\\" + src + ".sldprt", "\\" + src + ".sldasm")):
+                new = (
+                    assembly_file
+                    if assembly_file and old.lower().endswith(".sldasm")
+                    else target + "." + old.split(".")[-1].upper()
+                )
+                break
+            if old.lower() == src or old.lower().startswith(src + "-1") or ("@" + src) in old.lower():
+                new = re.sub(re.escape(src), lambda _: target, new, flags=re.I)
+        if new != old:
+            raw = new.encode("utf-16le")
+            require(len(raw) < 510)
+            edits.append((i, end, bytes([len(raw) // 2]) + raw))
+    for i, end, repl in reversed(edits):
+        data[i:end] = repl
+
+
+def number_list(values):
+    return " ".join(format(x, ".16g") for x in values)
+
+
+def instance_xml(data, names, parts, overall, filename):
+    root = ET.fromstring(data)
+    ET.register_namespace("", root.tag.split("}")[0][1:])
+    models = {m.get("id"): m for m in root.findall(".//{*}swModel")}
+    files = {e.get("id"): e for e in root.findall(".//{*}swFile")}
+    config = root.find(".//{*}swConfiguration")
+    owner = models[config.get("swModelRef")]
+    refs = owner.findall("{*}swReference")
+    require(len(parts) == len(refs))
+    for model, box in [(owner, overall)] + [(models[r.get("swModelRef")], p[1]) for r, p in zip(refs, parts)]:
+        label = names[model.get("swName").lower()]
+        model.set("swName", label)
+        model.set("swBoundingBox", number_list(box[6:9] + box[3:6]))
+        record = files[model.get("swFileRef")]
+        record.set("swPath", filename if model is owner else label + ".SLDPRT")
+    config.set("swReference", owner.get("swName"))
+    for r, p in zip(refs, parts):
+        model = models[r.get("swModelRef")]
+        r.set("swName", model.get("swName"))
+        r.set("swComponentName", model.get("swName"))
+        r.set("swTransform", "1 0 0 0 0 1 0 0 0 0 1 0 " + number_list(p[2]) + " 1")
+        info = ET.fromstring(read_document_bytes(p[0]).streams()["swXmlContents/Features"])
+        files[model.get("swFileRef")].set("swCreationTime", info.find(".//{*}swFile").get("swCreationTime"))
+        model.set("swLastModifiedStamp", info.find(".//{*}swModel").get("swLastModifiedStamp"))
+    return b'<?xml version="1.0" encoding="UTF-8"?>\r\n' + ET.tostring(root, encoding="utf-8")
+
+
+def assembly(folder, items, parts, filename):
+    doc, s = sample(folder, len(parts))
+    keys = ["P%05d" % (i + 1) for i in range(len(parts))]
+    if len(parts) == 2:
+        names = {"block20": keys[0], "cylinder20": keys[1], "assem20": "AxisSet"}
+        positions = [(280, 5912, 850, 7923), (1013, 8861, 1190, 10480)]
+    else:
+        names = {"electronic housing": keys[0], "top_assy": "AxisSet"}
+        positions = [(304, 6772, 992, 13884)]
+    overall = bounds(
+        [min(a) / 1000 for a in zip(*(i["low"] for i in items))],
+        [max(a) / 1000 for a in zip(*(i["high"] for i in items))],
+    )
+    model_bounds(s, overall)
+    entries = read_directory(bytes(s[DIR]))
+    require(len(entries) == len(parts))
+    key = "FaceTessellations/" + entries[0].chunk
+    records = s[key]
+    starts = [records.index(struct.pack("<I", e.index) + bytes.fromhex(e.id)) for e in entries] + [
+        len(records)
+    ]
+    updated = bytearray()
+    for i, (entry, part, loc) in enumerate(zip(entries, parts, positions)):
+        _, box, offset, _, display = part
+        config, view, mgr, other = loc
+        for stream, pos in [(CONFIG, config), (DISPLAY, view), (MANAGER, mgr)]:
+            require(doubles(s[stream], pos + 24, 1) == (1.0,))
+            put(s[stream], pos, *offset)
+        for stream, pos in [(CONFIG, config + 34), (DISPLAY, view + 33), (DISPLAY, other)]:
+            put(s[stream], pos, *box)
+        stamp = records[starts[i + 1] - 12 : starts[i + 1]]
+        updated.extend(face_record(entry, stamp, display, box, items[i]["inner"] / 1000))
+    s[key] = updated
+    s[TREE] = instance_xml(s[TREE], names, parts, overall, filename)
+    for stream in [
+        CONFIG,
+        DISPLAY,
+        MANAGER,
+        "Header2",
+        CONFIG + "-ModelHeader",
+        "Contents/CMgr",
+        DIR,
+        "ThirdPtyStore/VisualStates",
+    ]:
+        text_records(s[stream], names, filename)
+    thumbnail(s, [(p[3], p[2]) for p in parts])
+    data, back = serialize(doc, s)
+    _, components, report = read_assembly(read_blocks(data))
+    require(len(components) == len(parts) and not report.no_cached_mesh, "装配体显示记录不完整。")
+    for key, c, item, p in zip(keys, components, items, parts):
+        require(c.name == key + "-1@AxisSet" and not c.hidden)
+        require(math.dist(c.transform[12:15], p[2]) < 1.0e-10, "装配位置回读不符。")
+        expected = bounds([x / 1000 for x in item["low"]], [x / 1000 for x in item["high"]])
+        verify_mesh(c.mesh, expected, item["kind"], item["inner"] / 1000)
+        label = key + ".SLDPRT"
+        for name in ("Header2", CONFIG + "-ModelHeader", MANAGER, DISPLAY):
+            require(label.encode("utf-16le") in back[name], "装配引用回读不符。")
+    return data
+
+
+def install(folder, source):
+    # Validate all five before publishing even the first sample.
+    paths = {
+        "box": "api",
+        "cylinder": "api/AdvancedMates",
+        "tube": "assemblyvisualize",
+        1: "routing/electrical",
+        2: "api",
+    }
+    pending = {}
+    for key, (name, _) in SAMPLES.items():
+        base = source if (source / name).exists() else source / paths[key]
+        doc, _ = sample(base, key)
+        pending[name] = doc.reconstruct()
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name, data in pending.items():
+        target = folder / name
+        if target.exists():
+            require(
+                not target.is_symlink() and target.read_bytes() == data,
+                f"本机已有不同内容的 {name}，未覆盖。",
+            )
+        else:
+            with target.open("xb") as file:
+                file.write(data)
+
+
+def write(folder, dest, filename, job):
+    items = job["parts"]
+    is_set = job["assembly"]
+    require(isinstance(is_set, bool) and len(items) in ([1, 2] if is_set else [1]))
+    require(dest.is_dir() and not dest.is_symlink() and not any(dest.iterdir()))
+    require(
+        filename == Path(filename).name
+        and not re.search(r'[\x00-\x1F<>:"/\\|?*]', filename)
+        and filename.lower().endswith(".sldasm" if is_set else ".sldprt"),
+        "文件名含不兼容字符或扩展名不符。",
+    )
+    labels = ["P%05d.SLDPRT" % (i + 1) for i in range(len(items))] if is_set else [filename]
+    parts = [part(folder, item, is_set, name) for item, name in zip(items, labels)]
+    files = {name: part_info[0] for name, part_info in zip(labels, parts)}
+    if is_set:
+        files[filename] = assembly(folder, items, parts, filename)
+    for name, data in files.items():
+        with (dest / name).open("xb") as out:
+            out.write(data)
+    for name, data in files.items():
+        require((dest / name).read_bytes() == data, "落盘后校验失败。")
+
+
+if __name__ == "__main__":
+    try:
+        root = Path(sys.argv[1])
+        if sys.argv[2] == "install":
+            install(root, Path(sys.argv[3]))
+        else:
+            require(sys.argv[2] == "write")
+            write(root, Path(sys.argv[3]), sys.argv[4], json.load(sys.stdin))
+    except Exception as error:
+        sys.exit(str(error) or "2025 本机写入失败。")

@@ -63,9 +63,11 @@ static int exportChecked(const Model&m,NSArray *keys,NSString*title,NSString*des
     }
     return (int)shapes.size();
 }
+#include "NativeShapes.hpp"
 static D exchangeParts(const Model&m,D args){
     NSString*file=args[@"file"];NSArray*keys=args[@"keys"];
     bool isAssembly=[args[@"assembly"] boolValue];
+    if([args[@"local2025"] boolValue])return native2025Parts(m,keys,isAssembly);
     need(keys.count>0&&keys.count<=5000,"原生请求需要 1 至 5000 个实体组");
     NSMutableArray*counts=[NSMutableArray array];
     int n=isAssembly?int(keys.count):1;

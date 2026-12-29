@@ -115,6 +115,14 @@ def check():
     assert pad["featureCount"] == 2 and len(pad["bodies"]) == 1
     assert pad["feature"] == pad["bodies"][0]["id"]
     close_enough(call("measure")["volume"], 32000)
+    if os.environ.get("AXIS_TEST_NATIVE_2025") == "1":
+        native = call("export", name="local-solid")
+        path = Path(native["path"])
+        assert path == root / "exports/local-solid.SLDPRT"
+        assert native["conversionPending"] is False and native["format"]=="sldprt"
+        assert path.read_bytes()[4:8] == bytes([0,0,0,4])
+        assert "已存在" in call("export", name="local-solid", error=True)
+        print("PASS local 2025 native part via MCP without a writer host", flush=True)
     state = call("inspect")
     assert state["features"][1]["sketch"] == first["feature"]
     call("hole", diameter=5, x=500, error=True)

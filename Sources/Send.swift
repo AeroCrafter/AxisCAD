@@ -122,8 +122,11 @@ extension Studio {
         guard modeling,!busy,!hasCommand,waiting==nil else {notice("请先完成当前操作或等待上一次写入。");return}
         guard !showing.isEmpty else {notice("请先建立或显示要导出的零件。");return}
         if !writerConnected { writer=nil }
-        if configure || writer==nil { panel="send" }
-        else { exportSolidWorks(offline:false) }
+        if !configure && MacSolidWorks.available && showing.count <= (doc.assembly==true ? 2 : 1) && parts.count==showing.count {
+            chooseLocal2025()
+        } else {
+            panel="send"
+        }
     }
 
     func exportSolidWorks(offline: Bool) {
@@ -213,6 +216,18 @@ extension Studio {
 struct SendPanel:View {
     @ObservedObject var s:Studio
     @State private var error=""
+    @State private var localReady=MacSolidWorks.available
+    private func importSamples() {
+        let picker=NSOpenPanel()
+        picker.canChooseDirectories=true;picker.canChooseFiles=false
+        picker.message="选择 SOLIDWORKS 2025 SP5 的 samples/tutorial 文件夹。只复制通过校验的五个样件。"
+        picker.prompt="使用本机样件"
+        guard picker.runModal() == .OK,let folder=picker.url else{return}
+        do {
+            try MacSolidWorks.run(["install",folder.path])
+            localReady=MacSolidWorks.available;error=""
+        } catch { self.error=error.localizedDescription }
+    }
     private func closeAndRun(_ action:@escaping ()->Void){
         s.afterSheet=action
         s.panel=""
@@ -234,38 +249,50 @@ struct SendPanel:View {
                 Image(systemName:assembly ? "square.stack.3d.up":"cube").font(.largeTitle).foregroundStyle(.tint)
                 VStack(alignment:.leading,spacing:4){
                     Text("SOLIDWORKS "+s.documentKind.rawValue+"  ·  ."+s.doc.nativeExtension).font(.title2.bold())
-                    Text(assembly ? "固定装配体和 \(s.showing.count) 个引用零件，保存在同一文件夹。" : "将 \(s.showing.count) 个可见对象写入一个零件。").foregroundStyle(.secondary)
+                    Text(assembly ? "装配体和 \(s.showing.count) 个引用零件，保存在同一文件夹。" : "将 \(s.showing.count) 个可见对象写入一个零件。").foregroundStyle(.secondary)
                 }
             }
             if s.parts.count != s.showing.count {
                 Label("隐藏和隔离之外的 \(s.parts.count-s.showing.count) 个对象不会导出。",systemImage:"eye.slash").foregroundStyle(.orange)
             }
             Divider()
-            Text("在 Windows 中打开已授权的 SOLIDWORKS 2024 或 2025，运行 AxisSW24Host，再连接同一个共享目录。")
+            Label("在这台 Mac 上保存 · 2025 SP5 实验版",systemImage:"desktopcomputer").font(.headline)
+            Text(assembly ? "支持 1 至 2 个长方体、圆柱或圆管，保留组件位置和外部引用。配合及建模历史不会写入。":"支持单个轴对齐长方体、圆柱或圆管。从 XY 平面向上拉伸，圆形截面须以原点为中心。")
                 .fixedSize(horizontal:false,vertical:true)
-            if let writer=s.writer {
-                HStack {
-                    Label(writer.host.folder+"  ·  "+writer.root.lastPathComponent,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
-                    Spacer(); Button("断开"){s.writer=nil}
-                }
-            } else {
-                HStack{
-                    Button("连接写入端…"){connect()}
-                    Link("设置说明",destination:URL(string:"https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge")!)
-                }
+            if !localReady {
+                Button("选择本机 2025 SP5 教程样件…"){importSamples()}
             }
-            if !error.isEmpty{Text(error).foregroundStyle(.red)}
-            Text("没有共享目录时，先准备转换包，再到 Windows 完成写入。只需要交换几何时可直接保存 STEP。")
-                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if s.showing.count > (assembly ? 2:1) {
+                Text("当前显示的对象数量超出本机支持范围。可隔离要导出的对象。").foregroundStyle(.orange)
+            }
+            Text("仅用于试验。请在 SOLIDWORKS 中检查打开与重建结果。")
+                .font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup("其他导出方式") {
+                VStack(alignment:.leading,spacing:10) {
+                    Text("复杂模型可用 STEP，或连接已授权的 Windows SOLIDWORKS 2024 / 2025。")
+                        .fixedSize(horizontal:false,vertical:true)
+                    HStack{
+                        Button("导出 STEP…"){closeAndRun{s.export(assembly ? "assembly":"step")}}
+                        Button("准备转换包…"){closeAndRun{s.exportSolidWorks(offline:true)}}
+                        if s.writer != nil {
+                            Button("远程保存…"){closeAndRun{s.exportSolidWorks(offline:false)}}
+                            Button("断开"){s.writer=nil}
+                        }else{
+                            Button("连接写入端…"){connect()}
+                            Link("设置说明",destination:URL(string:"https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge")!)
+                        }
+                    }
+                }.padding(.top,8)
+            }
+            if !error.isEmpty{Text(error).foregroundStyle(.red).fixedSize(horizontal:false,vertical:true)}
             Divider()
             HStack {
-                Button("导出 STEP…"){closeAndRun{s.export(assembly ? "assembly":"step")}}
-                Button("准备转换包…"){closeAndRun{s.exportSolidWorks(offline:true)}}
                 Spacer()
                 Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
-                Button("保存 ."+s.doc.nativeExtension+"…"){closeAndRun{s.exportSolidWorks(offline:false)}}
-                    .keyboardShortcut(.defaultAction).disabled(s.writer==nil)
+                Button("本机保存 ."+s.doc.nativeExtension+"…"){closeAndRun{s.chooseLocal2025()}}
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!localReady || s.showing.count > (assembly ? 2:1))
             }
-        }.frame(width:536).padding(22)
+        }.frame(width:536).padding(22).background(Color(nsColor:.windowBackgroundColor))
     }
 }
