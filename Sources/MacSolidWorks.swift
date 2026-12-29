@@ -59,7 +59,6 @@ enum MacSolidWorks {
         guard let parts=request["parts"] as? [Dict], !parts.isEmpty else{throw StatusError("缺少源实体。")}
         var files=[name]
         if assembly {files += (1...parts.count).map{String(format:"P%05d.SLDPRT",$0)}}
-        if let links=request["links"] as? [Dict],!links.isEmpty{files.append("RestoreMates.swb")}
         guard Set(try fm.contentsOfDirectory(atPath:stage.path))==Set(files) else{throw StatusError("输出引用不完整。")}
         for file in files {
             let attributes=try stage.appendingPathComponent(file).resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
@@ -81,23 +80,23 @@ extension Studio {
         history.state=allVisible ? .on:.off
         history.isEnabled=allVisible
         history.toolTip=allVisible ? "可在 AxisCAD 中继续编辑，包含源特征和引用资产。":"只导出部分组件时，不内嵌完整模型。"
-        let facets=NSButton(checkboxWithTitle:"允许将其他曲面近似为平面（不适用于加工）",target:nil,action:nil)
+        let facets=NSButton(checkboxWithTitle:"取消上项后，可将其他曲面分面（不适用于加工）",target:nil,action:nil)
         facets.state = .off
-        let mateMacro=NSButton(checkboxWithTitle:"附带 SOLIDWORKS 配合重建宏（手动运行，未实测）",target:nil,action:nil)
-        mateMacro.state = .off
-        let canReplay=assembly && allVisible && doc.activeFeatures.contains(where:{$0.kind=="mate" && !$0.skip})
-        let options=NSStackView(views:canReplay ? [history,facets,mateMacro]:[history,facets])
+        let strict=NSButton(checkboxWithTitle:assembly ? "拒绝导入实体或缺少原生配合的导出":"拒绝将零件写成导入实体",target:nil,action:nil)
+        strict.state = .on
+        strict.toolTip="支持基本拉伸、矩形板单通孔及一类顶面重合。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
+        let options=NSStackView(views:[history,strict,facets])
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing=6
         let suggested=basename+(asCopy && (url != nil || openedFrom != nil) ? " 副本":"")
         let dialog=ModelSaveDialog(assembly:assembly,name:suggested,options:options)
         dialog.present(in:self){[self] dest in
-            writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,replay:mateMacro.state == .on)
+            writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,strict:strict.state == .on)
         }
     }
 
-    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,replay:Bool=false,completion:((Result<URL,Error>)->Void)?=nil) {
+    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,completion:((Result<URL,Error>)->Void)?=nil) {
         let assembly=doc.assembly==true,keys=showing.map(\.id),ext=doc.nativeExtension
         guard modeling,!busy,!hasCommand,waiting==nil,!keys.isEmpty else{
             let message="请先完成操作并显示需要保存的实体。"
@@ -105,19 +104,31 @@ extension Studio {
             return
         }
         let model=includeHistory && keys.count==parts.count ? doc:nil
-        var links=[Dict]()
-        if replay && assembly {
-            links=doc.activeFeatures.filter{$0.kind=="mate" && !$0.skip}.map{
-                ["target":$0.target,"other":$0.other,"p":$0.p]
-            }
+        let visible=Set(keys)
+        let activeMates=doc.activeFeatures.filter{
+            $0.kind=="mate" && !$0.skip && (keys.count==parts.count || visible.contains($0.target) || visible.contains($0.other))
         }
-        let mateLinks=links
+        let mateCount=assembly ? activeMates.count:0
+        // Only request face data when the active design fits the single-plane layout.
+        // The writer checks component geometry, picked planes and their actual positions.
+        var candidates=[Dict]()
+        if mateCount==1,keys.count==2,keys.count==parts.count,let mate=activeMates.first,
+           (mate.p["mode"] ?? 0)==0,abs(mate.p["gap"] ?? 0)<1e-8,(mate.p["flip"] ?? 0) != 0,
+           keys.contains(mate.target),keys.contains(mate.other),
+           (mate.p["face"] ?? -1)>=0,(mate.p["ref"] ?? -1)>=0 {
+            candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])
+        }
+        let mateLinks=candidates
         busy=true
         show("正在本机写入 ."+ext+" 并检查实体…")
         queue.async{[self] in
             do{
                 var request=kernel.request(["action":"export","format":"native","local2025":true,"faceted":faceted,"links":mateLinks,"keys":keys,"assembly":assembly])
                 if let message=request["error"] as? String{throw StatusError(message)}
+                // No macro is generated. Never infer a mate from proximity alone.
+                request["nativeContacts"]=request.removeValue(forKey:"links")
+                request["mateCount"]=mateCount
+                request["strict"]=strict
                 if let model {
                     let bytes=try model.archiveData()
                     guard bytes.count<=24*1024*1024 else{throw StatusError("设计历史超过内嵌容量。请单独存储工程，另存时取消内嵌历史。")}

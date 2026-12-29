@@ -219,7 +219,7 @@ struct SendPanel:View {
     private func importSamples() {
         let picker=NSOpenPanel()
         picker.canChooseDirectories=true;picker.canChooseFiles=false
-        picker.message="选择 SOLIDWORKS 2025 SP5 的 samples/tutorial 文件夹。只复制通过校验的六个样件。"
+        picker.message="选择 SOLIDWORKS 2025 SP5 的 samples/tutorial 文件夹。导入通过校验的基础样件和可选的通孔、重合配合样件。"
         picker.prompt="使用本机样件"
         guard picker.runModal() == .OK,let folder=picker.url else{return}
         do {

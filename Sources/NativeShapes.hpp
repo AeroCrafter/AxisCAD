@@ -125,7 +125,7 @@ static D nativeImportedShape(const Shape &shape,bool allowFacets){
              @"triangles":[bytes base64EncodedStringWithOptions:0]};
 }
 
-// For the optional SOLIDWORKS mate replay, identify geometry in component
+// For SOLIDWORKS mate references, identify geometry in component
 // coordinates. Exported components have identity rotation and local origin
 // at the lower centre of the primitive or the imported body's box centre.
 static D nativeMateFace(const Model &m,NSArray *keys,NSArray *items,NSString *key,int number){
@@ -135,7 +135,7 @@ static D nativeMateFace(const Model &m,NSArray *keys,NSArray *items,NSString *ke
     auto face=TopoDS::Face(at(s,TopAbs_FACE,number));
     BRepAdaptor_Surface surface(face);
     bool cylinder=surface.GetType()==GeomAbs_Cylinder;
-    need(cylinder || surface.GetType()==GeomAbs_Plane,"配合宏仅支持平面和整圆柱面。");
+    need(cylinder || surface.GetType()==GeomAbs_Plane,"配合选面仅支持平面和整圆柱面。");
     auto bb=boxOf(s);
     P lo=bb.CornerMin(),hi=bb.CornerMax();
     P origin((lo.X()+hi.X())/2,(lo.Y()+hi.Y())/2,
@@ -152,7 +152,7 @@ static NSArray *nativeMateRecipes(const Model &m,NSArray *keys,NSArray *items,NS
     for(D link in links){
         D p=link[@"p"];
         int mode=int(val(p,@"mode"));
-        need(mode>=0&&mode<=3,"配合宏暂不支持质心距离。可使用随文档保存的 AxisCAD 历史。");
+        need(mode>=0&&mode<=3,"配合记录暂不支持质心距离。可使用随文档保存的 AxisCAD 历史。");
         D a=nativeMateFace(m,keys,items,link[@"target"],int(val(p,@"face",-1)));
         D b=nativeMateFace(m,keys,items,link[@"other"],int(val(p,@"ref",-1)));
         double gap=fabs(val(p,@"gap"))/1000.;

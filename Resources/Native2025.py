@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 import SWBody2025
 import SWComponents2025
+import SWFeatures2025
 from sldprt.assembly import read_assembly, read_directory
 from sldprt.blocks import read_blocks
 from sldprt.savedmesh import iter_tables, mesh_from_tables, read_saved_mesh
@@ -29,6 +30,11 @@ from swformat.io.reader import read_document_bytes
 from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
 SAMPLES = {
+    "plate": ("holecube.sldprt", "6420ddbc510cf97d08c8f52161a7d951f8d4fa06c5c1c406a5f281d3d668dc16"),
+    "contact": (
+        "testsmartassembly.sldasm",
+        "4b1f9411ea18ae76b59451452bfbec8d583272050013d7bdcfe29b48aa149d14",
+    ),
     "polyhedron": ("valve_guide.sldprt", "3cd4a75dafa03b5684d9ba56a86aa715647f33aadfbe6404d017ef94f8360e1b"),
     "box": ("testpart100.sldprt", "e6e12fce24a761ab5316241e9d662cf1bc24f5b639bf37c2d5df6cc9a31389b4"),
     "cylinder": ("part1.sldprt", "bd651b2c3cfab69c928d1501e8200f93648ec092ec3def22c2f9365abb321634"),
@@ -395,7 +401,7 @@ def verify_mesh(mesh, box, kind, inner):
         "显示数据超出实体范围。",
     )
     require(abs(min(p[2] for p in points) - lo[2]) < eps and abs(max(p[2] for p in points) - hi[2]) < eps)
-    if kind == "polyhedron":
+    if kind in ("polyhedron", "plate"):
         for axis in range(3):
             require(
                 abs(min(p[axis] for p in points) - lo[axis]) < eps
@@ -497,6 +503,8 @@ def part_name(s, filename):
 
 
 def part(folder, item, assembly, filename):
+    if item["kind"] == "plate":
+        return SWFeatures2025.plate(sys.modules[__name__], folder, item, assembly, filename)
     if item["kind"] == "polyhedron":
         return SWBody2025.imported(sys.modules[__name__], folder, item, assembly, filename)
     kind = item["kind"]
@@ -658,10 +666,14 @@ def instance_xml(data, names, parts, overall, filename):
     return b'<?xml version="1.0" encoding="UTF-8"?>\r\n' + ET.tostring(root, encoding="utf-8")
 
 
-def fixed_layout(folder, items, parts, filename):
-    doc, s = sample(folder, len(parts))
+def fixed_layout(folder, items, parts, filename, contact=False):
+    doc, s = sample(folder, "contact" if contact else len(parts))
     keys = ["P%05d" % (i + 1) for i in range(len(parts))]
-    if len(parts) == 2:
+    if contact:
+        names = {"testpart100": keys[0], "holecube": keys[1], "testsmartassembly": "AxisSet"}
+        positions = [(308, 5842, 1146, 7877), (1085, 8831, 1478, 10878)]
+        label = SWFeatures2025.coincidence(sys.modules[__name__], s, parts, names, filename)
+    elif len(parts) == 2:
         names = {"block20": keys[0], "cylinder20": keys[1], "assem20": "AxisSet"}
         positions = [(280, 5912, 850, 7923), (1013, 8861, 1190, 10480)]
     else:
@@ -691,10 +703,17 @@ def fixed_layout(folder, items, parts, filename):
         stamp = records[starts[i + 1] - 12 : starts[i + 1]]
         updated.extend(
             face_record(
-                entry, stamp, display, box, items[i]["inner"] / 1000, items[i]["kind"] == "polyhedron"
+                entry,
+                stamp,
+                display,
+                box,
+                items[i]["inner"] / 1000,
+                items[i]["kind"] in ("polyhedron", "plate"),
             )
         )
     s[key] = updated
+    if contact:
+        s[MANAGER][:] = s[MANAGER].replace(*label)
     s[TREE] = instance_xml(s[TREE], names, parts, overall, filename)
     for stream in [
         CONFIG,
@@ -711,17 +730,17 @@ def fixed_layout(folder, items, parts, filename):
     # The configuration stores the length of the variable reference table.
     # Shortening a Windows path or renaming a component changes this field.
     struct.pack_into("<I", s[CONFIG], 18, s[CONFIG].index(b"moRelMgr_c") - 58)
-    if any(item["kind"] == "polyhedron" for item in items):
+    if any(item["kind"] in ("polyhedron", "plate") for item in items):
         data = SWComponents2025.pack(doc, s)
         return data, read_document_bytes(data).streams()
     return serialize(doc, s)
 
 
-def assembly(folder, items, parts, filename):
+def assembly(folder, items, parts, filename, contact=False):
     if len(parts) > 2:
         data, back = SWComponents2025.build(sys.modules[__name__], folder, items, parts, filename)
     else:
-        data, back = fixed_layout(folder, items, parts, filename)
+        data, back = fixed_layout(folder, items, parts, filename, contact)
     keys = ["P%05d" % (i + 1) for i in range(len(parts))]
     _, components, report = read_assembly(read_blocks(data))
     require(len(components) == len(parts) and not report.no_cached_mesh, "装配体显示记录不完整。")
@@ -752,6 +771,8 @@ def assembly(folder, items, parts, filename):
 def install(folder, source):
     # Validate the set before publishing even the first sample.
     paths = {
+        "plate": "api",
+        "contact": "api",
         "polyhedron": "motionstudies",
         "box": "api",
         "cylinder": "api/AdvancedMates",
@@ -762,6 +783,8 @@ def install(folder, source):
     pending = {}
     for key, (name, _) in SAMPLES.items():
         base = source if (source / name).exists() else source / paths[key]
+        if key in ("plate", "contact") and not (base / name).exists():
+            continue
         doc, _ = sample(base, key)
         pending[name] = doc.reconstruct()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -840,11 +863,12 @@ def write(folder, dest, filename, job):
         and filename.lower().endswith(".sldasm" if is_set else ".sldprt"),
         "文件名含不兼容字符或扩展名不符。",
     )
+    items, contact = SWFeatures2025.plan(sys.modules[__name__], folder, job)
     labels = ["P%05d.SLDPRT" % (i + 1) for i in range(len(items))] if is_set else [filename]
     parts = [part(folder, item, is_set, name) for item, name in zip(items, labels)]
     files = {name: part_info[0] for name, part_info in zip(labels, parts)}
     if is_set:
-        files[filename] = assembly(folder, items, parts, filename)
+        files[filename] = assembly(folder, items, parts, filename, contact)
     if job.get("history"):
         embed(files, filename, job["history"], is_set)
     if job.get("links"):

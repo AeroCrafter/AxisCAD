@@ -281,7 +281,7 @@ def cache(w, s, parts, items, children, filename):
                 part[4],
                 part[1],
                 item["inner"] / 1000,
-                item["kind"] == "polyhedron",
+                item["kind"] in ("polyhedron", "plate"),
             )
         )
     s[key] = records

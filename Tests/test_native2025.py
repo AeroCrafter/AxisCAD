@@ -274,6 +274,111 @@ class NativeFiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             body.geometry(dict(item, volume=10), False)
 
+    @staticmethod
+    def plate(depth=8.0, radius=6.0, x=0.0, y=0.0, bottom=0.0):
+        """Independent closed mesh. Eight arcs suffice to exercise exact circle recovery."""
+        import base64
+
+        def point(i, z):
+            angle = math.pi * i / 4
+            return (x + radius * math.cos(angle), y + radius * math.sin(angle), z)
+
+        triangles = []
+        high = bottom + depth
+        corners = [(40, 21), (-40, 21), (-40, -21), (40, -21)]
+        for i, (ax, ay) in enumerate(corners):
+            bx, by = corners[(i + 1) % 4]
+            a, b, c, d = (ax, ay, bottom), (bx, by, bottom), (bx, by, high), (ax, ay, high)
+            triangles.extend(((a, b, c), (a, c, d)))
+            for z, first, second in [(bottom, a, b), (high, d, c)]:
+                p, q, r = [point(k, z) for k in (i * 2 + 1, i * 2 + 2, i * 2 + 3)]
+                for tri in ((first, second, q), (second, r, q), (q, p, first)):
+                    triangles.append(tri if z == high else tri[::-1])
+        for i in range(8):
+            a, b, c, d = point(i, bottom), point(i + 1, bottom), point(i + 1, high), point(i, high)
+            triangles.extend(((a, c, b), (a, d, c)))
+        raw = b"".join(struct.pack("<3d", *p) for t in triangles for p in t)
+        return dict(
+            kind="polyhedron",
+            inner=0,
+            low=[-40, -21, bottom],
+            high=[40, 21, high],
+            faceted=False,
+            volume=(80 * 42 - math.pi * radius**2) * depth,
+            triangles=base64.b64encode(raw).decode(),
+            cylinders=[dict(start=[x, y, bottom], end=[x, y, high], radius=radius)],
+        )
+
+    def test_native_cut_without_private_history(self):
+        import SWArchive2025
+
+        for i, (depth, radius, cx, cy, base) in enumerate(
+            [(8, 6, 0, 0, 0), (11, 4.25, 3, -2, -11), (7.25, 5, 1, 2, 0)]
+        ):
+            dest = self.output / str(i)
+            dest.mkdir()
+            item = self.plate(depth, radius, cx, cy, base)
+            sw.write(LOCAL, dest, "bore.SLDPRT", dict(strict=True, assembly=False, parts=[item]))
+            s = self.verify(dest / "bore.SLDPRT")
+            self.assertNotIn(SWArchive2025.DESIGN, s)
+            f = s[sw.FEATURES]
+            for name in ["Sketch1", "Boss-Extrude1", "Sketch2", "Cut-Extrude1"]:
+                self.assertIn(name.encode("utf-16le"), f)
+            boss = f.index(b"moEndSpec_c") + len(b"moEndSpec_c")
+            self.assertEqual(struct.unpack_from("<I", f, boss + 10)[0], int(base < 0))
+            self.assertEqual(struct.unpack_from("<I", f, len(f) - 140 + 16)[0], 1)
+            self.assertAlmostEqual(
+                sw.doubles(f, f.index("D1".encode("utf-16le"), boss) + 26, 1)[0] * 1000, depth
+            )
+            xt, _, _ = sw.read_partition(s[sw.BODY])
+            for at, expected in ((4441, base + depth), (4899, base), (5023, radius), (4975, cx), (4983, cy)):
+                self.assertAlmostEqual(sw.doubles(xt, at, 1, ">")[0] * 1000, expected)
+            self.assertNotIn(b"moBaseBody_c", f)
+
+    def test_native_coincidence_requires_actual_picked_planes(self):
+        import SWArchive2025
+
+        top = dict(index=0, point=[0, 0, 0.004], axis=[0, 0, 1], radius=0)
+        second = dict(top, index=1, point=[0, 0, 0.008])
+        link = dict(type=0, left=top, right=second)
+        block = dict(BOX, low=[50, -20, 0], high=[130, 20, 8])
+        job = dict(
+            parts=[self.plate(), block], strict=True, mateCount=1, assembly=True, nativeContacts=[link]
+        )
+        for bad in (
+            dict(mateCount=2),
+            dict(nativeContacts=[]),
+            dict(nativeContacts=[dict(link, type=5)]),
+            dict(nativeContacts=[dict(link, right=dict(second, point=[0, 0, 0]))]),
+            dict(parts=[dict(self.plate(), faceted=True), block]),
+            dict(parts=[self.plate(), dict(block, low=[50, -20, 1], high=[130, 20, 9])]),
+        ):
+            with self.assertRaises(ValueError):
+                sw.write(LOCAL, self.output, "bad.SLDASM", job | bad)
+            self.assertEqual(list(self.output.iterdir()), [])
+        sw.write(LOCAL, self.output, "Flush.SLDASM", job)
+        self.assertEqual(
+            sorted(p.name for p in self.output.iterdir()), ["Flush.SLDASM", "P00001.SLDPRT", "P00002.SLDPRT"]
+        )
+        s = self.verify(self.output / "Flush.SLDASM")
+        self.assertNotIn(SWArchive2025.DESIGN, s)
+        m = s[sw.CONFIG + "-MatesList"]
+        for label in ["Coincident1", "P00001-1@AxisSet", "P00002-1@AxisSet"]:
+            self.assertIn(label.encode("utf-16le"), m)
+        self.assertIn(b"moEndFaceSurfIdRep_c", m)
+        self.assertIn(b"moFromSktEntSurfIdRep_c", m)
+        self.assertNotIn("testpart100".encode("utf-16le"), m)
+        self.assertIn(
+            "Cut-Extrude1".encode("utf-16le"), self.verify(self.output / "P00002.SLDPRT")[sw.FEATURES]
+        )
+        dest = self.root / "unmated"
+        dest.mkdir()
+        sw.write(LOCAL, dest, "Loose.SLDASM", dict(assembly=True, parts=job["parts"]))
+        self.assertNotIn(
+            "Coincident1".encode("utf-16le"),
+            self.verify(dest / "Loose.SLDASM").get(sw.CONFIG + "-MatesList", b""),
+        )
+
     def test_replay_is_explicit_and_numeric(self):
         import SWMates2025
 

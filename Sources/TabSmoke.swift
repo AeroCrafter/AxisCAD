@@ -207,13 +207,21 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
 // produced model is reloaded from disk and solved in a different Studio.
 private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
     let layer=Project.closedLoop()
+    var flushMate=Feature("mate","顶面齐平",["face":4,"ref":5,"flip":1],"plate")
+    flushMate.other="base"
+    let pair=Project(features:[
+        Feature("pad","底座",["w":44,"h":28,"depth":8,"x":-55],"","base"),
+        Feature("pad","板",["w":48,"h":30,"depth":8,"x":25],"","plate"),
+        Feature("hole","通孔",["d":10,"x":25,"through":1],"plate","bore"),
+        flushMate
+    ],assembly:true)
     let jobs:[(String,Project,Bool)]=[
         ("三层装配",layer,false),("定位轴装配",Project.fixture(),false),
         ("带孔底板",Project(features:[
             Feature("pad","矩形拉伸",["w":80,"h":42,"depth":8],"","base"),
             Feature("hole","中心孔",["d":12,"through":1],"base","bore")
         ]),false),
-        ("圆角安装板",Project.constrained(),true)
+        ("圆角安装板",Project.constrained(),true),("原生顶面重合",pair,false)
     ]
     var index=0
     func next(){
@@ -231,14 +239,11 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
             }
             s.rebuild(model,mode:3,fit:true,failure:{fatalError($0)},success:{
                 let source=s.doc, total=s.parts.count
-                s.writeLocal2025(to:path,faceted:faceted,replay:index==0){result in
+                s.writeLocal2025(to:path,faceted:faceted,strict:index==2 || index==4){result in
                     guard case .success(let output)=result else{fatalError("Failed to write \(name) \(result)")}
                     let saved=try! MacSolidWorks.restore(output)
                     precondition(saved.features==source.features && saved.fixed==source.fixed)
-                    if index==0{
-                        let macro=try! String(contentsOf:path.appendingPathComponent("RestoreMates.swb"),encoding:.ascii)
-                        precondition(macro.contains("kind(2) = 5") && macro.contains("model.AddMate5"))
-                    }
+                    precondition(!FileManager.default.fileExists(atPath:path.appendingPathComponent("RestoreMates.swb").path))
                     book.open([output])
                     let opened=book.current
                     var restored=false
