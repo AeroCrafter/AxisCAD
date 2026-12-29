@@ -136,39 +136,22 @@ final class SWDisplay {
     let n = item.vertices
     let faces = item.triangles
     guard n > 0, faces > 0, (n + faces) * 12 == data.count else { throw SWFailure("零件网格大小不匹配。") }
-    var normal = [SIMD3<Float>](repeating: .zero, count: n)
-    try data.withUnsafeBytes { raw in
-      let f = raw.bindMemory(to: Float.self)
-      let ids = raw.bindMemory(to: UInt32.self)
-      func vertex(_ i: Int) -> SIMD3<Float> { SIMD3(f[i * 3], f[i * 3 + 1], f[i * 3 + 2]) }
-      for offset in stride(from: 3 * n, to: ids.count, by: 3) {
-        let a = Int(ids[offset])
-        let b = Int(ids[offset + 1])
-        let c = Int(ids[offset + 2])
-        guard a < n, b < n, c < n else { throw SWFailure("三角面索引超出范围。") }
-        let cross = simd_cross(vertex(b) - vertex(a), vertex(c) - vertex(a))
-        normal[a] += cross
-        normal[b] += cross
-        normal[c] += cross
-      }
-    }
-    for i in normal.indices {
-      let length = simd_length(normal[i])
-      normal[i] = length > 0 ? normal[i] / length : SIMD3(0, 1, 0)
-    }
+    // A welded display mesh shares positions across both sides of a
+    // crease. Give each smooth fan its own normal and texture coordinates.
+    let surface = try SWCreaseMesh(data, vertices: n, triangles: faces)
+    let xyz = surface.positions.withUnsafeBytes { Data($0) }
+    let count = surface.normals.count
     let vertices = SCNGeometrySource(
-      data: Data(data.prefix(n * 12)), semantic: .vertex, vectorCount: n, usesFloatComponents: true,
+      data: xyz, semantic: .vertex, vectorCount: count, usesFloatComponents: true,
       componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
     let normals = SCNGeometrySource(
-      data: normal.withUnsafeBytes { Data($0) }, semantic: .normal, vectorCount: n,
+      data: surface.normals.withUnsafeBytes { Data($0) }, semantic: .normal, vectorCount: count,
       usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0,
       dataStride: 16)
-    let indices = SCNGeometryElement(
-      data: Data(data.suffix(faces * 12)), primitiveType: .triangles, primitiveCount: faces,
-      bytesPerIndex: 4)
+    let indices = SCNGeometryElement(indices: surface.indices, primitiveType: .triangles)
     var sources = [vertices,normals]
     let image = SWLook.texture(item.texture)
-    if image != nil { sources.append(SWLook.uv(data,normal)) }
+    if image != nil { sources.append(SWLook.uv(xyz,surface.normals)) }
     let geometry = SCNGeometry(sources:sources, elements: [indices])
     let paint = SCNMaterial()
     paint.isDoubleSided = true
