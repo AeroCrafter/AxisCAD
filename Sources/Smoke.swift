@@ -274,7 +274,11 @@ func smoke(_ s:Studio,folder:String){
                 s.createDocument(.assembly)
             case -2:
                 precondition(s.modeling && s.tab==3 && s.doc.nativeExtension=="SLDASM")
+                precondition(s.startingAssembly && s.treeVisible)
                 record(dir,"empty-assembly")
+                s.escapeCommand()
+                precondition(!s.startingAssembly && s.doc.assembly==true)
+                print("PASS first component manager opens on new assembly and dismisses with Escape")
                 s.createDocument(.part)
             case -1:
                 precondition(s.modeling && s.tab==0 && s.doc.nativeExtension=="SLDPRT")

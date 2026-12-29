@@ -67,12 +67,14 @@ extension Studio {
         if !showPlanes{hidden.formUnion(doc.features.filter{$0.kind=="reference"}.map(\.id))}
         return outlines.filter{(!hidden.contains($0.id) || $0.id==selectedFeature) && solo.isEmpty}
     }
+    var startingAssembly:Bool{!atStart && doc.assembly==true && parts.isEmpty && doc.features.isEmpty && !hasCommand && manager==1}
     func newDocument(_ assembly:Bool) {
         guard canDiscard() else{return}
         rebuild(Project(assembly:assembly),mode:3,fit:true){
             self.url=nil
             self.name=assembly ? "装配体1":"零件1"
             self.tab=assembly ? 3:0
+            if assembly{self.manager=1;self.treeVisible=true}
             self.show(assembly ? "插入零部件以开始装配":"选择基准面或绘制草图")
         }
     }
@@ -279,6 +281,7 @@ extension Studio {
         previewMesh=nil
     }
     func escapeCommand() {
+        if startingAssembly{manager=0;return}
         if sectionView{endSection();return}
         if zoomBox{zoomBox=false;return}
         if pickingMate{clearSelection();show("已取消配合");return}

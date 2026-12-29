@@ -200,6 +200,7 @@ struct Manager:View {
             if s.manager==0 {Tree(s:s)}
             else if s.manager==3{ConfigManager(s:s)}
             else if s.manager==2{DisplayManager(s:s)}
+            else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
                 if s.adjustment.active{SketchAdjustPanel(s:s)}
                 else if s.quick{
@@ -274,9 +275,8 @@ struct HeadsUp:View{
             }label:{drop("scene","photo")}.help("应用布景")
             Menu{
                 Toggle("上色模式中显示阴影",isOn:$s.shadows)
-                Button("编辑外观…"){s.taskPane="";s.trigger("paint")}.disabled(s.parts.isEmpty)
-            Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
-            Toggle("显示边线",isOn:$s.drawEdges)
+                Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
+                Toggle("显示边线",isOn:$s.drawEdges)
                 Toggle("显示选择过滤器",isOn:$s.showFilters)
                 Button("全屏   F11"){NSApp.mainWindow?.toggleFullScreen(nil)}
             }label:{drop("viewSettings","display")}.help("视图设定")
@@ -363,20 +363,6 @@ struct PlaneChooser:View{
     func shape(_ p:ReferencePlane)->Path{Path{q in q.addLines(pts(p));q.closeSubpath()}}
     var body:some View{
         VStack(spacing:8){
-            if s.doc.assembly==true && !s.choosingPlane{
-                VStack(spacing:12){
-                    Image(nsImage:NSImage(named:"Assembly") ?? NSApp.applicationIconImage)
-                        .resizable().scaledToFit().frame(width:150,height:108).clipShape(RoundedRectangle(cornerRadius:10))
-                    Text("插入第一个零部件").font(.title3.bold())
-                    Text("可多选文件。首件固定，其他零件可以移动或配合。").foregroundStyle(infoGray)
-                    HStack{
-                        Button("查看定位轴示例"){s.openSample(1)}
-                        Button("插入零部件…"){s.trigger("insert")}.buttonStyle(.borderedProminent)
-                    }.controlSize(.large)
-                    Text("STEP、IGES、BREP 或 AxisCAD 工程").font(.caption).foregroundStyle(infoGray)
-                }.padding(24).background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
-            }
-            else{
                 ZStack{
                     ForEach(ReferencePlane.allCases){p in
                         let active=hover==p || s.selectedPlane==p
@@ -391,13 +377,47 @@ struct PlaneChooser:View{
                     }
                     Image(systemName:"plus").foregroundStyle(.red).position(x:221,y:150)
                 }.frame(width:442,height:304)
-                if !s.choosingPlane {
-                    Button("草图绘制"){s.trigger("sketch")}
-                }
+        }
+    }
+}
+
+struct StartAssembly:View {
+    @ObservedObject var s:Studio
+    var body:some View{
+        VStack(alignment:.leading,spacing:0){
+            HStack{
+                DeskGlyph("insert","plus.square.on.square",20)
+                Text("开始装配体").font(.headline)
+                Spacer()
+                Button{s.manager=0}label:{DeskGlyph("cancel","xmark",18)}.buttonStyle(.plain).help("关闭  Esc")
+            }.padding(9).background(barColor)
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading,spacing:12){
+                    Text("插入第一个零部件").fontWeight(.medium)
+                    Text("选择零件或装配体。第一个零部件固定在文件原位，其他零部件可以移动和配合。")
+                        .foregroundStyle(infoGray).fixedSize(horizontal:false,vertical:true)
+                    Button("浏览…"){s.trigger("insert")}.frame(maxWidth:.infinity,alignment:.leading)
+                        .accessibilityLabel("浏览并插入零部件")
+                    Text("支持多选 STEP、IGES、BREP 和 AxisCAD 工程。").font(.caption).foregroundStyle(infoGray)
+                    let files=s.recentFiles.filter{Studio.formats.contains($0.pathExtension.lowercased())}
+                    if !files.isEmpty{
+                        Divider();Text("最近的零部件").fontWeight(.medium)
+                        ForEach(files.prefix(6),id:\.self){url in
+                            Button{s.insertComponents([url])}label:{
+                                HStack{DeskGlyph("part","cube",17);Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle);Spacer()}
+                                    .padding(.vertical,3)
+                            }.buttonStyle(ToolButtonStyle()).help(url.lastPathComponent)
+                        }
+                    }
+                    Divider()
+                    Button("打开定位轴装配示例"){s.openSample(1)}
+                }.font(.system(size:12)).padding(12).frame(maxWidth:.infinity,alignment:.leading)
             }
         }
     }
 }
+
 struct TaskRail:View{
     @ObservedObject var s:Studio
     let titles=["资源","设计库","文件探索器","最近文档","外观","属性","快捷键"]
