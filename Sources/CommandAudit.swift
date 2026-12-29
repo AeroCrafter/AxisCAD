@@ -157,6 +157,10 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     add("dim",single,"快捷尺寸打开实际特征",run:{s.selectFeature(stock);s.trigger("dim")},verify:{s.quick && s.draft?.id=="plate"})
     add("material",single,"打开材质管理器",run:{s.trigger("material")},verify:{s.panel=="material"})
     add("mass",single,"核对试件体积",run:{s.trigger("mass")},verify:{abs((s.panelData["volume"] as? Double ?? 0)-stockVolume)<1e-4})
+    add("sectionProps",single,"计算 100 × 80 平面的面积与周长",run:{s.select(face());s.trigger("sectionProps")},verify:{
+        s.panelData["isSection"] as? Bool==true && abs((s.panelData["area"] as? Double ?? 0)-8000)<1e-4 &&
+        abs((s.panelData["perimeter"] as? Double ?? 0)-360)<1e-4
+    })
     add("flow",single,"运行二维示例并检查像素",run:{s.trigger("flow");s.simulate(20,500,0,0.2)},verify:{s.panelData["pixels"] != nil})
     add("flow3",single,"运行三维示例并检查体积误差字段",run:{s.trigger("flow3");s.simulate3(1.8,100,10,0.62)},verify:{s.panelData["volumeError"] != nil})
     add("drawing",single,"实际生成三视图 PDF",run:{s.trigger("drawing")},verify:{s.drawingFile.map{FileManager.default.fileExists(atPath:$0.path)} == true})

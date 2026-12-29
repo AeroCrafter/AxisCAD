@@ -33,7 +33,7 @@ let toolset:[[Tool]] = [
     [Tool("thicken","加厚","square.3.layers.3d"),Tool("helix","螺旋线/涡状线","tornado"),Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
     [Tool("insert","插入零部件","plus.square.on.square"),Tool("fix","固定 / 浮动","pin"),Tool("duplicate","复制零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
-    [Tool("dim","快捷尺寸","ruler","⇧D"),Tool("measure","测量","lines.measurement.horizontal","M"),Tool("mass","质量属性","scalemass"),Tool("collision","干涉","square.on.square.dashed"),Tool("flow","二维流场","wind"),Tool("flow3","三维流场","tornado"),Tool("section","截线","scissors"),Tool("drawing","工程图","doc.text")],
+    [Tool("dim","快捷尺寸","ruler","⇧D"),Tool("measure","测量","lines.measurement.horizontal","M"),Tool("mass","质量属性","scalemass"),Tool("sectionProps","截面属性","square.split.diagonal.2x2"),Tool("collision","干涉","square.on.square.dashed"),Tool("flow","二维流场","wind"),Tool("flow3","三维流场","tornado"),Tool("section","截线","scissors"),Tool("drawing","工程图","doc.text")],
     [Tool("group","SOLIDWORKS","shippingbox"),Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
     [Tool("sketch","草图绘制","pencil.and.outline"),Tool("smart","智能尺寸","ruler"),
      Tool("line","直线","line.diagonal","L"),Tool("rect","边角矩形","rectangle"),
@@ -140,6 +140,7 @@ struct Project:Codable,Equatable{
     var assembly:Bool?
     var fixed:[String:[Double]]?
     var material:Material?
+    var bodyMaterials:[String:Material]?
     var currentConfig:String?
     var configurations:[String:ModelConfig]?
     var rollbackBefore:String?

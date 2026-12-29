@@ -1051,6 +1051,82 @@ func smoke(_ s:Studio,folder:String){
             case 121:
                 precondition(s.parts.count==1 && s.doc.activeCount==5)
                 print("PASS rollback, inserting ahead of the cursor, undo, redo, reopen, independent configurations and end")
+                let blocks=[
+                    Feature("pad","铝制底板",["w":60,"h":48,"depth":8],"","base"),
+                    Feature("pad","钢质滑块",["w":18,"h":22,"depth":24,"x":12,"z":8],"","weight")]
+                s.url=nil;s.name="配重组件"
+                s.rebuild(Project(features:blocks,material:Material.examples[0]),mode:3,fit:true)
+            case 122:
+                precondition(s.parts.count==2)
+                s.tab=4
+                s.select(Pick(id:"weight"));s.trigger("material")
+                precondition(s.panel=="material" && s.materialTargets==["weight"])
+            case 123:
+                if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("body-material.png"))}
+                s.applyMaterial(Material.examples[1],to:s.materialTargets)
+                precondition(s.dirty && s.history.count==1 && s.doc.fileRevision==11)
+                s.clearSelection()
+                s.trigger("mass")
+            case 124:
+                let mass=60*48*8*2.7/1000+18*22*24*7.85/1000
+                precondition(abs((s.panelData["mass"] as? Double ?? -1)-mass)<1e-5)
+                let marker=PropertyMarker(s.panelData)!
+                precondition(abs(marker.xyz.x-12*18*22*24*7.85/1000/mass)<1e-5)
+                let report=PropertyReport(data:s.panelData,document:s.doc,parts:s.parts,digits:5)
+                precondition(report.plainText("配重组件").contains("惯性张量") && report.hasMass)
+                s.propertyMarker=marker
+                if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("mass-result.png"))}
+                s.panel=""
+            case 125:
+                record(dir,"center-of-mass")
+                s.url=dir.appendingPathComponent("Mass.axis")
+                s.archive();s.open(s.url)
+            case 126:
+                precondition(s.propertyMarker==nil && s.doc.revision==11 && s.doc.material(for:"weight")==Material.examples[1])
+                var saved=s.doc
+                try! saved.switchConfig("轻量",create:true)
+                saved.assign(nil,to:["weight"])
+                precondition(saved.bodyMaterials==nil && saved.material(for:"weight")==Material.examples[0])
+                try! saved.switchConfig("默认",create:false)
+                precondition(saved.material(for:"weight")==Material.examples[1])
+                s.select(Pick(id:"weight"));s.trigger("mass")
+            case 127:
+                precondition(abs((s.panelData["mass"] as? Double ?? -1)-18*22*24*7.85/1000)<1e-5)
+                s.panel=""
+                s.clearSelection();s.visibility("weight")
+                s.massProperties()
+            case 128:
+                precondition(s.panelData["count"] as? Int==1)
+                s.massProperties(includeHidden:true)
+            case 129:
+                precondition(s.panelData["count"] as? Int==2)
+                s.panel=""
+                s.applyMaterial(nil,to:[])
+                s.visibility("weight")
+                s.massProperties()
+            case 130:
+                precondition(s.panelData["mass"]==nil && s.panelData["missing"] as? [String]==["base"])
+                precondition(PropertyMarker(s.panelData)==nil)
+                s.panel=""
+                s.historyStep(false)
+            case 131:
+                precondition(s.doc.material==Material.examples[0])
+                s.visibility("weight")
+                var found=false
+                for i in 0..<6 {
+                    let d=s.kernel.request(["action":"info","id":"base","face":i,"point":[0,0,8]])
+                    if let basis=d["basis"] as? [Double],abs(basis[2]-8)<1e-6 {
+                        s.select(Pick(id:"base",face:i,point:[0,0,8]));found=true;break
+                    }
+                }
+                precondition(found);s.trigger("sectionProps")
+            case 132:
+                let report=PropertyReport(data:s.panelData,document:s.doc,parts:s.parts,digits:4)
+                precondition(report.section && report.plainText(s.basename).contains("惯性半径"))
+                precondition(abs((s.panelData["area"] as? Double ?? -1)-60*48)<1e-5)
+                if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("face-result.png"))}
+                s.panel=""
+                print("PASS body material selection, reports, centroid, selection, visibility, configurations, undo, file and section properties")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

@@ -993,6 +993,7 @@ static D flow(const Shape&body,D args){
     }
     return @{@"pixels":[NSData dataWithBytes:pix.data() length:pix.size()],@"speed":[NSData dataWithBytes:speed.data() length:speed.size()*4],@"width":@(nx),@"height":@(ny),@"peak":@(peak),@"delta":@(change),@"cell":@(dx),@"occupied":@(occupied)};
 }
+#include "PhysicalProperties.hpp"
 #include "Constraints.hpp"
 #include "VolumeFlow.hpp"
 @implementation AxisKernel {
@@ -1096,23 +1097,8 @@ static D flow(const Shape&body,D args){
                 }
                 return @{@"sections":sections};
             }
-            if([action isEqual:@"mass"]){
-                double volume=0,surface=0;
-                gp_XYZ moment(0,0,0);
-                for(NSString *key in args[@"keys"]){
-                    auto shape=get(m,str(key)).s;
-                    for(TopExp_Explorer ex(shape,TopAbs_SOLID);ex.More();ex.Next()){
-                        GProp_GProps props;
-                        BRepGProp::VolumeProperties(ex.Current(),props,1e-6,true);
-                        double v=abs(props.Mass());
-                        volume+=v;
-                        surface+=area(ex.Current());
-                        moment+=props.CentreOfMass().XYZ()*v;
-                    }
-                }
-                need(volume>1e-9,"请选择具有体积的实体");
-                return @{@"volume":@(volume),@"area":@(surface),@"center":vec(P(moment/volume))};
-            }
+            if([action isEqual:@"mass"])return physical::properties(m,args);
+            if([action isEqual:@"faceSection"])return physical::section(m,args);
             auto a=get(m,str(args[@"id"])).s;
             if([action isEqual:@"nearest"])return nearestElement(a,args);
             if([action isEqual:@"convert"])return convertBoundary(a,args);

@@ -6,12 +6,15 @@ import UniformTypeIdentifiers
 extension Project {
     static func readProject(_ file: URL) throws -> Project {
         let project = try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-        guard (1...10).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
+        guard (1...11).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
             throw StatusError("项目版本或特征 ID 无效。")
         }
         return project
     }
     mutating func buildRequest(in temp:URL)throws -> Dict {
+        guard material?.valid != false,bodyMaterials?.values.contains(where:{!$0.valid}) != true else{
+            throw StatusError("材质名称或密度无效。")
+        }
         if rollbackBefore != nil {return try historyRequest(in:temp)}
         for i in features.indices where !features[i].skip {
             let f=features[i]

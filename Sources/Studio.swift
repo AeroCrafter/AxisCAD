@@ -20,7 +20,12 @@ final class Studio:ObservableObject {
     var cachedView:OrbitView?
     @Published var native:NativeDocument?
     let agent=AgentSession()
-    @Published var doc=Project(){didSet{agent.documentChanged()}}
+    @Published var doc=Project(){didSet{agent.documentChanged();propertyMarker=nil}}
+    var materialTargets=Set<String>()
+    var materialRecompute=false
+    var propertyMarker:PropertyMarker? {
+        didSet{if oldValue != propertyMarker{orbit?.guides.needsDisplay=true}}
+    }
     @Published var welcomePage:Int?
     @Published var showFilters=false
     @Published var selectionFilter=SelectionFilter.none
@@ -361,7 +366,13 @@ final class Studio:ObservableObject {
     }
     func change(_ i:Int,delete:Bool=false){
         var next=doc;guard !hasCommand,next.activeFeatures.indices.contains(i) else{return}
-        if delete{next.fixed?.removeValue(forKey:next.features[i].id);next.features.remove(at:i)}else{next.features[i].skip.toggle()}
+        if delete{
+            let key=next.features[i].id
+            next.fixed?.removeValue(forKey:key)
+            next.bodyMaterials=next.bodyMaterials?.filter{$0.key != key && !$0.key.hasPrefix(key+"_")}
+            if next.bodyMaterials?.isEmpty==true{next.bodyMaterials=nil}
+            next.features.remove(at:i)
+        }else{next.features[i].skip.toggle()}
         rebuild(next)
     }
     func apply(){
@@ -441,7 +452,8 @@ final class Studio:ObservableObject {
         if hasCommand && k != "dim" {notice("请先完成或取消当前操作。");return}
         switch k {
         case "mass":massProperties();return
-        case "material":panel="material";return
+        case "sectionProps":sectionProperties();return
+        case "material":editMaterial(solidSelection);return
         case "intersect":
             trigger("boolean")
             if draft?.kind=="boolean"{draft?.p["op"]=2;draft?.name="相交"}

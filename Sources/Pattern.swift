@@ -111,6 +111,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=11 || bodyMaterials?.isEmpty==false ||
+           (configurations ?? [:]).values.contains(where:{$0.bodyMaterials?.isEmpty==false}) {return 11}
         if revision>=10 || rollbackBefore != nil || (configurations ?? [:]).values.contains(where:{$0.rollbackBefore != nil}) {return 10}
         if revision >= 9 || features.contains(where:{$0.hasNetwork}) ||
            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.hasNetwork})}) {return 9}

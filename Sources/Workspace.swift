@@ -145,9 +145,9 @@ struct Tree:View {
                         }
                         if matches("材质"){
                             row("材质 <"+(s.doc.material?.name ?? "未指定")+">",".square.stack.3d.up")
-                                .onTapGesture(count:2){s.trigger("material")}
+                                .onTapGesture(count:2){s.editMaterial()}
                                 .contextMenu{
-                                    Button("编辑材质…"){s.trigger("material")}
+                                    Button("编辑材质…"){s.editMaterial()}
                                     Button("质量属性…"){s.trigger("mass")}
                                 }
                         }
@@ -158,13 +158,21 @@ struct Tree:View {
                             if expandedBodies || !s.search.isEmpty{
                                 ForEach(s.parts){p in
                                     if matches(p.name){
-                                        row((s.isFixed(p.id) ? "(固定) ":"")+p.name,s.doc.hidden.contains(p.id) ? ".eye.slash":s.isFixed(p.id) ? ".pin.fill":".cube",level:2,selected:s.selectedBodies.contains(p.id),muted:s.doc.hidden.contains(p.id))
+                                        row((s.isFixed(p.id) ? "(固定) ":"")+p.name+(s.doc.bodyMaterials?[p.id].map{" <"+$0.name+">"} ?? ""),s.doc.hidden.contains(p.id) ? ".eye.slash":s.isFixed(p.id) ? ".pin.fill":".cube",level:2,selected:s.selectedBodies.contains(p.id),muted:s.doc.hidden.contains(p.id))
                                             .onTapGesture{s.select(Pick(id:p.id),pair:!NSEvent.modifierFlags.intersection([.shift,.control]).isEmpty)}
                                             .contextMenu{
                                                 if s.doc.assembly==true{
                                                     Button(s.isFixed(p.id) ? "浮动":"固定"){s.toggleFixed(p.id)}
                                                     Button("移动 / 旋转…"){s.select(Pick(id:p.id));s.trigger("move")}.disabled(s.isFixed(p.id))
                                                     Button("复制零部件…"){s.duplicateComponent(p.id)}
+                                                    Divider()
+                                                }
+                                                if (p.surf["solids"] as? Int) != 0 {
+                                                    Button("编辑材质…"){s.editMaterial(s.selectedBodies.contains(p.id) ? s.solidSelection:[p.id])}
+                                                    Button("质量属性…"){
+                                                        if !s.selectedBodies.contains(p.id){s.select(Pick(id:p.id))}
+                                                        s.massProperties(includeHidden:s.doc.hidden.contains(p.id))
+                                                    }
                                                     Divider()
                                                 }
                                                 Button(s.doc.hidden.contains(p.id) ? "显示":"隐藏"){s.visibility(p.id)}
