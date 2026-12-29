@@ -123,6 +123,7 @@ extension Studio {
             if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
         }
+        if flags.isEmpty && rollKey(code){return true}
         if let panel=orbit?.selector {
             if code==53 || code==49 {if !e.isARepeat{panel.finish(nil)};return true}
             if code==36 || code==76 {panel.finish(panel.highlighted);return true}

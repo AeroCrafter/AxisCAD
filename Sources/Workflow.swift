@@ -51,13 +51,13 @@ extension Project {
             try features[index].resolveOffsets()
         }
     }
-    var absorbed:Set<String> { Set(features.filter{!$0.skip}.flatMap(\.linkedIDs)) }
+    var absorbed:Set<String> { Set(activeFeatures.filter{!$0.skip}.flatMap(\.linkedIDs)) }
 }
 
 extension Studio {
     var hasCommand:Bool { draft != nil || choosingPlane }
     var planeName:String { draft?.planeTitle ?? selectedPlane?.title ?? "" }
-    var activeFeature:Feature? { doc.features.first{$0.id==selectedFeature} }
+    var activeFeature:Feature? { doc.activeFeatures.first{$0.id==selectedFeature} }
     var selectedSketch:Feature? { activeFeature.flatMap{$0.kind=="sketch" && !$0.skip ? $0:nil} }
     var selectedBodies:Set<String> {
         boxIDs.union([focus?.id,second?.id].compactMap{$0})
@@ -83,6 +83,7 @@ extension Studio {
         }
     }
     func selectFeature(_ feature:Feature) {
+        guard doc.rollbackBefore==nil || doc.activeFeatures.contains(where:{$0.id==feature.id}) else{return}
         if selectGuide(feature) { return }
         if feature.kind=="reference" && !feature.skip && draft==nil{
             clearSelection();selectedFeature=feature.id;info=["basis":feature.offsetBasis]

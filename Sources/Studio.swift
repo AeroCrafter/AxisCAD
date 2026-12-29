@@ -108,6 +108,7 @@ final class Studio:ObservableObject {
     let sketchCamera = SketchCamera()
     @Published var showPalette=false
     @Published var escapeCount=0
+    @Published var rollSelected=false
     @Published var history=[Project]()
     @Published var future=[Project]()
     @Published var sketchFreedom:Int?
@@ -121,7 +122,7 @@ final class Studio:ObservableObject {
     var basename:String {url?.deletingPathExtension().lastPathComponent ?? name}
     init(){try? FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)}
     func notice(_ s:String){problem=s;status="请检查输入"}
-    func clearSelection(){selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
+    func clearSelection(){rollSelected=false;selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
     func show(_ s:String){status=s;problem=""}
     func run(_ req:Dict, _ message:String,failure:((String)->Void)?=nil,_ completion:@escaping(Dict)->Void){
         guard !busy else{return}
@@ -157,7 +158,7 @@ final class Studio:ObservableObject {
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
                 let pending=draft
-                let sketches=Set(next.features.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
+                let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
                 let geometry=rows.map(Piece.init)
                 if sectionView{endSection()}
                 doc=next
@@ -168,7 +169,7 @@ final class Studio:ObservableObject {
                 clearSelection();exploded=0
                 if (mode==1 || mode==2) && tab != 6{tab=next.assembly==true ? 3:0}
                 if mode==3{atStart=false;welcomePage=nil;selectionFilter = .none;zoomBox=false;drawingFile=nil;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
-                if mode==0 && next.assembly==true && submitted.features.last?.kind=="import"{tab=3}
+                if mode==0 && next.assembly==true && submitted.activeFeatures.last?.kind=="import"{tab=3}
                 if let op=pending,mode==0{
                     if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
                     let id=parts.first{$0.id==op.id}?.id ?? parts.first{$0.id==op.target}?.id
@@ -339,6 +340,9 @@ final class Studio:ObservableObject {
     }
     func cancel(){resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false;escapeCount+=1;status="就绪"}
     func edit(_ f:Feature){
+        guard doc.rollbackBefore==nil || doc.activeFeatures.contains(where:{$0.id==f.id}) else{
+            notice("请先将回退栏移到该特征之后。");return
+        }
         guard f.kind != "import" else{notice("导入件可继续加孔、切除、圆角和移动。原始特征历史不在 STEP 中。");return}
         guard !hasCommand,!busy else{return}
         cancel();sketching=f.kind=="sketch";draft=f;editing=f.id;manager=1;treeVisible=true
@@ -346,7 +350,7 @@ final class Studio:ObservableObject {
         status="编辑 \(f.name)"
     }
     func change(_ i:Int,delete:Bool=false){
-        var next=doc;guard !hasCommand,next.features.indices.contains(i) else{return}
+        var next=doc;guard !hasCommand,next.activeFeatures.indices.contains(i) else{return}
         if delete{next.fixed?.removeValue(forKey:next.features[i].id);next.features.remove(at:i)}else{next.features[i].skip.toggle()}
         rebuild(next)
     }
@@ -368,8 +372,8 @@ final class Studio:ObservableObject {
         if f.kind=="mate" || (f.kind=="move" && f.p["copy"]==1 && tab==3){next.assembly=true}
         if let k=editing,let i=doc.features.firstIndex(where:{$0.id==k}){next.features[i]=f}
         else{
-            if let stagedSketch{next.features.append(stagedSketch)}
-            next.features.append(f)
+            if let stagedSketch{next.insertFeature(stagedSketch)}
+            next.insertFeature(f)
         }
         rebuild(next,success:success)
     }
@@ -379,6 +383,7 @@ final class Studio:ObservableObject {
     }
     func trigger(_ k:String){
         guard modeling,!busy else{return}
+        rollSelected=false
         if trimming {
             if k=="trim" || k=="extend"{changeTrimMode(k=="trim" ? .power:.extend)}
             else if k=="sketch"{finishTrim(cancel:false)}
@@ -438,9 +443,9 @@ final class Studio:ObservableObject {
         case "dim":
             if draft==nil,let feature=activeFeature,feature.kind != "import" {edit(feature)}
             if draft==nil{
-                let ids=doc.features.filter{$0.id==focus?.id || $0.target==focus?.id}
+                let ids=doc.activeFeatures.filter{$0.id==focus?.id || $0.target==focus?.id}
                 let sel=ids.last(where:{$0.kind=="hole" && info["diameter"] != nil && (abs(($0.p["d"] ?? -1)-(info["diameter"] as? Double ?? -2))<0.05 || abs(($0.p["head"] ?? -1)-(info["diameter"] as? Double ?? -2))<0.05)})
-                let f=sel ?? ids.first(where:{$0.kind != "import" && !$0.dims.isEmpty}) ?? (focus==nil ? doc.features.last:nil)
+                let f=sel ?? ids.first(where:{$0.kind != "import" && !$0.dims.isEmpty}) ?? (focus==nil ? doc.activeFeatures.last:nil)
                 if let f{edit(f)}else if let hit=focus{
                     guard hit.face>=0 else{notice("在视图中点选平面或圆柱面，然后按 D。");return}
                     trigger("push")
@@ -460,7 +465,7 @@ final class Studio:ObservableObject {
         case "isolate":solo = solo.isEmpty ? (focus?.id ?? ""):"";viewID+=1;return
         case "flow","flow3":guard focus != nil || parts.count==1 else{notice("请先选择一个实体");return};panelData=[:];panel=k;return
         case "flat","flatDXF":
-            guard let f=doc.features.last(where:{["strip","sheet"].contains($0.kind) && !$0.skip && (focus==nil || focus?.id==$0.id)}) else{notice("请先插入折弯板。");return}
+            guard let f=doc.activeFeatures.last(where:{["strip","sheet"].contains($0.kind) && !$0.skip && (focus==nil || focus?.id==$0.id)}) else{notice("请先插入折弯板。");return}
             if k=="flatDXF"{flatExport(f);return}
             var q=f;q.p["flat"]=(q.p["flat"]==1 ? 0:1);draft=q;editing=q.id;apply();return
         case "drawing","step","assembly","stl","iges","brep","group","bom":export(k);return

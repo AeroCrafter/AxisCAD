@@ -45,7 +45,7 @@ struct Look:Equatable {
 extension Studio {
     func look(_ piece:Piece, preview:Bool=true)->Look{
         var result=Look(body:.base(doc.features.first{$0.id==piece.id && $0.kind != "import"}?.color ?? piece.color))
-        for op in doc.features where op.kind=="paint" && op.target==piece.id {
+        for op in doc.activeFeatures where op.kind=="paint" && op.target==piece.id {
             result.apply(preview && op.id==editing ? draft ?? op : op)
         }
         if preview,editing==nil,let op=draft,op.kind=="paint",op.target==piece.id{result.apply(op)}

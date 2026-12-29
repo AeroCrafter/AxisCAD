@@ -76,6 +76,15 @@ struct Tree:View {
                     }
                     Button("重新命名…"){renameID=f.id;name=f.name}
                     Divider()
+                    Button("回退到此特征之前"){s.roll(to:i)}.disabled(!s.canRoll)
+                    if s.doc.rollbackBefore != nil {
+                        Button("滚动到末尾"){s.roll(to:s.doc.features.count)}.disabled(!s.canRoll)
+                    }
+                    Menu("调整顺序"){
+                        Button("上移一项"){s.moveInTree(i,by:-1)}.disabled(!s.canRoll || i==0)
+                        Button("下移一项"){s.moveInTree(i,by:1)}.disabled(!s.canRoll || i+1>=s.doc.activeCount)
+                    }
+                    Divider()
                     Button(f.skip ? "解除压缩":"压缩"){s.change(i)}
                     Button("删除",role:.destructive){s.change(i,delete:true)}
                 }
@@ -129,7 +138,7 @@ struct Tree:View {
                             row("注解",".text.bubble",open:expanded.contains("dimensions")){fold("dimensions")}
                                 .onTapGesture{fold("dimensions")}
                             if expanded.contains("dimensions"){
-                                ForEach(s.doc.features.filter{!$0.dims.isEmpty}){f in
+                                ForEach(s.doc.activeFeatures.filter{!$0.dims.isEmpty}){f in
                                     row(f.name+"   "+f.summary,"smart",level:2).onTapGesture{s.selectFeature(f);s.trigger("dim")}
                                 }
                             }
@@ -177,9 +186,16 @@ struct Tree:View {
                             }
                         }
                         if matches("原点"){row("原点",".move.3d").onTapGesture{s.orbit?.centerOrigin()}.help("将原点移到屏幕中央")}
-                        let absorbed=s.doc.absorbed
-                        ForEach(Array(s.doc.features.enumerated()),id:\.element.id){i,f in
-                            if !absorbed.contains(f.id) && (matches(f.name) || s.doc.features.contains(where:{f.linkedIDs.contains($0.id) && matches($0.name)})){
+                        FeatureHistory(s:s){ i,f,inactive in
+                            if inactive {
+                                row(f.name,f.kind,muted:true)
+                                    .onTapGesture(count:2){s.roll(to:i+1)}
+                                    .help("已回退，双击将此特征纳入重建")
+                                    .contextMenu{
+                                        Button("向前滚动至此处"){s.roll(to:i+1)}.disabled(!s.canRoll)
+                                        Button("滚动到末尾"){s.roll(to:s.doc.features.count)}.disabled(!s.canRoll)
+                                    }
+                            }else{
                                 feature(f,i)
                             }
                         }

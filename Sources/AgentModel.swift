@@ -27,7 +27,17 @@ extension Studio {
                             "visible":!doc.hidden.contains(piece.id) && (solo.isEmpty || solo==piece.id),
                             "fixed":isFixed(piece.id)]
                        }]
-        if full{data["features"]=doc.features.map(\.agentInfo)}
+        if doc.rollbackBefore != nil {
+            data["rollbackBefore"]=doc.rollbackBefore;data["activeFeatureCount"]=doc.activeCount
+        }
+        if full {
+            let stop=doc.activeCount
+            data["features"]=doc.features.enumerated().map{ i,f -> Dict in
+                var record=f.agentInfo
+                if i>=stop{record["rolledBack"]=true;record["editable"]=Params()}
+                return record
+            }
+        }
         return data
     }
 
@@ -73,7 +83,7 @@ extension Studio {
             detail=plane.uppercased()+" · "+shape+" "+(f.points.isEmpty ? f.summary+" mm":"\(f.points.count) 点")
         case "extrude","revolve":
             let source=string("sketch")
-            guard let sketch=doc.features.last(where:{$0.kind=="sketch" && !$0.skip && (source==nil || $0.id==source)}) else{
+            guard let sketch=doc.activeFeatures.last(where:{$0.kind=="sketch" && !$0.skip && (source==nil || $0.id==source)}) else{
                 throw StatusError("缺少有效的驱动草图，请先调用 sketch。")
             }
             let op=string("operation") ?? "new"
@@ -105,7 +115,7 @@ extension Studio {
             f=Feature(command,nextName(tool(command).title),["r":number("radius"),"edges":all ? 3:1,"axis":axis],try target())
             detail=(all ? "全部边":["Z","Y","X"][Int(axis)]+" 向边")+" · "+fmt(number("radius"))+" mm"
         case "pattern":
-            guard let seed=doc.features.first(where:{$0.id==string("source") && $0.cutter && !$0.skip}) else{
+            guard let seed=doc.activeFeatures.first(where:{$0.id==string("source") && $0.cutter && !$0.skip}) else{
                 throw StatusError("请指定孔或拉伸切除的特征 ID")
             }
             let kind=string("mode") ?? "linear"
@@ -138,7 +148,7 @@ extension Studio {
             detail=["合并","相减","相交"][index]
         case "edit":
             let key=string("dimension") ?? ""
-            guard let i=doc.features.firstIndex(where:{$0.id==string("feature")}),
+            guard let i=doc.activeFeatures.firstIndex(where:{$0.id==string("feature")}),
                   let old=doc.features[i].agentEditable[key] else{throw StatusError("请从 inspect 返回的 editable 里选择可编辑尺寸。")}
             let value=number("value")
             guard old != value else{throw StatusError("该尺寸没有变化。")}
@@ -150,7 +160,7 @@ extension Studio {
             return (next,f,detail)
         default:throw StatusError("不支持的建模操作")
         }
-        next.features.append(f)
+        next.insertFeature(f)
         return (next,f,detail)
     }
 }

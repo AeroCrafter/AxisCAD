@@ -5,7 +5,7 @@ extension Feature {
     var usesCutter:Bool {pattern && p["patternFeature"]==1}
     var cutter:Bool {kind=="hole" || kind=="cut"}
     func patternSources(in project:Project)->[Feature]{
-        project.features.prefix(while:{$0.id != id}).filter{$0.cutter && !$0.skip && $0.target==target}
+        project.activeFeatures.prefix(while:{$0.id != id}).filter{$0.cutter && !$0.skip && $0.target==target}
     }
 
     // The persistent reference is a feature ID. Use its current dimensions,
@@ -111,6 +111,7 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=10 || rollbackBefore != nil || (configurations ?? [:]).values.contains(where:{$0.rollbackBefore != nil}) {return 10}
         if revision >= 9 || features.contains(where:{$0.hasNetwork}) ||
            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.hasNetwork})}) {return 9}
         if revision >= 8 || features.contains(where:{$0.bodyOperation}) ||

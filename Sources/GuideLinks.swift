@@ -25,7 +25,7 @@ extension Feature {
         return placed
     }
     func earlier(in doc: Project) -> [Feature] {
-        doc.features.prefix { $0.id != id }.filter { !$0.skip }
+        doc.activeFeatures.prefix { $0.id != id }.filter { !$0.skip }
     }
     var usableOutline: Feature? {
         guard kind == "sketch", !skip else { return nil }
@@ -139,7 +139,7 @@ extension Studio {
         case "sweep":
             if let item = activeFeature, !item.skip, item.canDrivePath {
                 op.usePath(item)
-            } else if let curve = doc.features.last(where: { !$0.skip && ["curve", "helix"].contains($0.kind) }) {
+            } else if let curve = doc.activeFeatures.last(where: { !$0.skip && ["curve", "helix"].contains($0.kind) }) {
                 op.usePath(curve)
             }
         default: break

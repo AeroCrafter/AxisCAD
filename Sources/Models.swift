@@ -142,6 +142,7 @@ struct Project:Codable,Equatable{
     var material:Material?
     var currentConfig:String?
     var configurations:[String:ModelConfig]?
+    var rollbackBefore:String?
     static func constrained()->Project{
         var a=Feature("pad","全约束矩形",["w":84,"h":58,"depth":6],"","base")
         a.rectangleRelations()

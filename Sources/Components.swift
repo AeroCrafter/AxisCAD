@@ -6,12 +6,13 @@ import UniformTypeIdentifiers
 extension Project {
     static func readProject(_ file: URL) throws -> Project {
         let project = try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-        guard (1...9).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
+        guard (1...10).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
             throw StatusError("项目版本或特征 ID 无效。")
         }
         return project
     }
     mutating func buildRequest(in temp:URL)throws -> Dict {
+        if rollbackBefore != nil {return try historyRequest(in:temp)}
         for i in features.indices where !features[i].skip {
             let f=features[i]
             guard f.finish?.valid != false else{throw StatusError("外观参数无效。")}
@@ -77,7 +78,7 @@ extension Studio {
                     part.asset=part.id+"."+(ext=="axis" ? "brep":ext)
                     next.assets[part.asset] = try ext=="axis" ? Project.snapshot(file,in:temp) : Data(contentsOf:file)
                     if groundFirst && index==0 { next.fixed=[part.id:[]] }
-                    next.features.append(part)
+                    next.insertFeature(part)
                 }
                 let updated=next
                 DispatchQueue.main.async {
@@ -85,7 +86,7 @@ extension Studio {
                     self.rebuild(updated,fit:true){
                         self.tab=3;self.manager=0
                         if self.url==nil && self.name=="零件1"{self.name="装配体1"}
-                        if let id=updated.features.last?.id{self.select(Pick(id:id))}
+                        if let id=updated.activeFeatures.last?.id{self.select(Pick(id:id))}
                         self.show("已插入 \(files.count) 个零部件"+(groundFirst ? " · 首件已固定":"")+" · G 移动，J 配合")
                     }
                 }

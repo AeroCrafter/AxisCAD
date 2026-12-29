@@ -999,6 +999,57 @@ func smoke(_ s:Studio,folder:String){
                 precondition(simd_length(stage.cameraAxes.columns.2-old.columns.2)<1e-8)
                 print("PASS 26 view directions, front and rear previews, click alignment and exact cancellation")
                 if ProcessInfo.processInfo.environment["AXIS_VERIFY_EXPORT"]=="1" {try! verifyExamples(dir,temporary:s.temp)}
+                s.dirty=false;s.openSample(13)
+            case 111:
+                precondition(s.doc.activeCount==4)
+                s.roll(to:1)
+            case 112:
+                precondition(s.doc.activeCount==1 && s.doc.features.count==4)
+                let v=s.kernel.request(["action":"mass","keys":["plate"]])["volume"] as! Double
+                precondition(abs(v-102400)<1e-5)
+                record(dir,"rollback")
+                s.trigger("hole");s.draft?.p["x"]=14;s.draft?.p["d"]=5;s.apply()
+            case 113:
+                precondition(s.doc.activeCount==2 && s.doc.features.count==5)
+                precondition(s.doc.features[1].kind=="hole" && s.doc.features[2].id=="taper")
+                s.url=dir.appendingPathComponent("History.axis")
+                s.archive();s.open(s.url)
+            case 114:
+                precondition(s.doc.revision==10 && s.doc.rollbackBefore=="taper")
+                let volume=s.kernel.request(["action":"mass","keys":["plate"]])["volume"] as! Double
+                precondition(abs(volume-102400+100*Double.pi)<1e-4)
+                s.roll(to:3)
+            case 115:
+                precondition(s.doc.activeCount==3 && s.rollKey(126))
+            case 116:
+                precondition(s.doc.activeCount==2)
+                s.historyStep(false)
+            case 117:
+                precondition(s.doc.activeCount==3)
+                s.historyStep(true)
+            case 118:
+                precondition(s.doc.activeCount==2)
+                s.roll(to:s.doc.features.count)
+            case 119:
+                precondition(s.doc.rollbackBefore==nil && s.parts.count==1 && s.doc.activeCount==5)
+                record(dir,"history-restored")
+                var project=Project.spring()
+                project.rollbackBefore="wire";project.features[1].skip=true
+                let partial=try! project.buildRequest(in:s.temp)
+                precondition((partial["features"] as? [Dict])?.count==2 && project.fileRevision==10)
+                try! project.switchConfig("Short",create:true)
+                project.rollbackBefore=nil
+                let invalid=try? project.buildRequest(in:s.temp)
+                precondition(invalid==nil)
+                try! project.switchConfig("默认",create:false)
+                precondition(project.rollbackBefore=="wire")
+                s.roll(to:0)
+            case 120:
+                precondition(s.parts.isEmpty && s.doc.activeCount==0 && s.doc.features.count==5)
+                s.roll(to:s.doc.features.count)
+            case 121:
+                precondition(s.parts.count==1 && s.doc.activeCount==5)
+                print("PASS rollback, inserting ahead of the cursor, undo, redo, reopen, independent configurations and end")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
