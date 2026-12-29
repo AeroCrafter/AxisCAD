@@ -199,6 +199,7 @@ final class Studio:ObservableObject {
         #endif
     }
     func save(asCopy:Bool=false){
+        if let native=SWWindow.current {native.save();return}
         guard !busy,!atStart,chooser==nil,panel.isEmpty else{return}
         if drawingFile != nil{saveDrawing();return}
         if hasCommand{notice("先应用或取消当前特征。");return}
@@ -229,14 +230,21 @@ final class Studio:ObservableObject {
             let p=NSOpenPanel();p.allowsMultipleSelection=append;p.directoryURL=inFolder
             if forDrawing{p.message="选择要生成工程图的零件或装配体。"}
             if append{p.message="可以多选，每个文件作为一个独立零部件插入，保留原始坐标。"}
-            p.allowedContentTypes=Self.formats.compactMap{UTType(filenameExtension:$0)}
+            let types=Self.formats + (append || forDrawing ? [] : NativeSWEngine.formats)
+            p.allowedContentTypes=types.compactMap{UTType(filenameExtension:$0)}
             guard p.runModal() == .OK else{return};files=p.urls
         }
         if append{insertComponents(files);return}
-        guard let file=files.first,canDiscard() else{return}
+        guard let file=files.first else{return}
+        if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
+            guard !forDrawing else{notice("工程图需要实体模型。请打开 STEP 文件。");return}
+            SWWindow.open(file)
+            return
+        }
+        guard canDiscard() else{return}
         let ext=file.pathExtension.lowercased()
         do{
-            guard Self.formats.contains(ext) else{throw StatusError("支持 STEP、IGES、BREP 和 .axis 项目。请先在 SOLIDWORKS 将原生模型另存为 STEP。")}
+            guard Self.formats.contains(ext) else{throw StatusError("支持 SLDPRT、SLDASM、STEP、IGES、BREP 和 .axis 项目。")}
             let title=file.deletingPathExtension().lastPathComponent
             let project:Project
             if ext=="axis"{

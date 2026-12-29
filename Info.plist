@@ -22,6 +22,7 @@
 <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>axis</string></array></dict>
 </dict></array>
 <key>CFBundleDocumentTypes</key><array>
+<dict><key>CFBundleTypeName</key><string>SOLIDWORKS Part and Assembly</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>sldprt</string><string>sldasm</string></array></dict>
 <dict><key>CFBundleTypeName</key><string>AxisCAD 设计项目</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>studio.aerocrafter.axis-project</string></array></dict>
 <dict><key>CFBundleTypeName</key><string>CAD Exchange</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>step</string><string>stp</string><string>igs</string><string>iges</string><string>brep</string></array></dict>
 </array>

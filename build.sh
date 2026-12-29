@@ -17,7 +17,7 @@ APP="$R/AxisCAD.app"
 RES="$APP/Contents/Resources"
 mkdir -p "$RES" "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"
-cp LICENSE NOTICE Resources/{Guide.txt,Part.png,Assembly.png,Drawing.pdf} "$R"/{LICENSE_LGPL_21,OCCT_LGPL_EXCEPTION}.txt "$RES/"
+cp LICENSE NOTICE Resources/{StepRelayNative.pyz,Guide.txt,Part.png,Assembly.png,Drawing.pdf} "$R"/{LICENSE_LGPL_21,OCCT_LGPL_EXCEPTION}.txt "$RES/"
 if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];then
     swift -module-cache-path "$R/cache" scripts/Icon.swift "$R/AxisCAD.iconset"
     iconutil --convert icns "$R/AxisCAD.iconset" -o "$R/AxisCAD.icns"

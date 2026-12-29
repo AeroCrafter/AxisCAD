@@ -55,6 +55,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         if s != nil{return}
         s=studio
         monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] e in
+            if let native=SWWindow.current, NSApp.modalWindow == nil, e.charactersIgnoringModifiers?.lowercased()=="s",
+               e.modifierFlags.contains(.command) || e.modifierFlags.contains(.control) {
+                native.save();return nil
+            }
             guard let s=self?.s,let w=NSApp.keyWindow,w===(s.ownerWindow ?? NSApp.mainWindow),
                   e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
             return s.handleKey(e,window:w) ? nil:e
@@ -69,7 +73,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         #endif
         studio.show("选择文档类型，或打开已有文件")
         DispatchQueue.main.async {
-            if studio.atStart && !studio.busy {studio.chooseDocument()}
+            if studio.atStart && !studio.busy && SWWindow.openWindows.isEmpty {studio.chooseDocument()}
         }
     }
     func application(_ application:NSApplication,open urls:[URL]){
@@ -78,7 +82,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
         guard let s else{return .terminateNow}
-        if s.busy{return .terminateCancel}
+        if s.busy || SWWindow.openWindows.contains(where: { $0.busy }) {return .terminateCancel}
+        for editor in SWWindow.openWindows where !editor.changes.isEmpty {
+            if let window=editor.window, !editor.windowShouldClose(window){return .terminateCancel}
+        }
         if s.waiting != nil && !NSAlert.ask("仍在等待 SOLIDWORKS 写入","退出后请到共享目录取回结果。","退出"){return .terminateCancel}
         if s.canDiscard(){try? FileManager.default.removeItem(at:s.temp);return .terminateNow}
         return .terminateCancel

@@ -5,3 +5,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 Third-party components retain their own licenses. AxisCAD is an independent
 project and is not affiliated with or endorsed by Dassault Systèmes.
+
+StepRelay Native is bundled as a source-only Python zipapp in Resources.
+The archive includes its MIT license and the licenses of sldprt-export
+(MIT) and SWFormat (Apache 2.0). See NOTICE inside StepRelayNative.pyz
+for source repositories, revisions and attribution.
