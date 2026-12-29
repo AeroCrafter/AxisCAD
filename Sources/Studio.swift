@@ -24,7 +24,7 @@ final class Studio:ObservableObject {
     @Published var snap=true
     @Published var sketchAnchor:CGPoint?
     @Published var slotSizing=false
-    @Published var offsetting=false
+    @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
     @Published var previewID=0
     @Published var wireframe=false
@@ -155,7 +155,7 @@ final class Studio:ObservableObject {
     func orient(_ i:Int){orientation=i;fitRequest+=1}
     func openSample(_ i:Int){
         guard canDiscard() else{return}
-        let a:[(Project,String)]=[(.demo(),"法兰安装板"),(.fixture(),"定位轴装配"),(.skin(),"变截面放样"),(.sheet(),"U 形支架"),(Project(),"零件1"),(.constrained(),"全约束矩形"),(.closedLoop(),"三层闭环装配"),(.strip(),"异向折弯支架"),(.coupling(),"双槽联轴盘")]
+        let a:[(Project,String)]=[(.demo(),"法兰安装板"),(.fixture(),"定位轴装配"),(.skin(),"变截面放样"),(.sheet(),"U 形支架"),(Project(),"零件1"),(.constrained(),"全约束矩形"),(.closedLoop(),"三层闭环装配"),(.strip(),"异向折弯支架"),(.coupling(),"双槽联轴盘"),(.roundedFrame(),"圆角安装框")]
         rebuild(a[i].0,mode:3,fit:true){self.url=nil;self.name=a[i].1}
     }
     func canDiscard()->Bool{
@@ -204,7 +204,7 @@ final class Studio:ObservableObject {
         do{
             if ext=="axis"{
                 let project=try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-                guard (1...2).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
+                guard (1...3).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
                 rebuild(project,mode:3,fit:true){self.remember(file);self.url=file;self.name=file.deletingPathExtension().lastPathComponent}
                 return
             }
@@ -258,6 +258,7 @@ final class Studio:ObservableObject {
         rebuild(next)
     }
     func apply(){
+        if adjustment.active{commitAdjustment();return}
         if sketching {finishSketch();return}
         commitDraft()
     }
@@ -279,6 +280,8 @@ final class Studio:ObservableObject {
     func trigger(_ k:String){
         guard !busy else{return}
         showPalette=false;floatingBar="";problem=""
+        if adjustment.active{if adjustment.command==k{endAdjustment()}else{notice("请先确定或取消当前草图操作。")};return}
+        if ["sketchOffset","sketchFillet","construction"].contains(k){startAdjustment(k);return}
         if sketchTools[k] != nil {chooseTool(k);return}
         if k=="convert" || k=="convertAll"{convertFace(includeInner:k=="convertAll");return}
         if k=="sketch" {
@@ -293,15 +296,9 @@ final class Studio:ObservableObject {
             return
         }
         if k=="snap" {snap.toggle();return}
-        if k=="sketchOffset"{
-            guard sketching,!sketchBlank,sketchAnchor==nil,!slotSizing,let f=draft,[0,1,6,7].contains(f.profileIndex) else{notice("请先选择矩形、圆、直槽口或正多边形。");return}
-            treeVisible=true;manager=1;quick=false;smartDimension=false;sketchTool=""
-            offsetting.toggle();return
-        }
         if k=="smart" || k=="relations" || k=="solve" {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
-            offsetting=false
             manager=1;treeVisible=true;quick=false
             if k=="smart" {sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
             if k=="solve" {solveDraft()}

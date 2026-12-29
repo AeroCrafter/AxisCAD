@@ -20,7 +20,7 @@ extension Feature {
     }
     mutating func useSketch(_ sketch:Feature) {
         for key in profileKeys { p[key]=sketch.p[key] }
-        contours=sketch.contours
+        contours=sketch.contours;detail=sketch.detail
         points=sketch.points
         relations=sketch.relations
         basis=sketch.basis
@@ -41,6 +41,7 @@ extension Project {
             features[index].useSketch(sketch)
         } else {
             _=try features[index].solveSketch()
+            try features[index].resolveOffsets()
         }
     }
     var absorbed:Set<String> { Set(features.compactMap{$0.skip ? nil:$0.sketchID}) }
@@ -147,7 +148,7 @@ extension Studio {
             f.setPlaneOrigin()
         }
         f.points=[]
-        f.relations=nil
+        f.detail=nil;f.relations=nil
         sketchFreedom=nil
         sketchBlank=true
         f.p["profile"]=Double(mode)
@@ -157,7 +158,7 @@ extension Studio {
         }
         draft=f
         sketchTool=id
-        offsetting=false
+        adjustment=SketchAdjustment()
         smartDimension=false
         sketchAnchor=nil
         quick=false
@@ -176,7 +177,7 @@ extension Studio {
     func undoSketch(_ redo:Bool) {
         guard let draft,let item=redo ? sketchRedo.popLast():sketchUndo.popLast() else{return}
         if redo {sketchUndo.append((draft,sketchBlank))} else {sketchRedo.append((draft,sketchBlank))}
-        slotSizing=false;offsetting=false;smartDimension=false;self.draft=item.0
+        slotSizing=false;adjustment=SketchAdjustment();smartDimension=false;self.draft=item.0
         sketchBlank=item.1
         sketchAnchor=nil
         sketchFreedom=nil
@@ -194,11 +195,12 @@ extension Studio {
         show("编辑草图 · "+source.planeTitle)
     }
     func checkSketch()->Bool {
-        guard !offsetting else{notice("请先确定或取消等距实体。");return false}
+        guard !adjustment.active else{notice("请先确定或取消当前草图操作。");return false}
         if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
         guard var f=draft, !sketchBlank,sketchAnchor==nil,!slotSizing else {notice("请完成草图轮廓。");return false}
         do {
             _=try f.solveSketch()
+            try f.resolveOffsets()
             let mode=Int(f.p["profile"] ?? 0)
             if (3...5).contains(mode) && (f.points.count<3 || (mode==5 && f.points.count != 3)){throw StatusError("请完成封闭轮廓。")}
             draft=f
@@ -254,7 +256,7 @@ extension Studio {
         sketchTool=""
         smartDimension=false
         sketchAnchor=nil
-        slotSizing=false;offsetting=false;sketchUndo=[];sketchRedo=[]
+        slotSizing=false;adjustment=SketchAdjustment();sketchUndo=[];sketchRedo=[]
         sketchFreedom=nil
         quick=false
         manager=0
@@ -263,7 +265,7 @@ extension Studio {
     }
     func escapeCommand() {
         if !floatingBar.isEmpty {floatingBar="";return}
-        if offsetting{offsetting=false;return}
+        if adjustment.active{endAdjustment();return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
             if sketchAnchor != nil || slotSizing {undoSketch(false)}
             if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}

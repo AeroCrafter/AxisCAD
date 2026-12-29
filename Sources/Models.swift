@@ -38,7 +38,7 @@ let toolset:[[Tool]] = [
      Tool("centerRect","中心矩形","rectangle.dashed"),Tool("circle","圆","circle","C"),
      Tool("ellipse","椭圆","oval"),Tool("arc","三点圆弧","circle.bottomhalf.filled","A"),
      Tool("spline","样条曲线","scribble.variable","B"),Tool("slot","直槽口","capsule"),Tool("centerSlot","中心直槽口","capsule.inset.filled"),
-     Tool("polygon","多边形","hexagon"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("relations","显示/删除几何关系","link"),
+     Tool("polygon","多边形","hexagon"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("sketchFillet","草图圆角","angle"),Tool("construction","构造线","line.diagonal"),Tool("relations","显示/删除几何关系","link"),
      Tool("solve","求解草图","checkmark.circle"),Tool("snap","网格捕捉","grid")]]
 func tool(_ k:String)->Tool {toolset.flatMap{$0}.first{$0.id==k} ?? Tool(k,k=="import" ? "导入":"特征","cube")}
 let sections0:[[Double]]=[[0,0,0,62,62,2],[22,3,0,68,58,2],[48,7,0,45,37,2],[76,9,0,19,19,2]]
@@ -47,6 +47,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var id=UUID().uuidString, kind:String, name:String, p:Params
     var sketchID:String?
     var contours:[SketchContour]?
+    var detail:SketchDetail?
     var openings:[[Double]]?
     var relations:[Relation]?
     var points=[[Double]](), basis=[Double](), target="",other="",color="A5AFBE",skip=false,asset=""
@@ -54,8 +55,13 @@ struct Feature: Codable, Identifiable, Equatable {
         kind=k;name=title.isEmpty ? tool(k).title:title
         p=params;target=base;if !key.isEmpty{id=key}
     }
-    func request(_ file:String)->Dict {
-        ["id":id,"kind":kind,"name":name,"p":p,"points":points,"basis":basis,"target":target,"other":other,"skip":skip,"color":color,"file":file,"openings":openings ?? [],"contours":(contours ?? []).map{$0.record(basis)}]
+    func request(_ file:String)throws->Dict {
+        var out=try contourRecord()
+        out["id"]=id;out["kind"]=kind;out["name"]=name;out["target"]=target
+        out["other"]=other;out["skip"]=skip;out["color"]=color
+        out["file"]=file;out["openings"]=openings ?? []
+        out["contours"]=try (contours ?? []).map{try $0.feature(basis).contourRecord()}
+        return out
     }
     var summary:String {
         if kind=="sketch" && profileIndex==6{return "中心距 "+fmt(p["span"] ?? 20)+"   宽 "+fmt(p["d"] ?? 10)}

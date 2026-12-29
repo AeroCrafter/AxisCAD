@@ -14,8 +14,9 @@ struct QuickEdit:View {
                 }
                 Button("求解标注"){s.solveDraft()}
             }
+            if op.linkedOffset && s.sketching{LinkedDistanceEditor(s:s,distance:op.detail?.distance ?? 0).id(op.detail?.id)}
             if op.dims.isEmpty && !op.constrained{Text("在完整属性中编辑控制点").font(.callout)}
-            ForEach(op.dims.filter{op.sketchID==nil || !profileKeys.contains($0)},id:\.self){key in
+            ForEach(op.dims.filter{!(op.linkedOffset && s.sketching) && (op.sketchID==nil || !profileKeys.contains($0))},id:\.self){key in
                 Scalar(title:dimNames[key] ?? key,value:Binding(get:{op.p[key] ?? 0},set:{op.p[key]=$0}))
             }
         }.padding(14)

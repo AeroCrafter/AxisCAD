@@ -49,11 +49,11 @@ struct AcceptCancel:View {
         HStack(spacing:corner ? 0:5){
             if !s.choosingPlane{
                 Button{s.apply()}label:{
-                    if s.sketching {CommandIcon(id:"sketch",size:corner ? 31:19)}
+                    if s.sketching && !s.adjustment.active {CommandIcon(id:"sketch",size:corner ? 31:19)}
                     else{Image(systemName:"checkmark").foregroundStyle(Color(nsColor:rgb("228534")))}
-                }.help(s.sketching ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching ? "退出草图":"确定")
+                }.help(s.sketching && !s.adjustment.active ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching && !s.adjustment.active ? "退出草图":"确定")
             }
-            Button{s.cancel()}label:{Image(systemName:"xmark").foregroundStyle(Color(nsColor:rgb("CF3432")))}.help("取消").accessibilityLabel("取消")
+            Button{if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{Image(systemName:"xmark").foregroundStyle(Color(nsColor:rgb("CF3432")))}.help("取消").accessibilityLabel("取消")
         }.buttonStyle(.plain).font(.system(size:corner ? 27:18,weight:.bold)).padding(corner ? 10:2)
     }
 }
@@ -218,7 +218,8 @@ struct Manager:View {
             else if s.manager==3{ConfigManager(s:s)}
             else if s.manager==2{DisplayManager(s:s)}
             else if s.draft != nil {
-                if s.quick{
+                if s.adjustment.active{SketchAdjustPanel(s:s)}
+                else if s.quick{
                     HStack{Text("尺寸").bold();Spacer();AcceptCancel(s:s)}.padding(9)
                     Divider()
                     ScrollView{
@@ -391,10 +392,10 @@ struct TaskRail:View{
                     else{ScrollView{
                         VStack(alignment:.leading,spacing:0){
                             if s.taskPane=="设计库"{
-                                ForEach([8,0,5,1,2,3,7,6],id:\.self){i in
+                                ForEach([9,8,0,5,1,2,3,7,6],id:\.self){i in
                                     Button{s.openSample(i)}label:{
-                                        HStack{CommandIcon(id:["pad","mate","loft","sheet","","sketch","mate","strip","radial"][i],size:22)
-                                            Text(["法兰安装板","定位轴装配","变截面放样","U 形折弯板","","全约束矩形","三层闭环装配","异向折弯支架","双槽联轴盘"][i]);Spacer()
+                                        HStack{CommandIcon(id:["pad","mate","loft","sheet","","sketch","mate","strip","radial","sketchFillet"][i],size:22)
+                                            Text(["法兰安装板","定位轴装配","变截面放样","U 形折弯板","","全约束矩形","三层闭环装配","异向折弯支架","双槽联轴盘","圆角安装框"][i]);Spacer()
                                         }.padding(9)
                                     }
                                 }

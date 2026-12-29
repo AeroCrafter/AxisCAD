@@ -18,50 +18,6 @@ extension Feature {
             return CGPoint(x:r*cos(t),y:r*sin(t))
         }
     }
-    func offsetProfile(by distance:Double)throws->Feature{
-        guard abs(distance)>=0.001 else{throw StatusError("请输入非零的等距距离。")}
-        guard (contours?.count ?? 0)<100 else{throw StatusError("轮廓数量已达上限。")}
-        var copy=self
-        switch profileIndex {
-        case 0:
-            copy.p["w"]=(p["w"] ?? 45)+2*distance
-            copy.p["h"]=(p["h"] ?? 28)+2*distance
-        case 1,6,7:
-            let ratio=profileIndex==7 ? cos(Double.pi/Double(polygonSides)):1
-            copy.p["d"]=(p["d"] ?? 10)+2*distance/ratio
-        default:throw StatusError("请选择矩形、圆、直槽口或正多边形。")
-        }
-        let keys=profileIndex==0 ? ["w","h"]:["d"]
-        guard keys.allSatisfy({(0.001..<1e6).contains(copy.p[$0] ?? 0)}) else{throw StatusError("等距后轮廓消失或过大。")}
-        copy.contours=(contours ?? [])+[SketchContour(self)]
-        return copy
-    }
-}
-extension Studio {
-    func addOffset(_ distance:Double){
-        guard let f=draft,sketching,!sketchBlank,sketchAnchor==nil,!slotSizing else{return}
-        do{
-            let result=try f.offsetProfile(by:distance)
-            rememberSketch();draft=result;offsetting=false;sketchTool="";smartDimension=false
-            show("已保留原轮廓并创建独立等距轮廓")
-        }catch{notice(error.localizedDescription)}
-    }
-}
-struct OffsetEditor:View {
-    @ObservedObject var s:Studio
-    @State private var distance=2.0
-    var body:some View {
-        VStack(alignment:.leading,spacing:5){
-            Caption("等距实体")
-            Scalar(title:"距离 (mm)",value:$distance)
-            Text("正值向外，负值向内。保留原轮廓。").font(.caption)
-            HStack{
-                Button("反向"){distance = -distance}
-                Button("确定"){s.addOffset(distance)}
-                Button("取消"){s.offsetting=false}
-            }.controlSize(.small)
-        }.padding(8).background(paper)
-    }
 }
 
 extension SketchView {

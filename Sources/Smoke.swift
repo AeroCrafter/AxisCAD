@@ -86,6 +86,16 @@ func smoke(_ s:Studio,folder:String){
                 print("DISC",bore,expected,actual)
                 precondition(s.parts.count==1 && abs(expected-actual)<0.001)
             }
+            func frameVolume(_ width:Double,_ drilled:Bool=false){
+                let id=s.parts.first!.id
+                let m=s.kernel.request(["action":"mass","keys":[id]])
+                let a=(width+6)*56-(width-6)*44
+                let corners=(4-Double.pi)*(169-49)
+                let expected=(a-corners-(drilled ? 4*Double.pi*1.6*1.6:0))*8
+                let actual=m["volume"] as? Double ?? 0
+                print("FRAME",width,expected,actual);fflush(stdout)
+                precondition(s.parts.count==1 && abs(expected-actual)<0.001)
+            }
             switch i{
             case 0:
                 guard s.parts.count==1 else{exit(10)}
@@ -134,7 +144,7 @@ func smoke(_ s:Studio,folder:String){
                 precondition(!key("q",12,.command))
                 s.orient(0)
                 print("PASS Windows keys, normal, menus, text focus and Mac passthrough")
-                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip()),("10-双槽联轴盘",Project.coupling())] {
+                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip()),("10-双槽联轴盘",Project.coupling()),("11-圆角安装框",Project.roundedFrame())] {
                     try! JSONEncoder().encode(pr).write(to:dir.appendingPathComponent(name+".axis"),options:.atomic)
                 }
                 s.edit(s.doc.features[0]);s.quick=true;s.draft?.p["w"]=108
@@ -434,7 +444,7 @@ func smoke(_ s:Studio,folder:String){
                 click(-30,-8);click(0,-8)
                 precondition(s.slotSizing);click(-15,-3)
                 precondition(s.draft?.p["span"]==30 && s.draft?.p["d"]==10 && !s.slotSizing)
-                s.trigger("sketchOffset");s.addOffset(2)
+                s.trigger("sketchOffset");s.adjustment.distance=2;s.apply()
                 precondition(s.draft?.p["d"]==14 && s.draft?.contours?.count==1)
                 s.historyStep(false);precondition(s.draft?.p["d"]==10)
                 s.historyStep(true);precondition(s.draft?.p["d"]==14)
@@ -450,6 +460,64 @@ func smoke(_ s:Studio,folder:String){
                 let rings=30*4+Double.pi*(49-25)
                 precondition(abs((result["volume"] as? Double ?? 0)-13*(rings+1.5*sqrt(3.0)*169))<0.001)
                 print("PASS AppKit slot, offset, undo/redo, cancel, polygon and two-direction solid")
+                s.dirty=false;s.openSample(4);i=61;proceed();return
+            case 61:
+                s.choosePlane(.top);s.trigger("centerRect")
+                SketchView(s:s).update(CGPoint(x:44,y:-25),.zero,true,1,.zero)
+                s.sketchTool=""
+                let original=s.draft
+                s.trigger("sketchFillet");s.adjustment.radius=26;s.adjustment.selected=Set(0..<4)
+                s.apply()
+                precondition(!s.problem.isEmpty && s.draft==original && s.adjustment.active)
+                s.escapeCommand();precondition(s.draft==original && s.sketching)
+                s.trigger("sketchFillet");s.adjustment.radius=10;s.adjustment.virtualCorners=true
+            case 62:
+                guard let w=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}),
+                      let input=findSketchInput(w.contentView!) else{exit(91)}
+                let scale=min(input.bounds.width/144,input.bounds.height/118)
+                for v in s.draft!.corners{
+                    let p=CGPoint(x:input.bounds.midX+v.x*scale,y:input.bounds.midY-v.y*scale)
+                    for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp]{
+                        w.sendEvent(NSEvent.mouseEvent(with:type,location:input.convert(p,to:nil),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!)
+                    }
+                }
+                precondition(s.adjustment.selected.count==4 && s.displaySketch?.detail?.radii[2]==10)
+            case 63:
+                record(dir,"sketch-fillet")
+                s.apply();precondition(s.draft?.hasRounds==true)
+                s.historyStep(false);precondition(s.draft?.hasRounds==false)
+                s.historyStep(true);precondition(s.draft?.hasRounds==true)
+                s.trigger("sketchOffset");s.adjustment.both=true;s.adjustment.distance=3;s.adjustment.baseConstruction=true
+            case 64:
+                record(dir,"bidirectional")
+                s.apply()
+                precondition(s.draft?.contours?.count==2 && s.draft?.linkedOffset==true)
+                precondition(s.draft?.detail?.radii[0]==13 && s.draft?.contours?[1].detail?.radii[0]==7)
+                s.activateContour(0)
+                precondition(s.draft?.construction==true)
+                s.trigger("construction");precondition(s.draft?.construction==false)
+                s.historyStep(false);precondition(s.draft?.construction==true)
+                s.trigger("pad");s.draft?.p["depth"]=8;s.apply()
+            case 65:
+                frameVolume(88)
+                s.editSketch(s.doc.features[1]);s.draft?.p["w"]=100
+                precondition(s.displaySketch?.contours?[0].p["w"]==106)
+                s.apply()
+            case 66:
+                frameVolume(100)
+                s.url=dir.appendingPathComponent("linked-frame.axis");s.save();s.open(s.url)
+            case 67:
+                precondition(s.doc.revision==3 && s.doc.features.first?.construction==true)
+                frameVolume(100)
+                s.openSample(9)
+            case 68:
+                frameVolume(88,true)
+                record(dir,"rounded-frame")
+                let output=dir.appendingPathComponent("frame.step")
+                let r=s.kernel.request(["action":"export","format":"step","keys":["frame"],"file":output.path])
+                precondition(r["error"]==nil)
+                try! checkSketchDetails()
+                print("PASS corner picks, invalid radius rollback, linked bidirectional offset, construction, resize, undo and reopen")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
@@ -457,5 +525,55 @@ func smoke(_ s:Studio,folder:String){
         }
     }
     proceed()
+}
+#endif
+
+#if AXIS_TEST
+private func checkSketchDetails()throws{
+    let kernel=AxisKernel()
+    func build(_ f:Feature)throws->Dict{
+        let op=try f.request("")
+        return kernel.request(["action":"build","features":[op]])
+    }
+    func volume(_ f:Feature)throws->Double{
+        let response=try build(f)
+        precondition(response["error"]==nil)
+        return kernel.request(["action":"mass","keys":[f.id]])["volume"] as! Double
+    }
+    var base=Feature("pad","板",["profile":0,"w":30,"h":20,"depth":3])
+    base.rectangleRelations()
+    base.detail=SketchDetail(radii:[0:2,2:4],individual:true)
+    _=try base.solveSketch()
+    let v=try volume(base)
+    precondition(abs(v-3*(600-(1-Double.pi/4)*20))<0.001 && base.relations?.count==8)
+    let ring=Feature("pad","环",["profile":1,"d":40,"depth":5])
+    var offset=SketchAdjustment(command:"sketchOffset",distance:2,both:true,baseConstruction:true)
+    var test=try offset.applying(to:ring)
+    let v2=try volume(test)
+    precondition(abs(v2-Double.pi*160*5)<0.001)
+    try test.changeOffset(3)
+    let both=try volume(test)
+    precondition(abs(both-Double.pi*240*5)<0.001 && test.contours?[1].detail?.distance == -3)
+    let geometry=try base.cornerGeometry()
+    precondition(base.sketchDistance(geometry[0].mid)<1e-6)
+    precondition(base.sketchDistance(geometry[0].vertex)>0.8)
+    test.contours?.remove(at:0)
+    do{try test.resolveOffsets();preconditionFailure("missing base accepted")}catch is StatusError{}
+    offset.offsetConstruction=true
+    var guides=try offset.applying(to:ring)
+    let bad=try build(guides)
+    precondition(bad["error"] != nil)
+    guides.kind="sketch"
+    let allowed=try build(guides)
+    precondition(allowed["error"]==nil)
+    offset.baseConstruction=false
+    let v3=try volume(offset.applying(to:ring))
+    precondition(abs(v3-Double.pi*400*5)<0.001)
+    var polygon=Feature("pad","六边形",["profile":7,"d":40,"sides":6,"rotation":33,"depth":4])
+    polygon.detail=SketchDetail(radii:[0:2,1:2,2:2,3:2,4:2,5:2])
+    let v4=try volume(polygon)
+    let removal=24*(1/sqrt(3.0)-Double.pi/6)
+    precondition(abs(v4-4*(600*sqrt(3.0)-removal))<0.001)
+    print("PASS constrained corners, independent radii, circular offsets, construction-only sketch and rotated polygon")
 }
 #endif

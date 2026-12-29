@@ -6,21 +6,21 @@ struct SketchContour:Codable,Equatable {
     var p:Params
     var points:[[Double]]
     var relations:[Relation]?
+    var detail:SketchDetail?
     init(_ feature:Feature){
         p=feature.p.filter{profileKeys.contains($0.key)}
         points=feature.points
-        relations=feature.relations
+        relations=feature.relations;detail=feature.detail
     }
-    func record(_ basis:[Double])->Dict{["p":p,"points":points,"basis":basis]}
     func feature(_ basis:[Double])->Feature{
         var f=Feature("sketch","草图",p)
-        f.basis=basis;f.points=points;f.relations=relations
+        f.basis=basis;f.points=points;f.relations=relations;f.detail=detail
         return f
     }
     var name:String{
         let names=["矩形","圆","椭圆","折线","样条曲线","圆弧","直槽口","多边形"]
         let i=Int(p["profile"] ?? 0)
-        return names.indices.contains(i) ? names[i]:"轮廓"
+        return (detail?.construction==true ? "构造 · ":detail?.source != nil ? "等距 · ":"")+(names.indices.contains(i) ? names[i]:"轮廓")
     }
 }
 extension Feature{
@@ -51,6 +51,10 @@ extension Feature{
     // Distance to the visible curve, used for switching the active dimension target.
     func sketchDistance(_ point:CGPoint)->Double{
         let x=point.x-sketchOffset.x,y=point.y-sketchOffset.y
+        if hasRounds,let corners=try? cornerGeometry(){
+            let q=CGPoint(x:x,y:y)
+            return corners.indices.map{corners[$0].distance(q,to:corners[($0+1)%corners.count])}.min() ?? .infinity
+        }
         let a=max(0.0001,(p["w"] ?? 45)/2),b=max(0.0001,(p["h"] ?? 28)/2)
         switch Int(p["profile"] ?? 0){
         case 0:
@@ -86,17 +90,19 @@ extension Feature{
 }
 extension Studio{
     func activateContour(_ index:Int){
-        guard sketchAnchor==nil,!slotSizing,var f=draft,var loops=f.contours,loops.indices.contains(index) else{return}
+        guard !adjustment.active,sketchAnchor==nil,!slotSizing,var f=draft else{return}
+        do{try f.resolveOffsets()}catch{notice(error.localizedDescription);return}
+        guard var loops=f.contours,loops.indices.contains(index) else{return}
         let chosen=loops.remove(at:index)
         if !sketchBlank{loops.insert(SketchContour(f),at:index)}
         f.contours=loops.isEmpty ? nil:loops
         for k in profileKeys{f.p[k]=chosen.p[k]}
-        f.points=chosen.points;f.relations=chosen.relations
+        f.points=chosen.points;f.relations=chosen.relations;f.detail=chosen.detail
         draft=f
         sketchAnchor=nil;sketchBlank=false;sketchTool="";sketchFreedom=nil
     }
     func selectNearestContour(_ pt:CGPoint,_ scale:Double,_ mid:CGPoint){
-        guard let f=draft,let loops=f.contours,!loops.isEmpty else{return}
+        guard let f=displaySketch,let loops=f.contours,!loops.isEmpty else{return}
         let q=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
         var distance=sketchBlank ? Double.infinity:f.sketchDistance(q)
         var selected:Int?
@@ -118,8 +124,10 @@ struct ContourList:View {
                 Button(loops[i].name+"   "+loops[i].feature(f.basis).summary){s.activateContour(i)}
                 Spacer()
                 Button{
-                    s.rememberSketch()
-                    s.draft?.contours?.remove(at:i)
+                    guard var copy=s.draft,copy.contours?.indices.contains(i)==true else{return}
+                    copy.contours?.remove(at:i)
+                    do{try copy.resolveOffsets();s.rememberSketch();s.draft=copy}
+                    catch{s.notice(error.localizedDescription)}
                 } label:{Image(systemName:"minus.circle")}.help("删除轮廓")
             }.buttonStyle(.plain).font(.callout)
         }

@@ -11,7 +11,7 @@ extension Feature {
     // The persistent reference is a feature ID. Use its current dimensions,
     // including linked sketches, when rebuilding or previewing a pattern.
     func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
-        var record=request(file)
+        var record=try request(file)
         if let previewTarget,cutter{record["previewBounds"]=[previewTarget.lo,previewTarget.hi]}
         if usesCutter {
             guard let source=patternSources(in:project).first(where:{$0.id==other}) else{
@@ -97,6 +97,8 @@ extension Project {
             (feature.contours ?? []).contains{($0.p["profile"] ?? 0)>=6} ||
             ["oneWay","secondDir","startOffset"].contains{(feature.p[$0] ?? 0) != 0}
         }
+        func usesDetails(_ f:Feature)->Bool{f.detail != nil || (f.contours ?? []).contains{$0.detail != nil}}
+        if revision>=3 || features.contains(where:usesDetails) || (configurations ?? [:]).values.contains(where:{$0.features.contains(where:usesDetails)}){return 3}
         if revision==2 || features.contains(where:newGeometry){return 2}
         return (configurations ?? [:]).values.contains{$0.features.contains(where:newGeometry)} ? 2:1
     }

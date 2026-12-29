@@ -71,9 +71,12 @@ struct Inspector:View{
                                     .buttonStyle(ToolButtonStyle(active:s.sketchTool==id)).help(tool(id).title)
                             }
                         }
-                        if s.offsetting{OffsetEditor(s:s)}
+                        if !s.sketchBlank{
+                            Toggle("构造几何体",isOn:Binding(get:{f.construction},set:{_ in s.trigger("construction")})).toggleStyle(.checkbox)
+                            if f.linkedOffset{LinkedDistanceEditor(s:s,distance:f.detail?.distance ?? 0).id(f.detail?.id)}
+                        }
                         if !(f.contours ?? []).isEmpty{
-                            ContourList(s:s,f:f)
+                            ContourList(s:s,f:s.displaySketch ?? f)
                         }
                     }else if f.isProfile{
                         if let id=f.sketchID{
@@ -89,7 +92,7 @@ struct Inspector:View{
                         }
                     }
                     if f.kind=="curve" || f.kind=="sweep" {options("spline",["折线","插值样条","三点圆弧"])}
-                    if f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
+                    if !f.linkedOffset && f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
                     if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
@@ -113,11 +116,11 @@ struct Inspector:View{
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
                     if f.kind=="move"{check("copy","保留原件")}
                     let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !(s.sketching && ["angle","pivot"].contains($0))}
-                    if !keys.isEmpty && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
+                    if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if f.placed && f.sketchID==nil && !s.sketchBlank {
+                    if f.placed && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}

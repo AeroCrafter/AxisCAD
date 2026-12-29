@@ -109,11 +109,14 @@ struct SketchView:View {
         let w=(mode==1 ? f.p["d"] ?? 20:f.p["w"] ?? 45)*scale,h=mode==1 ? w:(f.p["h"] ?? 28)*scale
         let rect=CGRect(x:x-w/2,y:y-h/2,width:w,height:h)
         var path=Path()
-        if mode==6 || mode==7{
+        let marked = !inactive && s.adjustment.rounding
+        if (f.hasRounds || marked),let corners=try? f.cornerGeometry(){
+            drawCorners(f,corners,center:CGPoint(x:x,y:y),scale:scale,marked:marked,inactive:inactive,path:&path,g:&g)
+        }else if mode==6 || mode==7{
             drawProfile(f,inactive,CGPoint(x:x,y:y),scale,&path,&g)
         }else if mode<3{
             if mode==0{path.addRect(rect)}else{path.addEllipse(in:rect)}
-            if inactive{g.stroke(path,with:.color(blueInk),lineWidth:1.45);return}
+            if inactive{strokeContour(f,path,inactive,&g);return}
             segment(CGPoint(x:rect.minX,y:rect.minY-20),CGPoint(x:rect.maxX,y:rect.minY-20),teal)
             for q in [rect.minX,rect.maxX]{segment(CGPoint(x:q,y:rect.minY-26),CGPoint(x:q,y:rect.minY-4),teal)}
             let txt=(mode==1 ? "Ø ":"")+fmt(w/scale)
@@ -146,9 +149,8 @@ struct SketchView:View {
                 }
             }
         }
-        if inactive{g.stroke(path,with:.color(blueInk),lineWidth:1.45);return}
-        g.fill(path,with:.color(Color(nsColor:rgb("707CCE")).opacity(0.15)))
-        g.stroke(path,with:.color(s.sketchFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))),lineWidth:1.7)
+        strokeContour(f,path,inactive,&g)
+        if inactive{return}
         if f.isPointProfile {
             let pts=f.points.map{CGPoint(x:x+$0[0]*scale,y:y-$0[1]*scale)}
             var blocked=pts.map{CGRect(x:$0.x-6,y:$0.y-20,width:30,height:28)}
@@ -175,10 +177,19 @@ struct SketchView:View {
     func startDimension(_ pt:CGPoint,_ scale:Double,_ mid:CGPoint){
         s.selectNearestContour(pt,scale,mid)
         guard let f=s.draft,!s.sketchBlank else{return}
+        if f.linkedOffset{s.manager=1;s.treeVisible=true;s.show("在等距关系中更改距离，或选择原始轮廓修改尺寸。");return}
         let mode=Int(f.p["profile"] ?? 0),axis=Int(f.p["axis"] ?? 0)
         let u=f.p[f.basis.isEmpty ? (axis==2 ? "y":"x"):"du"] ?? 0
         let v=f.p[f.basis.isEmpty ? (axis==0 ? "y":"z"):"dv"] ?? 0
         let x=pt.x-mid.x-u*scale,y=mid.y-pt.y-v*scale
+        if f.hasRounds,let corners=try? f.cornerGeometry(){
+            let q=CGPoint(x:x/scale,y:y/scale)
+            if let i=corners.indices.min(by:{corners[$0].arcDistance(q)<corners[$1].arcDistance(q)}),
+               corners[i].arcDistance(q)*scale<10{
+                dimensionKey="cornerRadius";controlPoint=i;dimensionPoint=pt;input=fmt(corners[i].radius,5)
+                DispatchQueue.main.async{editingDimension=true};return
+            }
+        }
         var key="d"
         if mode==0 || mode==2{
             let dx=abs(abs(x)-(f.p["w"] ?? 45)*scale/2)
@@ -209,8 +220,10 @@ struct SketchView:View {
     }
     func setDimension(){
         guard let d=Double(input.replacingOccurrences(of:",",with:".")),d.isFinite,d>0,d<1e6,var f=s.draft else{s.notice("尺寸必须大于零且小于 1000000 mm。");return}
-        s.rememberSketch()
-        if dimensionKey=="segment",let i=controlPoint,f.points.indices.contains(i){
+        if dimensionKey=="cornerRadius",let i=controlPoint, var data=f.detail,data.radii[i] != nil{
+            if data.individual{data.radii[i]=d}else{data.radii=data.radii.mapValues{_ in d}}
+            f.detail=data
+        }else if dimensionKey=="segment",let i=controlPoint,f.points.indices.contains(i){
             let j=(i+1)%f.points.count
             var relations=f.relations ?? []
             if let k=relations.firstIndex(where:{$0.a==i && $0.b==j && [3,4,5].contains($0.type)}){
@@ -219,11 +232,13 @@ struct SketchView:View {
             f.relations=relations
             do {s.sketchFreedom=try f.solveSketch()}catch{s.notice(error.localizedDescription);return}
         }else{f.p[dimensionKey]=d}
-        s.draft=f
+        do{try f.resolveOffsets()}catch{s.notice(error.localizedDescription);return}
+        s.rememberSketch();s.draft=f
         dimensionKey="";s.show("尺寸已更新")
     }
     func inputEvent(_ first:CGPoint,_ current:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
-        if !dimensionKey.isEmpty || s.offsetting{return}
+        if !dimensionKey.isEmpty{return}
+        if s.adjustment.active{if end{s.pickCorner(current,scale,mid)};return}
         if s.slotSizing {
             update(current,first,end,scale,mid)
             if end{s.slotSizing=false;s.sketchTool="";s.show("直槽口已完成")}
@@ -262,7 +277,7 @@ struct SketchView:View {
     @ViewBuilder func dimensionEditor(_ size:CGSize)->some View{
         if !dimensionKey.isEmpty{
             HStack(spacing:5){
-                Text(dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
+                Text(dimensionKey=="cornerRadius" ? "R":dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
                 TextField("尺寸",text:$input).frame(width:75).focused($editingDimension).onSubmit(setDimension).onExitCommand{dimensionKey=""}
                 Text("mm")
                 Button(action:setDimension){Image(systemName:"checkmark").foregroundStyle(.green)}
@@ -279,7 +294,7 @@ struct SketchView:View {
                 LinearGradient(colors:[Color(nsColor:rgb("DCE6F1")),.white],startPoint:.top,endPoint:.bottom)
                 Canvas{ctx,sz in
                     ctx.stroke(reference,with:.color(.gray.opacity(0.65)),lineWidth:1)
-                    if let f=s.draft{sheet(&ctx,sz,f,scale:scale,mid:mid)}
+                    if let f=s.displaySketch{sheet(&ctx,sz,f,scale:scale,mid:mid)}
                 }
                 .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;started=false}
                 .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
@@ -299,7 +314,7 @@ struct SketchView:View {
                         Divider().frame(height:16)
                         Toggle("捕捉",isOn:$s.snap).toggleStyle(.checkbox)
                         Button("−"){zoom=max(0.05,zoom/1.4)};Button("＋"){zoom=min(40,zoom*1.4)}
-                        Button("退出草图"){s.apply()}
+                        Button(s.adjustment.active ? "确定":"退出草图"){s.apply()}
                     }.padding(6).background(.white.opacity(0.85)).border(lineColor).padding(.top,5).font(.callout)
                 }
                 AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(5)

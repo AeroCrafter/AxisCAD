@@ -32,7 +32,7 @@ struct CommandIcon:View{
     var size:CGFloat=24
     var body:some View{
         Group{
-            if ["convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
+            if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in
                     g.scaleBy(x:sz.width/32,y:sz.height/32)
                     let pen=Color(nsColor:rgb("324E66")),blue=Color(nsColor:rgb("3889CF"))
@@ -67,6 +67,15 @@ struct CommandIcon:View{
                     case "polygon":
                         line([2,16,9,4,23,4,30,16,23,28,9,28,2,16],nil,blue)
                         oval(14,14,4,4,gold)
+                    case "construction":
+                        for i in [4.0,13,22]{line([i,31-i,i+5,26-i],nil,blue)}
+                        oval(1,25,5,5,gold);oval(25,1,5,5,gold)
+                    case "sketchFillet":
+                        line([4,3,4,27,29,27],nil,side)
+                        var fillet=Path();fillet.move(to:CGPoint(x:4,y:3))
+                        fillet.addArc(tangent1End:CGPoint(x:4,y:27),tangent2End:CGPoint(x:29,y:27),radius:16)
+                        fillet.addLine(to:CGPoint(x:29,y:27));draw(fillet,nil,blue)
+                        oval(2,9,4,4,gold);oval(18,25,4,4,gold)
                     case "sketchOffset":
                         line([3,26,3,5,28,5],nil,blue);line([10,27,10,12,28,12],nil,pen)
                         line([16,17,16,27,26,27],nil,.orange)
@@ -190,14 +199,15 @@ struct CommandBar:View {
     var groups:[[[String]]] {
         switch s.tab {
         case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["boolean","radial","material"]],[["sketch"],["dim","measure","mass"]]]
-        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","snap"]],[["convert","convertAll"],["sketchOffset"],["relations"],["solve"]],[["pad"],["cut"]]]
+        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["sketchFillet"],["convert","convertAll","solve"],["sketchOffset"],["relations"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]
         }
     }
     func item(_ id:String,_ small:Bool)->some View{
         let t=tool(id)
         let title=id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
-        let active=s.draft?.kind==id && id != "sketch" || s.sketchTool==id || id=="smart" && s.smartDimension || id=="snap" && s.snap
+        let active = (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
+            || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
         let label=title.replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}

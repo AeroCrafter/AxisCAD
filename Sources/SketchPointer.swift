@@ -64,7 +64,7 @@ struct SketchPointer:NSViewRepresentable{
         }
         view.menuAction={command in
             switch command{
-            case "select":if s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
+            case "select":if s.adjustment.active || s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
             case "cancel":s.cancel()
             case "fit":s.sketchZoom=1
             default:s.trigger(command)

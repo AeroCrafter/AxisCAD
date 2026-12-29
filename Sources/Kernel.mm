@@ -157,6 +157,24 @@ static TopoDS_Wire pathOf(Plane pl,NSArray*path,int mode,bool close){
 }
 static TopoDS_Wire profile(Plane pl,D f){
     D p=f[@"p"];int type=val(p,@"profile");
+    NSArray *rounds=f[@"rounds"];
+    if(rounds.count){
+        need(rounds.count>=3 && rounds.count<=512,"无效的圆角轮廓");
+        BRepBuilderAPI_MakeWire w;
+        for(NSUInteger i=0;i<rounds.count;i++){
+            NSArray *a=rounds[i],*b=rounds[(i+1)%rounds.count];
+            need(a.count==7 && b.count==7,"圆角数据不完整");
+            auto tangent=[&](NSArray *item,int k){return pl.pt([item[k] doubleValue],[item[k+1] doubleValue]);};
+            P end=tangent(a,4);
+            if([a[6] doubleValue]>0){
+                GC_MakeArcOfCircle arc(tangent(a,0),tangent(a,2),end);
+                need(arc.IsDone(),"圆角构造失败");w.Add(BRepBuilderAPI_MakeEdge(arc.Value()).Edge());
+            }
+            w.Add(BRepBuilderAPI_MakeEdge(end,tangent(b,0)).Edge());
+        }
+        need(w.IsDone() && w.Wire().Closed(),"圆角轮廓未闭合");
+        return w.Wire();
+    }
     if(type==6 || type==7){
         double angle=val(p,@"rotation")*M_PI/180;
         double r=pos(p,@"d",10)/2;
@@ -281,13 +299,17 @@ static Shape makeShape(NSString *kind,D f){
         }
         return cutter(pl.o);
     }
-    Shape wire=profile(pl,f);
     NSArray *loops=f[@"contours"];
-    Shape face;
-    if(loops.count){
-        need(loops.count<=100,"单草图最多支持 101 个闭合轮廓");
-        vector<Shape> wires{wire};
-        for(D loop in loops){
+    need(loops.count<=100,"单草图最多支持 101 个闭合轮廓");
+    // The first contour can itself be construction geometry. Retain the
+    // original sketch frame for the feature's axis and depth in that case.
+    vector<Shape> wires,refs;
+    NSArray *all=[@[f] arrayByAddingObjectsFromArray:loops?:@[]];
+    for(D loop in all){
+            if([loop[@"construction"] boolValue]){
+                if(type=="sketch")refs.push_back(profile(Plane(loop),loop));
+                continue;
+            }
             Plane frame(loop);
             need(frame.n.IsEqual(pl.n,1e-7,1e-7) && abs(V(pl.o,frame.o).Dot(pl.n))<1e-6,"轮廓必须在同一平面上");
             auto next=profile(frame,loop);
@@ -296,8 +318,14 @@ static Shape makeShape(NSString *kind,D f){
                 need(gap.IsDone() && gap.Value()>1e-6,"轮廓相交或相切，请分开绘制");
             }
             wires.push_back(next);
-        }
-        wire=compound(wires);
+    }
+    if(wires.empty()){
+        need(type=="sketch" && !refs.empty(),"只有构造几何体，无法生成特征。请保留至少一个普通闭合轮廓。");
+        return compound(refs);
+    }
+    Shape wire=wires.size()==1?wires.front():Shape(compound(wires));
+    Shape face;
+    if(wires.size()>1){
         // Disjoint boundaries form a containment forest. Use one common plane
         // to normalize winding. Even depths are filled, odd depths are holes.
         const gp_Pln support(pl.o,pl.n);
@@ -335,7 +363,10 @@ static Shape makeShape(NSString *kind,D f){
         face=filled.size()==1?filled[0]:Shape(compound(filled));
     }else face=BRepBuilderAPI_MakeFace(TopoDS::Wire(wire)).Face();
     need(BRepCheck_Analyzer(face).IsValid(),"轮廓自交或未闭合");
-    if(type=="sketch")return wire;
+    if(type=="sketch"){
+        if(refs.empty())return wire;
+        refs.push_back(wire);return compound(refs);
+    }
     if(type=="revolve"){
         double a=pos(p,@"angle",360)*M_PI/180;need(a<=M_PI*2+1e-10,"旋转角超过一周");
         Shape v=val(p,@"solid",1)?face:wire;
