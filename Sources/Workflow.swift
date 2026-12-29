@@ -51,7 +51,7 @@ extension Project {
             try features[index].resolveOffsets()
         }
     }
-    var absorbed:Set<String> { Set(features.compactMap{$0.skip ? nil:$0.sketchID}) }
+    var absorbed:Set<String> { Set(features.filter{!$0.skip}.flatMap(\.linkedIDs)) }
 }
 
 extension Studio {
@@ -83,6 +83,7 @@ extension Studio {
         }
     }
     func selectFeature(_ feature:Feature) {
+        if selectGuide(feature) { return }
         if feature.kind=="reference" && !feature.skip && draft==nil{
             clearSelection();selectedFeature=feature.id;info=["basis":feature.offsetBasis]
             if choosingPlane{beginSketch()}else{show(feature.name+" · 等距 "+fmt(feature.p["distance"] ?? 0)+" mm")}
@@ -301,7 +302,7 @@ extension Studio {
     }
     func refreshPreview() {
         previewJob?.cancel()
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole",
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
         let job=DispatchWorkItem { [weak self] in

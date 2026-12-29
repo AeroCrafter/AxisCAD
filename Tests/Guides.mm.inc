@@ -1,0 +1,43 @@
+static void guideTests(){
+    auto pathEnd=[](NSDictionary *guide,double x,double y,double z,const char*description){
+        NSData *lines=build(@[guide])[0][@"mesh"][@"lines"];
+        check(lines.length>=6*sizeof(float), "curve yields searchable edges");
+        const float *end=(const float *)lines.bytes+lines.length/sizeof(float)-3;
+        check(fabs(end[0]-x)+fabs(end[1]-y)+fabs(end[2]-z)<1.e-4,description);
+    };
+    auto helix=op(@"guide",@"helix",@{@"d":@20,@"pitch":@6,@"turns":@2.25});
+    pathEnd(helix,0,10,13.5,"fractional helix in original sketch coordinates");
+    auto taper=op(@"guide",@"helix",@{@"d":@20,@"startAngle":@90,@"helixMode":@1,@"turns":@1.25,@"height":@9,@"tapered":@1,@"taperAngle":@45,@"clockwise":@1,@"reverse":@1});
+    pathEnd(taper,19,0,-9,"clockwise reversed conical helix");
+    NSMutableDictionary *pitched=[op(@"guide",@"helix",@{@"pitch":@8,@"height":@12,@"helixMode":@2}) mutableCopy];
+    pitched[@"circle"]=op(@"circle",@"sketch",@{@"profile":@1,@"d":@24,@"du":@3,@"dv":@4,@"axis":@1});
+    pathEnd(pitched,-9,-12,4,"live circle defines helix position, plane and diameter");
+    pathEnd(op(@"guide",@"helix",@{@"d":@20,@"pitch":@2,@"turns":@2.5,@"helixMode":@3}),-15,0,0,"planar spiral ends at specified radial spacing");
+    NSMutableDictionary *variable=[op(@"guide",@"helix",@{@"d":@20,@"pitch":@2,@"helixMode":@4}) mutableCopy];
+    variable[@"regions"]=@[@[@2,@6,@24],@[@3.25,@10,@28]];
+    pathEnd(variable,0,14,18,"variable pitch integrates height across both regions");
+    NSMutableDictionary *spring=[op(@"a",@"sweep",@{@"d":@2,@"solid":@1}) mutableCopy];
+    spring[@"rail"]=helix;build(@[spring]);
+    double predicted=M_PI*hypot(20*M_PI,6)*2.25;
+    check(fabs(volume()/predicted-1)<0.0005,"solid helical sweep has section area times path length");
+    NSMutableDictionary *bad=[spring mutableCopy];bad[@"p"]=@{@"d":@7};
+    check([engine request:@{@"action":@"build",@"features":@[bad]}][@"error"] && fabs(volume()/predicted-1)<.0005,"overlapping coils leave the last build intact");
+    auto rail=op(@"path",@"curve",@{@"spline":@0},@[@[@3,@0,@7],@[@15,@0,@7]]);
+    auto square=op(@"s1",@"sketch",@{@"profile":@0,@"w":@5,@"h":@6});
+    NSMutableDictionary *sweep=[op(@"a",@"sweep",@{@"solid":@1,@"guideFlip":@1}) mutableCopy];
+    sweep[@"rail"]=rail;sweep[@"section"]=square;build(@[sweep]);
+    check(fabs(volume()-360)<1.e-5,"aligned rectangular section follows reversed 3D path");
+    sweep[@"p"]=@{@"solid":@0};
+    check([build(@[sweep])[0][@"mesh"][@"solids"] intValue]==0,"open shell sweep remains a surface");
+    NSMutableDictionary *channel=[op(@"channel",@"sweep",@{@"d":@2,@"solid":@1,@"subtract":@1}) mutableCopy];
+    channel[@"rail"]=op(@"path",@"curve",@{@"spline":@0},@[@[@0,@0,@-2],@[@0,@0,@14]]);
+    auto block=op(@"a",@"pad",@{@"w":@30,@"h":@20,@"depth":@10});
+    build(@[block,channel]);check(fabs(volume()-6000+10*M_PI)<1.e-5,"swept cut removes the exact channel volume");
+    auto c1=op(@"s1",@"sketch",@{@"profile":@1,@"d":@16});
+    auto c2=op(@"s2",@"sketch",@{@"profile":@1,@"d":@10,@"z":@12});
+    NSMutableDictionary *loft=[op(@"a",@"loft",@{@"ruled":@1}) mutableCopy];
+    loft[@"sections"]=@[c1,c2];build(@[loft]);
+    check(fabs(volume()-4*M_PI*(64+40+25))<.01,"linked circular sections loft to a true frustum");
+    loft[@"sections"]=@[square,c1];
+    check([engine request:@{@"action":@"build",@"features":@[loft]}][@"error"]!=nil,"coincident loft sections rejected");
+}

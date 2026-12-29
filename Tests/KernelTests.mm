@@ -13,8 +13,9 @@ static double volume(){return [R(@{@"action":@"info",@"id":@"a",@"point":@[@0,@0
 static void check(bool ok,const char*tag){printf("%s %s\n",ok?"PASS":"FAIL",tag);fflush(stdout);if(!ok)exit(1);}
 #include "More.mm.inc"
 #include "Modeling.mm.inc"
+#include "Guides.mm.inc"
 int main(int argc,char**argv){@autoreleasepool{
-    engine=[AxisKernel new];modelingTests();relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
+    engine=[AxisKernel new];guideTests();modelingTests();relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
     auto slot=op(@"a",@"pad",@{@"profile":@6,@"span":@24,@"d":@8,@"rotation":@37,@"depth":@-7,@"secondDir":@1,@"depth2":@3,@"startOffset":@2});
     NSDictionary *data=build(@[slot])[0][@"mesh"];
     check(fabs(volume()-10*(24*8+16*M_PI))<1e-5 && fabs([data[@"lo"][2] doubleValue]+5)<1e-5 && fabs([data[@"hi"][2] doubleValue]-5)<1e-5,"rotated obround, signed start and asymmetric extrusion");

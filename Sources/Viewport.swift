@@ -36,6 +36,7 @@ final class OrbitView:SCNView {
     var faceOffsets=[String:[Int]]()
     var looks=[String:Look]()
     var moveStart:Params?
+    private var replacedPreviewID:String?
     var previewComponent:String?
     var hover:Pick?
     var tracking:NSTrackingArea?
@@ -131,8 +132,29 @@ final class OrbitView:SCNView {
         cameraNode.position=SCNVector3(focusPoint.x+dist*sin(eye)*cos(lift),focusPoint.y-dist*cos(eye)*cos(lift),focusPoint.z+dist*sin(lift))
         cameraNode.look(at:focusPoint,up:SCNVector3(0,0,1),localFront:SCNVector3(0,0,-1))
         refreshEdges()
-        if let studio{ground.isHidden=lift<0.06 || !studio.shadows || studio.wireframe || studio.exploded>0 || studio.ghost || renderMemo.isEmpty}
+        if let studio{ground.isHidden=lift<0.06 || !studio.shadows || studio.wireframe || studio.exploded>0 || studio.ghost || renderMemo.isEmpty || replacedPreviewID != nil}
         needsDisplay=true;guides.needsDisplay=true
+    }
+    private func showPreview(_ s:Studio) {
+        guard let data=s.previewMesh else {preview.geometry=nil;previewID = -1;return}
+        guard previewID != s.previewID else {return}
+        previewID=s.previewID
+        preview.geometry=nil
+        if let verts=data["verts"] as? Data,!verts.isEmpty,let normals=data["normals"] as? Data {
+            let replacing=s.editing.flatMap{partNodes[$0]} != nil
+            preview.geometry=surface(verts,normals,rgb("FFD138"))
+            preview.geometry?.firstMaterial?.writesToDepthBuffer=replacing
+            preview.geometry?.firstMaterial?.isDoubleSided = !replacing || (data["solids"] as? Int)==0
+            preview.opacity=replacing ? 0.87:0.57
+        } else if let lines=data["lines"] as? Data,!lines.isEmpty {
+            // Curve-only features have no triangles. Draw the path even when an
+            // existing sweep obscures its centerline.
+            preview.geometry=surface(lines,nil,rgb("0059E0"))
+            preview.geometry?.firstMaterial?.readsFromDepthBuffer=false
+            preview.geometry?.firstMaterial?.writesToDepthBuffer=false
+            preview.opacity=1
+        }
+        preview.renderingOrder=20
     }
     func update(_ s:Studio){
         guides.needsDisplay=true;studio=s;s.orbit=self;let isNew=stateID != s.viewID
@@ -197,20 +219,24 @@ final class OrbitView:SCNView {
             }
             preview.simdTransform=Self.moveTransform(piece,f.p)
         } else {
-        if previewComponent != nil {
-            preview.simdTransform=matrix_identity_float4x4;previewComponent=nil
-            preview.geometry=nil;previewID = -1;moveStart=nil
+            if previewComponent != nil {
+                preview.simdTransform=matrix_identity_float4x4;previewComponent=nil
+                preview.geometry=nil;previewID = -1;moveStart=nil
+            }
+            showPreview(s)
         }
-        if s.previewMesh==nil {preview.geometry=nil;previewID = -1}
-        else if previewID != s.previewID,let data=s.previewMesh,let verts=data["verts"] as? Data,let normals=data["normals"] as? Data,!verts.isEmpty{
-            previewID=s.previewID
-            preview.geometry=surface(verts,normals,rgb("FFD138"))
-            preview.geometry?.firstMaterial?.writesToDepthBuffer=false
-            preview.opacity=0.57;preview.renderingOrder=20
+        // Editing an existing boss, sweep or loft can place the two tessellations
+        // on exactly the same surface. Restore the committed node on cancel,
+        // invalid input, and switching to a different feature.
+        let replaces = preview.geometry != nil && previewComponent == nil ? s.editing : nil
+        if replaces != replacedPreviewID || isNew {
+            if let previous=replacedPreviewID { partNodes[previous]?.isHidden=false }
+            replacedPreviewID=replaces.flatMap { partNodes[$0] == nil ? nil : $0 }
+            if let id=replacedPreviewID { partNodes[id]?.isHidden=true }
         }
-        }
+        if replacedPreviewID != nil { ground.isHidden=true }
         if let camera=cameraNode.camera {
-            let occlusion:CGFloat=s.wireframe || s.ghost || s.sketching ? 0:0.72
+            let occlusion:CGFloat=s.wireframe || s.ghost || s.sketching || replacedPreviewID != nil ? 0:0.72
             if camera.screenSpaceAmbientOcclusionIntensity != occlusion {
                 camera.screenSpaceAmbientOcclusionIntensity=occlusion
             }

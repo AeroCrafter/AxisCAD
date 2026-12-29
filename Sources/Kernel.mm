@@ -235,6 +235,7 @@ static Shape sheet(Plane pl,D p){
 }
 static bool valid(const Shape&);
 #include "Fold.hpp"
+#include "GuidedShapes.hpp"
 // Keep the temporary through tool just outside the targeted part. The
 // committed operation still uses the full through distance in both directions.
 static pair<double,double> throughSpan(D f,P origin,V direction){
@@ -251,6 +252,9 @@ static pair<double,double> throughSpan(D f,P origin,V direction){
 static Shape makeShape(NSString *kind,D f){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
+    if(type=="helix")return guides::helix(f);
+    if(type=="loft" && f[@"sections"])return guides::loft(f);
+    if(type=="sweep" && (f[@"rail"] || f[@"section"]))return guides::sweep(f);
     if(type=="sphere")return BRepPrimAPI_MakeSphere(pl.o,pos(p,@"d",20)/2).Shape();
     if(type=="sheet")return sheet(pl,p);
     if(type=="strip")return foldedStrip(pl,f);

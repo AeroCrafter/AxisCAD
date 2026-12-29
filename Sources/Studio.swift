@@ -149,7 +149,7 @@ final class Studio:ObservableObject {
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
                 let pending=draft
-                let sketches=Set(next.features.filter{$0.kind=="sketch" || $0.kind=="reference"}.map(\.id))
+                let sketches=Set(next.features.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
                 let geometry=rows.map(Piece.init)
                 if sectionView{endSection()}
                 doc=next
@@ -165,7 +165,7 @@ final class Studio:ObservableObject {
                     if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
                     let id=parts.first{$0.id==op.id}?.id ?? parts.first{$0.id==op.target}?.id
                     if id != nil,op.kind != "sketch"{selectedFeature=op.id}
-                    if op.kind=="reference"{selectFeature(op)}
+                    if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
                 }
                 show("重建完成")
                 if fit || parts.count==1 && next.features.count<=2 || parts.isEmpty{orient(0)}
@@ -184,7 +184,8 @@ final class Studio:ObservableObject {
         ("零件1","part",{Project()}),("全约束矩形","sketch",Project.constrained),
         ("三层闭环装配","asm",Project.closedLoop),("异向折弯支架","strip",Project.strip),
         ("双槽联轴盘","radial",Project.coupling),("圆角安装框","sketchFillet",Project.roundedFrame),
-        ("双向旋转套筒","revolve",Project.rotarySleeve)
+        ("双向旋转套筒","revolve",Project.rotarySleeve),
+        ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -280,6 +281,7 @@ final class Studio:ObservableObject {
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
         if pickingLimit{chooseEndFace(pick);return}
+        if let hit=pick,let item=doc.features.first(where:{$0.id==hit.id}),selectGuide(item){return}
         guard let hit=pick else{clearSelection();return}
         problem=""
         if pickingMate {
@@ -485,6 +487,7 @@ final class Studio:ObservableObject {
         case "delete":q.name="移除实体"
         default:break
         }
+        if q.usesGuideEditor{prepareGuides(&q)}
         sketchFreedom=nil;draft=q;editing=nil;quick=false;sketching=false;manager=1;treeVisible=true
         status=q.name+" · Esc 取消"
     }

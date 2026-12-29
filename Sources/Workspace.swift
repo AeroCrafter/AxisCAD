@@ -51,7 +51,7 @@ struct Tree:View {
     func fold(_ id:String){if !expanded.insert(id).inserted{expanded.remove(id)}}
     func feature(_ f:Feature,_ i:Int)->some View{
         let child=s.doc.features.first{$0.id==f.sketchID}
-        let canFold=f.isProfile && f.kind != "sketch"
+        let canFold=(f.isProfile && f.kind != "sketch") || !f.linkedIDs.isEmpty
         let isOpen=expanded.contains(f.id) || !s.search.isEmpty
         let linked=child?.name ?? "草图 ("+f.name+")"
         return VStack(spacing:0){
@@ -60,17 +60,34 @@ struct Tree:View {
                 .help(f.name+"   "+f.summary)
                 .contextMenu{
                     Button(f.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(f)}.disabled(f.kind=="import")
-                    if canFold{Button("编辑草图"){s.editSketch(f)}}
+                    if f.isProfile && f.kind != "sketch"{Button("编辑草图"){s.editSketch(f)}}
                     if f.kind=="sketch"{
                         Button("拉伸凸台/基体"){s.selectFeature(f);s.trigger("pad")}
                         Button("拉伸切除"){s.selectFeature(f);s.trigger("cut")}
+                        if f.canDriveHelix { Button("螺旋线/涡状线"){s.selectFeature(f);s.trigger("helix")} }
+                        if f.usableOutline != nil { Button("放样"){s.selectFeature(f);s.trigger("loft")} }
+                    }
+                    if f.kind=="helix" || f.kind=="curve" {
+                        Button("扫描"){s.selectFeature(f);s.trigger("sweep")}
                     }
                     Button("重新命名…"){renameID=f.id;name=f.name}
                     Divider()
                     Button(f.skip ? "解除压缩":"压缩"){s.change(i)}
                     Button("删除",role:.destructive){s.change(i,delete:true)}
                 }
-            if canFold && isOpen {
+            if canFold && isOpen && f.usesGuideEditor {
+                ForEach(f.linkedIDs,id:\.self){ id in
+                    if let input=s.doc.features.first(where:{$0.id==id}){
+                        row(input.name,input.kind,level:2,selected:s.selectedFeature==input.id)
+                            .onTapGesture(count:2){s.edit(input)}.onTapGesture{s.selectFeature(input)}
+                            .contextMenu{Button(input.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(input)}}
+                        if let cid=input.guides?.profile,let base=s.doc.features.first(where:{$0.id==cid}){
+                            row(base.name,base.kind,level:3,selected:s.selectedFeature==cid)
+                                .onTapGesture(count:2){s.edit(base)}.onTapGesture{s.selectFeature(base)}
+                        }
+                    }
+                }
+            } else if canFold && isOpen {
                 row(linked,"sketch",level:2,selected:child != nil && s.selectedFeature==child?.id)
                     .onTapGesture(count:2){s.editSketch(f)}.onTapGesture{s.selectFeature(child ?? f)}
                     .contextMenu{Button("编辑草图"){s.editSketch(f)}}
@@ -158,7 +175,7 @@ struct Tree:View {
                         if matches("原点"){row("原点",".move.3d").onTapGesture{s.orbit?.centerOrigin()}.help("将原点移到屏幕中央")}
                         let absorbed=s.doc.absorbed
                         ForEach(Array(s.doc.features.enumerated()),id:\.element.id){i,f in
-                            if !absorbed.contains(f.id) && (matches(f.name) || s.doc.features.contains(where:{$0.id==f.sketchID && matches($0.name)})){
+                            if !absorbed.contains(f.id) && (matches(f.name) || s.doc.features.contains(where:{f.linkedIDs.contains($0.id) && matches($0.name)})){
                                 feature(f,i)
                             }
                         }

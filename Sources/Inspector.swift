@@ -101,9 +101,10 @@ struct Inspector:View{
                         Button("反向"){f.p["distance"] = -(f.p["distance"] ?? 10)}
                     }
                     if f.kind=="scale"{check("fromOrigin","以原点为中心");check("copy","保留原件")}
-                    if f.kind=="curve" || f.kind=="sweep" {options("spline",["折线","插值样条","三点圆弧"])}
+                    if f.usesGuideEditor{GuideManager(s:s,f:$f)}
+                    if f.manualPath {options("spline",["折线","插值样条","三点圆弧"])}
                     if !f.linkedOffset && f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
-                    if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
+                    if f.manualPath || f.manualSections || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
                     if ["fillet","chamfer"].contains(f.kind){EdgeTreatment(f:$f);options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
@@ -128,12 +129,12 @@ struct Inspector:View{
                         check("copy","保留原件")
                         Text("在视图中拖动可调整位置。按 Enter 应用，Esc 取消。配合会在确认后重新求解。").font(.caption).foregroundStyle(infoGray)
                     }
-                    let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
+                    let keys=f.dims.filter{!(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if f.placed && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if f.hasPlacement && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}

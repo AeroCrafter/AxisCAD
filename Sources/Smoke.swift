@@ -837,6 +837,43 @@ func smoke(_ s:Studio,folder:String){
             case 85:
                 precondition(s.orbit?.looks["disc"]?.faces.count==1)
                 print("PASS Metal finishes, face ID after splitting, editor preview, cancellation and archive")
+                s.dirty=false;s.openSample(11)
+            case 86:
+                precondition(s.parts.count==1 && s.doc.fileRevision==6 && s.doc.absorbed==["diameter","coil"])
+                record(dir,"spring")
+                s.edit(s.doc.features[1])
+                s.draft?.p["turns"]=3.5
+                s.draft?.p["pitch"]=9
+                s.draft?.p["clockwise"]=1
+            case 87:
+                precondition(s.draft?.kind=="helix")
+                record(dir,"helix")
+                s.apply()
+            case 88:
+                let volume=s.kernel.request(["action":"mass","keys":["wire"]])["volume"] as! Double
+                let expected=Double.pi*1.8*1.8*hypot(32*Double.pi,9)*3.5
+                precondition(abs(volume/expected-1)<0.0005)
+                s.url=dir.appendingPathComponent("Spring.axis")
+                s.archive();s.open(s.url)
+            case 89:
+                precondition(s.doc.revision==6 && s.doc.features.last?.guides?.path=="coil")
+                s.edit(s.doc.features.last!)
+                s.cancel();s.dirty=false;s.openSample(12)
+            case 90:
+                precondition(s.parts.count==1 && s.doc.features.last?.guides?.sections?.count==4)
+                record(dir,"loft-sections")
+                s.edit(s.doc.features.last!)
+            case 91:
+                record(dir,"loft-selection")
+                s.cancel()
+                s.selectFeature(s.doc.features[1]);s.trigger("loft");s.selectFeature(s.doc.features[3])
+                precondition(s.draft?.guides?.sections==["section-0","section-1"])
+                s.cancel()
+                s.selectFeature(s.doc.features[3]);s.trigger("helix")
+                precondition(s.draft?.guides?.profile=="section-1")
+                s.cancel()
+                try! checkGuideHistory(s.temp)
+                print("PASS helix, associative spring, loft, PropertyManager selection, archive and rebuild")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
@@ -937,5 +974,38 @@ private func checkNewModeler()throws{
     let thin=try evaluate(Project(features:[rotation])).0
     precondition(abs(thin-(60-32)*40*Double.pi*170/360)<1e-4)
     print("PASS exact thin walls and two-way thin revolve, horizontal axis, reference plane rebuild")
+}
+
+private func checkGuideHistory(_ folder: URL) throws {
+    let kernel = AxisKernel()
+    func evaluate(_ input: Project) throws -> Double {
+        var project = input
+        let r = kernel.request(try project.buildRequest(in:folder))
+        if let error = r["error"] as? String { throw StatusError(error) }
+        let m = kernel.request(["action":"mass","keys":[project.features.last!.id]])
+        if let error = m["error"] as? String { throw StatusError(error) }
+        return m["volume"] as! Double
+    }
+    var wire = Project.spring()
+    wire.features[0].p["d"] = 28
+    let length = hypot(28*Double.pi,7)*5.5
+    let actual = try evaluate(wire)
+    precondition(abs(actual/(Double.pi*1.8*1.8*length)-1)<0.0005)
+    var body = Project.nozzle()
+    let before = try evaluate(body)
+    body.features[6].p["distance"] = 74
+    let after = try evaluate(body)
+    precondition(after > before)
+    let restored = try JSONDecoder().decode(Project.self,from:JSONEncoder().encode(body))
+    let reread = try evaluate(restored)
+    precondition(abs(after-reread)<1e-5)
+    body.features[3].skip = true
+    let missing = try? evaluate(body)
+    precondition(missing == nil)
+    wire.features.swapAt(1,2)
+    let downstream = try? evaluate(wire)
+    precondition(downstream == nil)
+    let kept = kernel.request(["action":"mass","keys":["nozzle"]])["volume"] as? Double
+    precondition(abs((kept ?? 0)-reread)<1e-5)
 }
 #endif

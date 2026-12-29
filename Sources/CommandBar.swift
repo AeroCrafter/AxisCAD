@@ -34,7 +34,8 @@ struct CommandIcon:View{
         Group{
             if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
                 Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
-            }else if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
+            }else if id=="helix"{HelixGlyph().frame(width:size,height:size)}
+            else if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in
                     g.scaleBy(x:sz.width/32,y:sz.height/32)
                     let pen=Color(nsColor:rgb("324E66")),blue=Color(nsColor:rgb("3889CF"))
@@ -215,7 +216,7 @@ struct CommandBar:View {
     @AppStorage("AxisCompactCommands") var compact=false
     var groups:[[[String]]] {
         switch s.tab {
-        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["reference"],["curve"]],[["instant"]],[["boolean","radial","scale"]]]
+        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["reference"],["curve","helix"]],[["instant"]],[["boolean","radial","scale"]]]
         case 3:return [[["insert"],["mate"],["linear"],["move"]],[["duplicate","fix","isolate"],["hole","boolean","reference"]],[["explode"],["collision"],["bom"]],[["drawing"],["instant"]]]
         case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["sketchFillet"],["convert","convertAll","solve"],["sketchOffset"],["relations"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]
@@ -230,7 +231,7 @@ struct CommandBar:View {
         let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}
-            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:s.tab==3 ? 105 : ["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
+            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:s.tab==3 ? 105 : ["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
             else{VStack(spacing:3){CommandIcon(id:id,size:22);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48).frame(height:66)}
         }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D))).help(title+"  "+t.key).accessibilityLabel(title)
     }
