@@ -32,7 +32,7 @@ struct CommandIcon:View{
     var size:CGFloat=24
     var body:some View{
         Group{
-            if ["pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
+            if ["convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in
                     g.scaleBy(x:sz.width/32,y:sz.height/32)
                     let pen=Color(nsColor:rgb("324E66")),blue=Color(nsColor:rgb("3889CF"))
@@ -56,6 +56,20 @@ struct CommandIcon:View{
                         line([x-r,y,x,y-r/2,x+r,y,x,y+r/2],light)
                     }
                     switch id{
+                    case "convert","convertAll":
+                        line([2,12,21,3,30,19,11,28,2,12],light,blue)
+                        line([5,22,11,28,28,20],nil,.orange)
+                        if id=="convertAll"{oval(11,11,9,8,.white,blue)}
+                    case "slot","centerSlot":
+                        draw(Path(roundedRect:CGRect(x:2,y:9,width:28,height:14),cornerRadius:7),light,blue)
+                        line([5,16,27,16],nil,pen)
+                        for x in id=="slot" ? [9.0,23] : [9.0,16,23]{oval(x-2,14,4,4,gold)}
+                    case "polygon":
+                        line([2,16,9,4,23,4,30,16,23,28,9,28,2,16],nil,blue)
+                        oval(14,14,4,4,gold)
+                    case "sketchOffset":
+                        line([3,26,3,5,28,5],nil,blue);line([10,27,10,12,28,12],nil,pen)
+                        line([16,17,16,27,26,27],nil,.orange)
                     case "rebuild":
                         draw(Path(roundedRect:CGRect(x:8,y:1,width:16,height:30),cornerRadius:3),pen)
                         for (i,c) in [Color.red,gold,Color.green].enumerated(){oval(12,3+Double(i)*9,8,8,c,c)}
@@ -88,7 +102,7 @@ struct CommandIcon:View{
                         if id=="sweep"{line([5,30,16,18,16,6,25,1],nil,.orange)}
                     case "linear","radial":
                         for i in 0..<2{for j in 0..<2{block(8+Double(i)*16,6+Double(j)*15,6,6)}}
-                        if id=="radial"{oval(6,6,20,20,nil,.orange)}
+                        if id=="radial"{oval(5,5,22,22,nil,.orange);oval(14,14,4,4,gold)}
                     default:
                         block(16,14,14,9)
                         if id=="pad"{block(16,7,9,8)}
@@ -176,18 +190,18 @@ struct CommandBar:View {
     var groups:[[[String]]] {
         switch s.tab {
         case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["boolean","radial","material"]],[["sketch"],["dim","measure","mass"]]]
-        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["spline","snap"]],[["relations"],["solve"]],[["pad"],["cut"]]]
+        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","snap"]],[["convert","convertAll"],["sketchOffset"],["relations"],["solve"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]
         }
     }
     func item(_ id:String,_ small:Bool)->some View{
         let t=tool(id)
-        let title=id=="sketch" && s.sketching ? "退出草图":t.title
+        let title=id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
         let active=s.draft?.kind==id && id != "sketch" || s.sketchTool==id || id=="smart" && s.smartDimension || id=="snap" && s.snap
         let label=title.replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}
-            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:79,height:21).padding(.leading,3)}
+            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(title).lineLimit(1);Spacer(minLength:1)}.frame(width:["centerSlot","convert","convertAll"].contains(id) ? 100:76,height:21).padding(.leading,3)}
             else{VStack(spacing:2){CommandIcon(id:id,size:29);Text(label).multilineTextAlignment(.center).frame(height:30,alignment:.top)}.padding(.horizontal,5).frame(minWidth:50).frame(height:63)}
         }.buttonStyle(ToolButtonStyle(active:active)).help(title+"  "+t.key).accessibilityLabel(title)
     }

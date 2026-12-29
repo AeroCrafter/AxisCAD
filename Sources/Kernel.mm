@@ -11,6 +11,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepBndLib.hxx>
@@ -156,6 +157,31 @@ static TopoDS_Wire pathOf(Plane pl,NSArray*path,int mode,bool close){
 }
 static TopoDS_Wire profile(Plane pl,D f){
     D p=f[@"p"];int type=val(p,@"profile");
+    if(type==6 || type==7){
+        double angle=val(p,@"rotation")*M_PI/180;
+        double r=pos(p,@"d",10)/2;
+        V x=cos(angle)*pl.u+sin(angle)*pl.v,y=pl.n.Crossed(x);
+        if(type==7){
+            double sides=val(p,@"sides",6);
+            need(sides>=3 && sides<=100 && sides==floor(sides),"多边形边数须为 3 至 100 的整数");
+            vector<P> vertices;
+            for(int i=0;i<sides;i++){
+                double t=i*2*M_PI/sides;
+                vertices.push_back(pl.o.Translated(r*(cos(t)*x+sin(t)*y)));
+            }
+            return polygon(vertices,true);
+        }
+        double h=pos(p,@"span",20)/2;
+        P left=pl.o.Translated(-h*x),right=pl.o.Translated(h*x);
+        P a=left.Translated(-r*y),b=right.Translated(-r*y),c=right.Translated(r*y),d=left.Translated(r*y);
+        BRepBuilderAPI_MakeWire slot;
+        slot.Add(BRepBuilderAPI_MakeEdge(a,b).Edge());
+        slot.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(b,right.Translated(r*x),c).Value()).Edge());
+        slot.Add(BRepBuilderAPI_MakeEdge(c,d).Edge());
+        slot.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(d,left.Translated(-r*x),a).Value()).Edge());
+        need(slot.IsDone(),"槽口尺寸无效");return slot.Wire();
+    }
+    need(type>=0 && type<=5,"不支持的草图轮廓");
     if(type>=3)return pathOf(pl,f[@"points"],type-3,true);
     if(type==1)return circle(pl.o,pl.n,pos(p,@"d",20)/2);
     double a=pos(p,@"w",60)/2,b=pos(p,@"h",40)/2;
@@ -189,6 +215,19 @@ static Shape sheet(Plane pl,D p){
 }
 static bool valid(const Shape&);
 #include "Fold.hpp"
+// Keep the temporary through tool just outside the targeted part. The
+// committed operation still uses the full through distance in both directions.
+static pair<double,double> throughSpan(D f,P origin,V direction){
+    NSArray *bounds=f[@"previewBounds"];
+    if(bounds.count!=2)return {-50000.,50000.};
+    P a=point(bounds[0]),b=point(bounds[1]);
+    double lo=0,hi=0,margin=clamp(a.Distance(b)*.008,.2,3.);
+    for(double x:{a.X(),b.X()})for(double y:{a.Y(),b.Y()})for(double z:{a.Z(),b.Z()}){
+        double d=V(origin,P(x,y,z)).Dot(direction);
+        lo=min(lo,d);hi=max(hi,d);
+    }
+    return {lo-margin,hi+margin};
+}
 static Shape makeShape(NSString *kind,D f){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
@@ -224,8 +263,9 @@ static Shape makeShape(NSString *kind,D f){
         auto cutter=[&](P a){
             V n=val(p,@"reverse")?pl.n:-pl.n;
             bool through=val(p,@"through",1);
-            P st=a.Translated((through?-50000.:-.01)*n);
-            Shape tool=BRepPrimAPI_MakeCylinder(gp_Ax2(st,n),r,through?100000.:pos(p,@"depth",5)+.01).Shape();
+            auto [lo,hi]=throughSpan(f,a,n);
+            P st=a.Translated((through?lo:-.01)*n);
+            Shape tool=BRepPrimAPI_MakeCylinder(gp_Ax2(st,n),r,through?hi-lo:pos(p,@"depth",5)+.01).Shape();
             double R=val(p,@"head")/2;
             if(R>r){
                 gp_Ax2 ax(a.Translated(-.01*n),n);
@@ -302,13 +342,20 @@ static Shape makeShape(NSString *kind,D f){
         return BRepPrimAPI_MakeRevol(v,gp_Ax1(pl.pt(val(p,@"pivot"),0),pl.v),a,true).Shape();
     }
     need(abs(depth)>.0001,"拉伸长度不能为零");
-    if(val(p,@"midplane")){
-        Shape seed=type=="surface"?Shape(wire):Shape(face);
-        return BRepPrimAPI_MakePrism(move(seed,-0.5*depth*pl.n),depth*pl.n).Shape();
+    Shape seed=type=="surface"?Shape(wire):Shape(face);
+    double start=val(p,@"startOffset"),sign=depth<0 ? -1.:1.;
+    if(val(p,@"midplane"))start-=depth/2;
+    else if(type=="cut" && val(p,@"through",1)){
+        // Old projects use "through" for both directions.
+        auto [lo,hi]=throughSpan(f,pl.pt(0,0,start),pl.n);
+        if(val(p,@"oneWay"))depth=sign<0 ? lo:hi;
+        else{start+=lo;depth=hi-lo;}
+    }else if(val(p,@"secondDir")){
+        double back=sign*pos(p,@"depth2",5);
+        start-=back;depth+=back;
     }
-    if(type=="surface")return BRepPrimAPI_MakePrism(wire,depth*pl.n).Shape();
-    if(type=="cut"&&val(p,@"through",1))return BRepPrimAPI_MakePrism(move(face,-50000.*pl.n),100000.*pl.n).Shape();
-    return BRepPrimAPI_MakePrism(face,depth*pl.n).Shape();
+    if(abs(start)>1.e-10)seed=move(seed,start*pl.n);
+    return BRepPrimAPI_MakePrism(seed,depth*pl.n).Shape();
 }
 
 struct Item{Shape s;string name;string color;};
@@ -428,6 +475,32 @@ static Shape readCAD(NSString *file){
     need(!s.IsNull(),"导入文件中没有实体");return s;
 }
 static bool valid(const Shape&s){return !s.IsNull()&&BRepCheck_Analyzer(s).IsValid();}
+// A feature pattern reuses the resolved cutter of the original operation.
+// A body pattern keeps the old behavior of creating distinct selectable bodies.
+static vector<Shape> instances(D f,const Shape& shape){
+    bool linear=[f[@"kind"] isEqual:@"linear"];D p=f[@"p"];Plane pl(f);
+    double nx=val(p,@"count",4),ny=linear?val(p,@"rows",1):1;
+    need(nx==floor(nx)&&ny==floor(ny)&&nx>=2&&nx<=300&&ny>=1&&nx*ny<=400,"请检查阵列数量，实例上限为 400");
+    double angle=val(p,@"angle",360)*M_PI/180.;
+    V step(val(p,@"dx",30),val(p,@"dy"),val(p,@"dz"));
+    double pitch=val(p,@"pitch",25);
+    if(linear)need(step.Magnitude()>1e-6 && (ny==1 || (abs(pitch)>1e-6 && step.Crossed(pl.v).Magnitude()>1e-6)),"阵列步距不能为零，两个方向不能平行");
+    else need(abs(angle)>1e-8 && abs(angle)<=2*M_PI+1e-9,"阵列角度应在一周以内且不能为零");
+    vector<Shape> result;
+    for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){
+        if(!x&&!y)continue;
+        result.push_back(linear?move(shape,x*step+y*pl.v*pitch):
+            rotate(shape,pl.o,pl.n,angle*x/(abs(abs(angle)-2*M_PI)<1.e-9?nx:nx-1)));
+    }
+    return result;
+}
+static vector<Shape> patternTools(D f){
+    D source=f[@"seed"];
+    need(source && [source[@"target"] isEqual:f[@"target"]] && ![source[@"skip"] boolValue] &&
+        [source[@"id"] isEqual:f[@"other"]] && ([source[@"kind"] isEqual:@"hole"] || [source[@"kind"] isEqual:@"cut"]),
+        "找不到阵列源孔或切除特征，请恢复源特征");
+    return instances(f,makeShape(source[@"kind"],source));
+}
 static void build(Model&m,D f){
     string key=str(f[@"id"]),kind=str(f[@"kind"]),a=str(f[@"target"]),b=str(f[@"other"]);
     D p=f[@"p"];if([f[@"skip"] boolValue])return;
@@ -450,14 +523,16 @@ static void build(Model&m,D f){
     if(kind=="delete"){get(m,a);m.erase(a);return;}
     if(kind=="paint"){Item old=get(m,a);put(a,old.s,old.name,col);return;}
     if(kind=="linear"||kind=="radial"){
-        Item old=get(m,a);Plane pl(f);int n=val(p,@"count",4);need(n>=2&&n<=300,"阵列数量为 2 到 300");
-        int ny=kind=="linear"?val(p,@"rows",1):1;need(ny>=1&&ny*n<=400,"阵列实例不能超过 400");
-        for(int y=0;y<ny;y++)for(int x=0;x<n;x++){
-            if(!x&&!y)continue;
-            double span=val(p,@"angle",360)*M_PI/180.;
-            Shape v=kind=="linear"?move(old.s,x*V(val(p,@"dx",30),val(p,@"dy"),val(p,@"dz"))+y*pl.v*val(p,@"pitch",25)):
-                rotate(old.s,pl.o,pl.n,span*x/(abs(span-2*M_PI)<.0001?n:n-1));
-            put(key+"_"+to_string(y*n+x),v,title+" · "+to_string(y*n+x+1),old.color);
+        Item old=get(m,a);
+        if(val(p,@"patternFeature")){
+            Shape result=old.s;
+            for(const auto &tool:patternTools(f))result=booleanOp(result,tool,"cut");
+            need(valid(result),"切除阵列无效");put(a,result,old.name,old.color);
+        }else{
+            int i=0;
+            for(auto &v:instances(f,old.s)){
+                ++i;put(key+"_"+to_string(i),v,title+" · "+to_string(i+1),old.color);
+            }
         }
         return;
     }
@@ -507,6 +582,60 @@ static D tessellate(const Shape&s){
         for(size_t j=1;j<pts.size();j++){edge.emplace_back(pts[j-1]);edge.emplace_back(pts[j]);}
     }
     return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,@"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
+}
+// Project a supported planar boundary into the exact frame used by the sketch.
+// Unsupported curve types fail the entire conversion instead of being faceted.
+static D convertBoundary(const Shape&s,D args){
+    auto face=TopoDS::Face(at(s,TopAbs_FACE,val(args,@"face",-1)));
+    BRepAdaptor_Surface surf(face);Plane plane(args);
+    need(surf.GetType()==GeomAbs_Plane && abs(plane.n.Dot(V(surf.Plane().Axis().Direction())))>1-1e-8 &&
+         surf.Plane().Distance(plane.o)<1e-6,"请选择草图所在的平面");
+    auto outer=BRepTools::OuterWire(face);
+    need(!outer.IsNull(),"未找到外轮廓");
+    NSMutableArray *loops=[NSMutableArray array];
+    auto convert=[&](const TopoDS_Wire &wire){
+        NSMutableArray *points=[NSMutableArray array];
+        double minX=1.e20,maxX=-1.e20,minY=1.e20,maxY=-1.e20;
+        int lines=0,arcs=0;double radius=0,angle=0;P center;
+        for(BRepTools_WireExplorer it(wire,face);it.More();it.Next()){
+            auto edge=it.Current();BRepAdaptor_Curve c(edge);
+            if(c.GetType()==GeomAbs_Circle){
+                auto circle=c.Circle();
+                if(!arcs){center=circle.Location();radius=circle.Radius();}
+                need(center.Distance(circle.Location())<1e-6 && abs(radius-circle.Radius())<1e-6,"目前仅支持完整圆或纯直边轮廓");
+                arcs++;angle+=abs(c.LastParameter()-c.FirstParameter());
+            }else{
+                need(c.GetType()==GeomAbs_Line,"目前仅支持完整圆或纯直边轮廓");
+                V delta(plane.o,BRep_Tool::Pnt(it.CurrentVertex()));
+                double x=delta.Dot(plane.u),y=delta.Dot(plane.v);
+                minX=min(minX,x);maxX=max(maxX,x);minY=min(minY,y);maxY=max(maxY,y);
+                [points addObject:@[@(x),@(y)]];lines++;
+            }
+        }
+        need(lines+arcs==countOf(wire,TopAbs_EDGE),"轮廓不连续");
+        if(arcs){
+            need(!lines && abs(angle-2*M_PI)<1e-6,"目前仅支持完整圆或纯直边轮廓");
+            V delta(plane.o,center);
+            [loops addObject:@{@"p":@{@"profile":@1,@"d":@(2*radius),@"du":@(delta.Dot(plane.u)),@"dv":@(delta.Dot(plane.v))}}];
+        }else{
+            need(lines>=3 && lines<=512,"直边轮廓需包含 3 至 512 条边");
+            bool rect=lines==4;
+            for(NSArray *xy in points){
+                double x=[xy[0] doubleValue],y=[xy[1] doubleValue];
+                rect=rect&&min(abs(x-minX),abs(x-maxX))<1e-7&&min(abs(y-minY),abs(y-maxY))<1e-7;
+            }
+            if(rect)[loops addObject:@{@"p":@{@"profile":@0,@"du":@((minX+maxX)/2),@"dv":@((minY+maxY)/2),@"w":@(maxX-minX),@"h":@(maxY-minY)}}];
+            else [loops addObject:@{@"p":@{@"profile":@3},@"points":points}];
+        }
+    };
+    convert(outer);
+    if([args[@"inner"] boolValue])for(TopExp_Explorer ex(face,TopAbs_WIRE);ex.More();ex.Next()){
+        if(!outer.IsSame(ex.Current())){
+            need(loops.count<101,"面上轮廓过多，请只转换外轮廓");
+            convert(TopoDS::Wire(ex.Current()));
+        }
+    }
+    return @{@"loops":loops};
 }
 static D details(const Shape&s,int face,P p){
     NSMutableDictionary*d=[NSMutableDictionary dictionary];d[@"volume"]=@(vol(s));d[@"area"]=@(area(s));
@@ -672,7 +801,7 @@ static D flow(const Shape&body,D args){
             // Tessellate the tool alone. Never touch the committed shape or rebuild cache.
             if([action isEqual:@"preview"]){
                 D f=args[@"feature"];
-                Shape shape=makeShape(f[@"kind"],f);
+                Shape shape=f[@"seed"] ? Shape(compound(patternTools(f))) : makeShape(f[@"kind"],f);
                 need(valid(shape),"请检查预览尺寸");
                 return @{@"mesh":tessellate(shape)};
             }
@@ -723,6 +852,7 @@ static D flow(const Shape&body,D args){
                 return @{@"volume":@(volume),@"area":@(surface),@"center":vec(P(moment/volume))};
             }
             auto a=get(m,str(args[@"id"])).s;
+            if([action isEqual:@"convert"])return convertBoundary(a,args);
             if([action isEqual:@"info"])return details(a,val(args,@"face",-1),point(args[@"point"]));
             if([action isEqual:@"flow3"]){_stopFlow.store(false);return volumeFlow(a,args,_stopFlow);}
             if([action isEqual:@"flow"])return flow(a,args);

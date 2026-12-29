@@ -14,6 +14,20 @@ static void check(bool ok,const char*tag){printf("%s %s\n",ok?"PASS":"FAIL",tag)
 #include "More.mm.inc"
 int main(int argc,char**argv){@autoreleasepool{
     engine=[AxisKernel new];relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
+    auto slot=op(@"a",@"pad",@{@"profile":@6,@"span":@24,@"d":@8,@"rotation":@37,@"depth":@-7,@"secondDir":@1,@"depth2":@3,@"startOffset":@2});
+    NSDictionary *data=build(@[slot])[0][@"mesh"];
+    check(fabs(volume()-10*(24*8+16*M_PI))<1e-5 && fabs([data[@"lo"][2] doubleValue]+5)<1e-5 && fabs([data[@"hi"][2] doubleValue]-5)<1e-5,"rotated obround, signed start and asymmetric extrusion");
+    build(@[op(@"a",@"pad",@{@"profile":@7,@"sides":@6,@"d":@20,@"rotation":@15,@"depth":@4})]);
+    check(fabs(volume()-600*sqrt(3.0))<1e-5,"analytic hexagonal prism");
+    check([engine request:@{@"action":@"build",@"features":@[op(@"a",@"pad",@{@"profile":@7,@"sides":@2})]}][@"error"] && fabs(volume()-600*sqrt(3.0))<1e-5,"invalid polygon leaves previous model intact");
+    auto pocket=op(@"p",@"cut",@{@"profile":@1,@"x":@-12,@"z":@1,@"d":@4,@"depth":@-2,@"through":@1,@"oneWay":@1});
+    build(@[plate,pocket]);
+    check(fabs(volume()-(1600-4*M_PI))<1e-5,"directional through cut only removes lower half");
+    NSMutableDictionary *pattern=[op(@"row",@"linear",@{@"patternFeature":@1,@"count":@4,@"dx":@8},@[],@"a",@"p") mutableCopy];
+    pattern[@"seed"]=pocket;
+    check(build(@[plate,pocket,pattern]).count==1 && fabs(volume()-(1600-16*M_PI))<1e-5,"linear feature pattern cuts the same body");
+    pattern[@"p"]=@{@"patternFeature":@1,@"count":@4,@"dx":@50};
+    check([engine request:@{@"action":@"build",@"features":@[plate,pocket,pattern]}][@"error"] && fabs(volume()-(1600-16*M_PI))<1e-5,"missed cut cancels entire pattern");
     NSMutableDictionary *multi=[plate mutableCopy];
     auto c1=op(@"one",@"sketch",@{@"profile":@1,@"d":@4,@"x":@-8});
     auto c2=op(@"two",@"sketch",@{@"profile":@1,@"d":@4,@"x":@8});

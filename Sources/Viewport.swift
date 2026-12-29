@@ -45,7 +45,7 @@ final class OrbitView:SCNView {
         let s=SCNScene();scene=s
         let sky=NSImage(size:NSSize(width:8,height:1024))
         sky.lockFocus()
-        NSGradient(colors:[.white,rgb("F4F6FA"),rgb("C8D4E4")])?.draw(in:NSRect(x:0,y:0,width:8,height:1024),angle:90)
+        NSGradient(colors:[rgb("F7F7F8"),rgb("E4E5E7"),rgb("D2D3D5")])?.draw(in:NSRect(x:0,y:0,width:8,height:1024),angle:90)
         sky.unlockFocus()
         s.background.contents=sky
         backgroundColor=rgb("E6EBF1");antialiasingMode = .multisampling4X
@@ -80,7 +80,7 @@ final class OrbitView:SCNView {
         if pieces.isEmpty{low=[-50,-40,0];high=[50,40,5]}
         focusPoint=SCNVector3(zip(low,high).map{($0+$1)*0.5})
         radius=max(1,sqrt(zip(low,high).map{($0-$1)*($0-$1)}.reduce(0,+))/2)
-        let span=radius*1.16*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
+        let span=radius*1.04*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
         cameraNode.camera?.orthographicScale=span
         cameraNode.camera?.zFar=1000*radius;cameraNode.camera?.zNear=0.0001*radius
         let pitch=pow(10.0,floor(log10(radius/3.0)))
@@ -142,13 +142,13 @@ final class OrbitView:SCNView {
             preview.opacity=0.57;preview.renderingOrder=20
         }
         floorGrid.isHidden = !s.grid
-        let key="\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
+        let key="\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         if key != lastShow || isNew || s.exploded != lastExp {
             lastShow=key;lastExp=s.exploded
             arrow.geometry=nil;highlight.geometry=nil
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
-                let on=s.focus?.id==id,other=s.second?.id==id
+                let on=s.focus?.id==id && s.draft?.usesCutter != true,other=s.second?.id==id
                 let lo=p.lo,hi=p.hi
                 var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}
                 if s.exploded != 0{
@@ -162,7 +162,7 @@ final class OrbitView:SCNView {
                 if on {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {
                     e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
-                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"243D4B")
+                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"151719")
                     e.opacity = n.geometry==nil ? 1:0.91
                 }
                 if on,let data=s.info["edgeData"] as? Data,!data.isEmpty{

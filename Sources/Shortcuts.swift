@@ -86,6 +86,7 @@ extension Studio {
             for (i,title) in ["矩形","圆    C","椭圆","多段线    L","闭合样条","三点圆弧    A"].enumerated(){
                 m.add(title){[self] in drawProfile(i)}
             }
+            tools(["slot","centerSlot","polygon","convert","sketchOffset"],m)
             m.addItem(.separator())
             tools(sketching ? ["dim","pad","cut","revolve","surface"] : tab==3 ? ["insert","mate","move","measure","collision"]:["dim","pad","cut","hole","fillet","measure"],m)
             m.addItem(.separator())
@@ -176,7 +177,7 @@ private struct ShortcutPanel:View {
     let close:()->Void
 
     var commands:[String] {
-        if s.sketching {return ["smart","line","rect","circle","arc","spline","relations","sketch"]}
+        if s.sketching {return ["smart","line","rect","circle","arc","spline","slot","polygon","convert","sketchOffset","relations","sketch"]}
         if s.tab==3 {return ["insert","mate","move","explode","collision","measure","isolate","bom"]}
         return ["sketch","pad","cut","hole","fillet","linear","dim","measure"]
     }

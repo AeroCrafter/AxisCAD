@@ -45,13 +45,20 @@ struct SketchView:View {
             return [((q.x-mid.x)/scale/grid).rounded()*grid,((mid.y-q.y)/scale/grid).rounded()*grid]
         }
         var a=coord(start),b=coord(p)
-        if mode>=3{
+        if s.slotSizing && mode==6{
+            let local=f.localXY(b[0]-f.sketchOffset.x,b[1]-f.sketchOffset.y)
+            let radius=hypot(max(abs(local.x)-f.slotHalfLength,0),local.y)
+            f.p["d"]=max(0.1,radius*2)
+            s.draft=f
+            return
+        }
+        if f.isPointProfile{
             let offset=f.sketchOffset
             a[0]-=offset.x;a[1]-=offset.y;b[0]-=offset.x;b[1]-=offset.y
         }
         let centered=mode==1 || f.p["center"]==1
         s.sketchBlank=false
-        if mode>=3 {
+        if f.isPointProfile {
             if pointDrag==nil {
                 pointDrag=f.points.firstIndex(where:{hypot($0[0]-a[0],$0[1]-a[1])*scale<10}) ?? f.points.count
             }
@@ -63,7 +70,12 @@ struct SketchView:View {
                 let ax=Int(f.p["axis"] ?? 0),h=ax==2 ? "y":"x",v=ax==0 ? "y":"z"
                 f.p[h]=centered ? a[0]:(a[0]+b[0])/2;f.p[v]=centered ? a[1]:(a[1]+b[1])/2
             }else{f.p["du"]=centered ? a[0]:(a[0]+b[0])/2;f.p["dv"]=centered ? a[1]:(a[1]+b[1])/2}
-            if mode==1 {f.p["d"]=max(0.1,hypot(b[0]-a[0],b[1]-a[1])*2)}
+            if mode==6 || mode==7{
+                let dx=b[0]-a[0],dy=b[1]-a[1]
+                f.p["rotation"]=atan2(dy,dx)*180 / .pi
+                if mode==6{f.p["span"]=max(0.1,hypot(dx,dy)*(centered ? 2:1))}
+                else{f.p["d"]=max(0.1,2*hypot(dx,dy))}
+            }else if mode==1 {f.p["d"]=max(0.1,hypot(b[0]-a[0],b[1]-a[1])*2)}
             else{f.p["w"]=max(0.1,abs(b[0]-a[0])*(centered ? 2:1));f.p["h"]=max(0.1,abs(b[1]-a[1])*(centered ? 2:1))}
         }
         s.draft=f;s.sketchFreedom=nil
@@ -97,8 +109,11 @@ struct SketchView:View {
         let w=(mode==1 ? f.p["d"] ?? 20:f.p["w"] ?? 45)*scale,h=mode==1 ? w:(f.p["h"] ?? 28)*scale
         let rect=CGRect(x:x-w/2,y:y-h/2,width:w,height:h)
         var path=Path()
-        if mode<3{
+        if mode==6 || mode==7{
+            drawProfile(f,inactive,CGPoint(x:x,y:y),scale,&path,&g)
+        }else if mode<3{
             if mode==0{path.addRect(rect)}else{path.addEllipse(in:rect)}
+            if inactive{g.stroke(path,with:.color(blueInk),lineWidth:1.45);return}
             segment(CGPoint(x:rect.minX,y:rect.minY-20),CGPoint(x:rect.maxX,y:rect.minY-20),teal)
             for q in [rect.minX,rect.maxX]{segment(CGPoint(x:q,y:rect.minY-26),CGPoint(x:q,y:rect.minY-4),teal)}
             let txt=(mode==1 ? "Ø ":"")+fmt(w/scale)
@@ -134,7 +149,7 @@ struct SketchView:View {
         if inactive{g.stroke(path,with:.color(blueInk),lineWidth:1.45);return}
         g.fill(path,with:.color(Color(nsColor:rgb("707CCE")).opacity(0.15)))
         g.stroke(path,with:.color(s.sketchFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))),lineWidth:1.7)
-        if mode>=3 {
+        if f.isPointProfile {
             let pts=f.points.map{CGPoint(x:x+$0[0]*scale,y:y-$0[1]*scale)}
             var blocked=pts.map{CGRect(x:$0.x-6,y:$0.y-20,width:30,height:28)}
             let bounds=CGRect(origin:.zero,size:size).insetBy(dx:4,dy:4)
@@ -170,7 +185,11 @@ struct SketchView:View {
             let dy=abs(abs(y)-(f.p["h"] ?? 28)*scale/2)
             key=dy<dx ? "w":"h"
         }
-        if mode>=3 {
+        if mode==6 {
+            let pt=f.localXY(x/scale,y/scale)
+            key=abs(pt.x)<=f.slotHalfLength ? "span":"d"
+        }
+        if f.isPointProfile {
             guard mode==3,f.points.count>=3 else{s.trigger("dim");return}
             var distance=Double.infinity,index=0
             for i in f.points.indices{
@@ -204,24 +223,30 @@ struct SketchView:View {
         dimensionKey="";s.show("尺寸已更新")
     }
     func inputEvent(_ first:CGPoint,_ current:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
-        if !dimensionKey.isEmpty{return}
+        if !dimensionKey.isEmpty || s.offsetting{return}
+        if s.slotSizing {
+            update(current,first,end,scale,mid)
+            if end{s.slotSizing=false;s.sketchTool="";s.show("直槽口已完成")}
+            return
+        }
         if !started {
             started=true
             if !s.smartDimension && !s.sketchTool.isEmpty && s.sketchAnchor==nil{s.rememberSketch()}
         }
         defer{if end{started=false}}
         if s.smartDimension {if end{startDimension(current,scale,mid)};return}
-        let mode=Int(s.draft?.p["profile"] ?? 0)
-        if s.sketchTool.isEmpty && (mode<3 || !started || pointDrag==nil) {
-            if !end && pointDrag==nil{s.selectNearestContour(first,scale,mid)}
-            guard let f=s.draft,Int(f.p["profile"] ?? 0)>=3 else{return}
+        if s.sketchTool.isEmpty && pointDrag==nil {
+            if !end{s.selectNearestContour(first,scale,mid)}
+            guard let f=s.draft,f.isPointProfile else{return}
             let o=f.sketchOffset
             let pt=first
             guard f.points.contains(where:{hypot(mid.x+($0[0]+o.x)*scale-pt.x,mid.y-($0[1]+o.y)*scale-pt.y)<10}) else{return}
             if pointDrag==nil{s.rememberSketch()}
         }
         let distance=hypot(current.x-first.x,current.y-first.y)
-        if mode<3 && s.sketchAnchor==nil && distance<3{
+        guard let f=s.draft else{return}
+        let mode=f.profileIndex
+        if !f.isPointProfile && s.sketchAnchor==nil && distance<3{
             if end{s.sketchAnchor=first;s.show("指定第二点。")}
             return
         }
@@ -229,14 +254,15 @@ struct SketchView:View {
         update(current,start,end,scale,mid)
         if end{
             s.sketchAnchor=nil
-            if mode<3 || (mode==5 && s.draft?.points.count==3){s.sketchTool=""}
+            if mode==6{s.slotSizing=true;s.show("移动指针设置槽宽，单击完成。");return}
+            if !f.isPointProfile || (mode==5 && s.draft?.points.count==3){s.sketchTool=""}
             s.show("编辑草图 · "+s.planeName)
         }
     }
     @ViewBuilder func dimensionEditor(_ size:CGSize)->some View{
         if !dimensionKey.isEmpty{
             HStack(spacing:5){
-                Text(dimensionKey=="d" ? "Ø":"D1")
+                Text(dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
                 TextField("尺寸",text:$input).frame(width:75).focused($editingDimension).onSubmit(setDimension).onExitCommand{dimensionKey=""}
                 Text("mm")
                 Button(action:setDimension){Image(systemName:"checkmark").foregroundStyle(.green)}
@@ -255,6 +281,8 @@ struct SketchView:View {
                     ctx.stroke(reference,with:.color(.gray.opacity(0.65)),lineWidth:1)
                     if let f=s.draft{sheet(&ctx,sz,f,scale:scale,mid:mid)}
                 }
+                .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;started=false}
+                .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
                 .onChange(of:scale,initial:true){_,_ in reference=s.projectEdges(scale,mid)}
                 .onChange(of:mid){_,_ in reference=s.projectEdges(scale,mid)}
                 .onChange(of:s.planeName){_,_ in reference=s.projectEdges(scale,mid)}
@@ -262,7 +290,8 @@ struct SketchView:View {
                 SketchPointer(s:s,point:{a,b,end in
                     inputEvent(a,b,end,scale,mid)
                 },hover:{point in
-                    if let a=s.sketchAnchor,!started{update(point,a,false,scale,mid)}
+                    if s.slotSizing{update(point,point,false,scale,mid)}
+                    else if let a=s.sketchAnchor,!started{update(point,a,false,scale,mid)}
                 }).frame(width:g.size.width,height:g.size.height)
                 if s.ribbonVisible {
                     HStack(spacing:7){

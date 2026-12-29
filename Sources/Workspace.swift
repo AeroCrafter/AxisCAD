@@ -112,11 +112,11 @@ struct Tree:View {
             HStack(spacing:5){Image(systemName:"line.3.horizontal.decrease").foregroundStyle(infoGray)
                 TextField("过滤设计树",text:$s.search).textFieldStyle(.plain)
                 if !s.search.isEmpty{Button{s.search=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)}
-            }.padding(.horizontal,8).frame(height:25).background(barColor)
+            }.padding(.horizontal,8).frame(height:25).background(.white).border(lineColor)
             Divider()
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:0){
-                    row(s.basename+(s.dirty ? " *":""),s.doc.assembly==true ? ".square.stack.3d.up":"pad",level:0,open:root){root.toggle()}
+                    row(s.basename+" ("+s.doc.configurationName+")"+(s.dirty ? " *":""),s.doc.assembly==true ? ".square.stack.3d.up":"pad",level:0,open:root){root.toggle()}
                         .fontWeight(.medium).onTapGesture{s.clearSelection()}
                     if root{
                         if matches("历史记录"){
@@ -276,12 +276,56 @@ struct HeadsUp:View{
             .background(Color.white.opacity(0.77)).border(lineColor.opacity(0.8))
     }
 }
+// Keep the selection path near the design tree without covering the view tools.
+private struct SelectionPath:View{
+    @ObservedObject var s:Studio
+    let part:Piece
+    let pick:Pick
+    var body:some View{
+        HStack(spacing:3){
+            Button{s.clearSelection()}label:{CommandIcon(id:"pad",size:16).padding(3)}
+                .help("返回 "+s.basename)
+            Image(systemName:"chevron.right").foregroundStyle(infoGray)
+            Button{s.select(Pick(id:part.id))}label:{
+                HStack(spacing:4){
+                    Image(systemName:"cube.fill").foregroundStyle(blueInk)
+                    Text(part.name).lineLimit(1).truncationMode(.middle)
+                }.padding(.horizontal,4).frame(height:22)
+            }.help("选择整个实体")
+            if let f=s.activeFeature,f.id != part.id{
+                Image(systemName:"chevron.right").foregroundStyle(infoGray)
+                Button{s.edit(f)}label:{
+                    HStack(spacing:3){CommandIcon(id:f.kind,size:16);Text(f.name).lineLimit(1)}.padding(.horizontal,3).frame(height:22)
+                }.help("编辑特征")
+            }else if pick.face>=0{
+                Image(systemName:"chevron.right").foregroundStyle(infoGray)
+                Menu{
+                    if s.info["basis"] != nil {
+                        Button("正视于"){s.goView(8)}
+                        Button("绘制草图"){s.trigger("sketch")}
+                        Button("转换实体引用"){s.trigger("convert")}
+                        Button("转换全部环"){s.trigger("convertAll")}
+                        Divider()
+                    }
+                    Button("快捷尺寸"){s.trigger("dim")}
+                    Button("测量"){s.trigger("measure")}
+                }label:{Text((s.info["type"] as? String ?? "面")+" \(pick.face+1)")}
+                    .menuStyle(.borderlessButton).fixedSize().padding(.horizontal,4)
+            }
+        }.buttonStyle(ToolButtonStyle()).font(.system(size:11.5))
+            .padding(2).background(Color.white.opacity(0.9)).border(lineColor)
+    }
+}
 struct CADCanvas:View{
     @ObservedObject var s:Studio
     var body:some View{
         ZStack(alignment:.top){
             Stage(studio:s).padding(.trailing,30)
             if s.ribbonVisible{HeadsUp(s:s).padding(.top,5)}
+            if let hit=s.focus,let part=s.selection,!s.hasCommand,!s.busy,s.second==nil,s.boxIDs.isEmpty{
+                SelectionPath(s:s,part:part,pick:hit).frame(maxWidth:340,alignment:.leading)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
+            }
             if s.parts.isEmpty && s.outlines.isEmpty && s.draft==nil && !s.busy{
                 PlaneChooser(s:s).frame(maxWidth:.infinity,maxHeight:.infinity).padding(.top,30)
             }
@@ -347,10 +391,10 @@ struct TaskRail:View{
                     else{ScrollView{
                         VStack(alignment:.leading,spacing:0){
                             if s.taskPane=="设计库"{
-                                ForEach([0,5,1,2,3,7,6],id:\.self){i in
+                                ForEach([8,0,5,1,2,3,7,6],id:\.self){i in
                                     Button{s.openSample(i)}label:{
-                                        HStack{CommandIcon(id:["pad","mate","loft","sheet","","sketch","mate","strip"][i],size:22)
-                                            Text(["法兰安装板","定位轴装配","变截面放样","U 形折弯板","","全约束矩形","三层闭环装配","异向折弯支架"][i]);Spacer()
+                                        HStack{CommandIcon(id:["pad","mate","loft","sheet","","sketch","mate","strip","radial"][i],size:22)
+                                            Text(["法兰安装板","定位轴装配","变截面放样","U 形折弯板","","全约束矩形","三层闭环装配","异向折弯支架","双槽联轴盘"][i]);Spacer()
                                         }.padding(9)
                                     }
                                 }

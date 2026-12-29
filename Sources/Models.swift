@@ -26,18 +26,19 @@ struct Tool: Identifiable {
 let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图"]
 let tabOrder = [0,6,1,2,3,4,5]
 let toolset:[[Tool]] = [
-    [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
+    [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
      Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("material","材质","cube.transparent")],
     [Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
     [Tool("insert","插入零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
     [Tool("dim","快捷尺寸","ruler","⇧D"),Tool("measure","测量","lines.measurement.horizontal","M"),Tool("mass","质量属性","scalemass"),Tool("collision","干涉","square.on.square.dashed"),Tool("flow","二维流场","wind"),Tool("flow3","三维流场","tornado"),Tool("section","截线","scissors"),Tool("drawing","工程图","doc.text")],
-    [Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("group","SW 2024","shippingbox"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
+    [Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("group","SOLIDWORKS","shippingbox"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
     [Tool("sketch","草图绘制","pencil.and.outline"),Tool("smart","智能尺寸","ruler"),
      Tool("line","直线","line.diagonal","L"),Tool("rect","边角矩形","rectangle"),
      Tool("centerRect","中心矩形","rectangle.dashed"),Tool("circle","圆","circle","C"),
      Tool("ellipse","椭圆","oval"),Tool("arc","三点圆弧","circle.bottomhalf.filled","A"),
-     Tool("spline","样条曲线","scribble.variable","B"),Tool("relations","显示/删除几何关系","link"),
+     Tool("spline","样条曲线","scribble.variable","B"),Tool("slot","直槽口","capsule"),Tool("centerSlot","中心直槽口","capsule.inset.filled"),
+     Tool("polygon","多边形","hexagon"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("relations","显示/删除几何关系","link"),
      Tool("solve","求解草图","checkmark.circle"),Tool("snap","网格捕捉","grid")]]
 func tool(_ k:String)->Tool {toolset.flatMap{$0}.first{$0.id==k} ?? Tool(k,k=="import" ? "导入":"特征","cube")}
 let sections0:[[Double]]=[[0,0,0,62,62,2],[22,3,0,68,58,2],[48,7,0,45,37,2],[76,9,0,19,19,2]]
@@ -57,6 +58,8 @@ struct Feature: Codable, Identifiable, Equatable {
         ["id":id,"kind":kind,"name":name,"p":p,"points":points,"basis":basis,"target":target,"other":other,"skip":skip,"color":color,"file":file,"openings":openings ?? [],"contours":(contours ?? []).map{$0.record(basis)}]
     }
     var summary:String {
+        if kind=="sketch" && profileIndex==6{return "中心距 "+fmt(p["span"] ?? 20)+"   宽 "+fmt(p["d"] ?? 10)}
+        if kind=="sketch" && profileIndex==7{return "\(polygonSides) 边   Ø "+fmt(p["d"] ?? 10)}
         if kind=="sheet"{return "展开 \(fmt(flatLength)) × \(fmt(p["h"] ?? 0))"}
         if kind=="loft"{return "\(points.count) 截面"}
         if kind=="import"{return "STEP / BREP"}
@@ -68,6 +71,8 @@ struct Feature: Codable, Identifiable, Equatable {
         if shape {
             let profile=Int(p["profile"] ?? 0)
             if profile==1{a=["d"]}else if profile<3{a=["w","h"]}
+            else if profile==6{a=["span","d","rotation"]}
+            else if profile==7{a=["sides","d","rotation"]}
             if kind=="revolve"{a+=["angle","pivot"]}else if kind != "sketch" && !(kind=="cut" && p["through"]==1){a+=["depth"]}
         }else{
             switch kind {
@@ -94,7 +99,7 @@ struct Feature: Codable, Identifiable, Equatable {
     }
     var allowance:Double {(p["angle"] ?? 90)*Double.pi/180*((p["r"] ?? 2)+(p["t"] ?? 1.5)*(p["k"] ?? 0.4))}
 }
-let dimNames:[String:String]=["distance":"面偏移量","du":"面内 U","dv":"面内 V","w":"宽度","h":"高度","d":"直径 Ø","r":"半径 R","depth":"拉伸深度","pivot":"轴线偏距 U","angle":"角度 °","x":"X","y":"Y","z":"Z","rx":"绕 X °","ry":"绕 Y °","rz":"绕 Z °","dx":"步距 X","dy":"步距 Y","dz":"步距 Z","px":"横向孔距","py":"纵向孔距","head":"沉头 Ø，0 关闭","recess":"沉台深度","leg":"翻边直段","count":"总数","t":"厚度 / 偏距","k":"K 系数","gap":"配合偏距","pitch":"排距","rows":"排数"]
+let dimNames:[String:String]=["span":"槽口中心距","sides":"边数","rotation":"旋转角度 °","depth2":"反向深度","startOffset":"起始等距","distance":"面偏移量","du":"面内 U","dv":"面内 V","w":"宽度","h":"高度","d":"直径 Ø","r":"半径 R","depth":"拉伸深度","pivot":"轴线偏距 U","angle":"角度 °","x":"X","y":"Y","z":"Z","rx":"绕 X °","ry":"绕 Y °","rz":"绕 Z °","dx":"步距 X","dy":"步距 Y","dz":"步距 Z","px":"横向孔距","py":"纵向孔距","head":"沉头 Ø，0 关闭","recess":"沉台深度","leg":"翻边直段","count":"总数","t":"厚度 / 偏距","k":"K 系数","gap":"配合偏距","pitch":"排距","rows":"排数"]
 struct Project:Codable,Equatable{
     var features:[Feature]=[]
     var assets=[String:Data]()

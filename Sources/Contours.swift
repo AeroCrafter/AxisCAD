@@ -18,7 +18,7 @@ struct SketchContour:Codable,Equatable {
         return f
     }
     var name:String{
-        let names=["矩形","圆","椭圆","折线","样条曲线","圆弧"]
+        let names=["矩形","圆","椭圆","折线","样条曲线","圆弧","直槽口","多边形"]
         let i=Int(p["profile"] ?? 0)
         return names.indices.contains(i) ? names[i]:"轮廓"
     }
@@ -58,6 +58,19 @@ extension Feature{
             return dx>0 || dy>0 ? hypot(max(dx,0),max(dy,0)):min(-dx,-dy)
         case 1:return abs(hypot(x,y)-(p["d"] ?? 20)/2)
         case 2:return abs(hypot(x/a,y/b)-1)*min(a,b)
+        case 6:
+            let pt=localXY(x,y)
+            return abs(hypot(max(0,abs(pt.x)-slotHalfLength),pt.y)-(p["d"] ?? 10)/2)
+        case 7:
+            let pt=localXY(x,y),vertices=regularVertices()
+            var distance=Double.infinity
+            for i in vertices.indices{
+                let u=vertices[i],v=vertices[(i+1)%vertices.count]
+                let ex=v.x-u.x,ey=v.y-u.y,px=pt.x-u.x,py=pt.y-u.y
+                let t=min(1,max(0,(ex*px+ey*py)/max(1e-12,ex*ex+ey*ey)))
+                distance=min(distance,hypot(px-t*ex,py-t*ey))
+            }
+            return distance
         default:
             var best=Double.infinity
             for i in points.indices{
@@ -73,7 +86,7 @@ extension Feature{
 }
 extension Studio{
     func activateContour(_ index:Int){
-        guard var f=draft,var loops=f.contours,loops.indices.contains(index) else{return}
+        guard sketchAnchor==nil,!slotSizing,var f=draft,var loops=f.contours,loops.indices.contains(index) else{return}
         let chosen=loops.remove(at:index)
         if !sketchBlank{loops.insert(SketchContour(f),at:index)}
         f.contours=loops.isEmpty ? nil:loops

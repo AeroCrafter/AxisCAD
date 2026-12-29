@@ -9,9 +9,9 @@ enum ReferencePlane: Int, CaseIterable, Identifiable {
     var normal: SIMD3<Double> { [SIMD3(0,0,1), SIMD3(0,-1,0), SIMD3(1,0,0)][rawValue] }
 }
 
-let sketchTools = ["rect":0,"centerRect":0,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5]
+let sketchTools = ["rect":0,"centerRect":0,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5,"slot":6,"centerSlot":6,"polygon":7]
 let profileCommands = ["pad","cut","revolve","surface"]
-let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center"]
+let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","rotation","span","sides"]
 
 extension Feature {
     var planeTitle:String {
@@ -135,7 +135,8 @@ extension Studio {
         if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
         if draft==nil {startProfile("sketch",toolID:id);return}
         guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
-        if !sketchBlank && !sketchTool.isEmpty && sketchTool==id && mode>=3{return}
+        guard sketchAnchor==nil && !slotSizing else{notice("请完成当前轮廓，或按 Esc 取消。");return}
+        if !sketchBlank && sketchTool==id && (3...5).contains(mode){return}
         if !sketchBlank {
             guard checkSketch(),let solved=draft else{return}
             f=solved
@@ -150,12 +151,18 @@ extension Studio {
         sketchFreedom=nil
         sketchBlank=true
         f.p["profile"]=Double(mode)
-        f.p["center"]=id=="centerRect" ? 1:0
+        f.p["center"]=["centerRect","centerSlot","polygon"].contains(id) ? 1:0
+        if mode==6 || mode==7{
+            f.p["d"]=mode==6 ? 8:30;f.p["span"]=20;f.p["sides"]=6;f.p["rotation"]=0
+        }
         draft=f
         sketchTool=id
+        offsetting=false
         smartDimension=false
         sketchAnchor=nil
         quick=false
+        if mode==6{show(id=="slot" ? "单击两个圆心，再指定槽宽。":"单击中心和一端的圆心，再指定槽宽。");return}
+        if mode==7{show("指定中心和第一个顶点，在左侧调整边数。");return}
         show(mode>=3 ? "单击放置点，拖动调整。":"单击起点和终点，或按住左键拖动。")
     }
     func rememberSketch(){
@@ -169,7 +176,7 @@ extension Studio {
     func undoSketch(_ redo:Bool) {
         guard let draft,let item=redo ? sketchRedo.popLast():sketchUndo.popLast() else{return}
         if redo {sketchUndo.append((draft,sketchBlank))} else {sketchRedo.append((draft,sketchBlank))}
-        self.draft=item.0
+        slotSizing=false;offsetting=false;smartDimension=false;self.draft=item.0
         sketchBlank=item.1
         sketchAnchor=nil
         sketchFreedom=nil
@@ -187,12 +194,13 @@ extension Studio {
         show("编辑草图 · "+source.planeTitle)
     }
     func checkSketch()->Bool {
+        guard !offsetting else{notice("请先确定或取消等距实体。");return false}
         if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
-        guard var f=draft, !sketchBlank,sketchAnchor==nil else {notice("请完成草图轮廓。");return false}
+        guard var f=draft, !sketchBlank,sketchAnchor==nil,!slotSizing else {notice("请完成草图轮廓。");return false}
         do {
             _=try f.solveSketch()
             let mode=Int(f.p["profile"] ?? 0)
-            if mode>=3 && (f.points.count<3 || (mode==5 && f.points.count != 3)){throw StatusError("请完成封闭轮廓。")}
+            if (3...5).contains(mode) && (f.points.count<3 || (mode==5 && f.points.count != 3)){throw StatusError("请完成封闭轮廓。")}
             draft=f
             return true
         }catch{notice(error.localizedDescription);return false}
@@ -246,7 +254,7 @@ extension Studio {
         sketchTool=""
         smartDimension=false
         sketchAnchor=nil
-        sketchUndo=[];sketchRedo=[]
+        slotSizing=false;offsetting=false;sketchUndo=[];sketchRedo=[]
         sketchFreedom=nil
         quick=false
         manager=0
@@ -255,8 +263,9 @@ extension Studio {
     }
     func escapeCommand() {
         if !floatingBar.isEmpty {floatingBar="";return}
+        if offsetting{offsetting=false;return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
-            if sketchAnchor != nil {undoSketch(false)}
+            if sketchAnchor != nil || slotSizing {undoSketch(false)}
             if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
             smartDimension=false;sketchTool="";sketchAnchor=nil;show("选择草图实体");return
         }
@@ -264,14 +273,9 @@ extension Studio {
     }
     func refreshPreview() {
         previewJob?.cancel()
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) else{previewMesh=nil;return}
-        var q=f
-        // A finite tool keeps the preview legible even for a through-all cut.
-        if q.kind=="cut" && q.p["through"]==1 {
-            q.p["through"]=0;q.p["midplane"]=1
-            q.p["depth"]=max(10,(visibleSize.max() ?? 0)*2.1)
-        }
-        let record=q.request("")
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole",
+              let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
+        else{previewMesh=nil;return}
         let job=DispatchWorkItem { [weak self] in
             let r=AxisKernel().request(["action":"preview","feature":record])
             DispatchQueue.main.async {

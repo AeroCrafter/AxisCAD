@@ -170,6 +170,7 @@ extension OrbitView {
             origin+=u*(p["du"] ?? 0)+v*(p["dv"] ?? 0)
             normal=simd_cross(u,v)
         }
+        origin+=normal*(p["startOffset"] ?? 0)
         let center=cameraNode.convertPosition(SCNVector3(origin.x,origin.y,origin.z),from:nil)
         let dir=cameraNode.convertVector(SCNVector3(normal.x,normal.y,normal.z),from:nil)
         let scale=bounds.height/(2*max(cameraNode.camera?.orthographicScale ?? 1,0.0001))

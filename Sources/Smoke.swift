@@ -10,6 +10,37 @@ private func findSketchInput(_ v:NSView)->SketchPointerView?{
     for child in v.subviews{if let found=findSketchInput(child){return found}}
     return nil
 }
+// Exercise only the folder protocol. No real Windows application is invoked here.
+private func checkHandoff(_ root:URL)throws{
+    let marker=root.appendingPathComponent("AxisHost.txt")
+    let sid=String(repeating:"a",count:32)
+    defer{try? FileManager.default.removeItem(at:marker)}
+    for (protocolID,revision,folder) in [("AXIS24","32.5.0","Native2024"),("AXIS25","33.5.0","Native2025")]{
+        let header="\(protocolID) \(revision) \(sid)"
+        try header.write(to:marker,atomically:true,encoding:.ascii)
+        let req=try NativeRequest(root,assembly:false)
+        defer{try? FileManager.default.removeItem(at:req.job)}
+        let part="P00001"
+        try Data("test input".utf8).write(to:req.job.appendingPathComponent(part+".STEP"))
+        try req.publish([1])
+        let ready=try String(contentsOf:req.job.appendingPathComponent("ready.txt"),encoding:.ascii)
+        precondition(ready.hasPrefix("\(protocolID) \(sid) PART\n"))
+        let target=req.job.appendingPathComponent(folder)
+        try FileManager.default.createDirectory(at:target,withIntermediateDirectories:false)
+        let name=part+".SLDPRT",dummy=target.appendingPathComponent(name)
+        try Data("test response".utf8).write(to:dummy)
+        let token=try NativeRequest.hash(dummy)
+        let response=req.job.appendingPathComponent("complete.txt")
+        try "\(header)\n\(name)\t\(token)".write(to:response,atomically:true,encoding:.ascii)
+        let result=try req.read(1)
+        precondition(result?.path==target.path)
+        try Data("changed".utf8).write(to:dummy)
+        do{_=try req.read(1);preconditionFailure("changed response accepted")}catch is StatusError{}
+    }
+    try "AXIS24 33.5.0 \(sid)".write(to:marker,atomically:true,encoding:.ascii)
+    do{_=try NativeRequest.endpoint(root);preconditionFailure("wrong host accepted")}catch is StatusError{}
+    print("PASS 2024/2025 handoff protocol fixtures, mixed version and changed files rejected")
+}
 private func record(_ dir:URL,_ key:String){
     guard let w=NSApp.windows.first(where:{$0.contentView != nil && $0.isVisible && $0.frame.width>800}),let v=w.contentView?.superview ?? w.contentView else{print("no window");return}
     v.layoutSubtreeIfNeeded()
@@ -44,6 +75,17 @@ func smoke(_ s:Studio,folder:String){
             if s.busy{proceed();return}
             print("SMOKE",i,s.parts.count,s.status,s.problem);fflush(stdout)
             if !s.problem.isEmpty{exit(Int32(50+i))}
+            func checkDisc(_ bore:Double){
+                let m=s.kernel.request(["action":"mass","keys":["disc"]])
+                let blank=Double.pi*(55*55*10+23*23*9)
+                let hexArea=1.5*sqrt(3.0)*13*13
+                let slots=2*(14*8 + 16*Double.pi)
+                let holes=8*Double.pi*(5*5*3+bore*bore/4*7)
+                let expected=blank-hexArea*19-slots*10-holes
+                let actual=m["volume"] as? Double ?? 0
+                print("DISC",bore,expected,actual)
+                precondition(s.parts.count==1 && abs(expected-actual)<0.001)
+            }
             switch i{
             case 0:
                 guard s.parts.count==1 else{exit(10)}
@@ -92,7 +134,7 @@ func smoke(_ s:Studio,folder:String){
                 precondition(!key("q",12,.command))
                 s.orient(0)
                 print("PASS Windows keys, normal, menus, text focus and Mac passthrough")
-                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip())] {
+                for (name,pr) in [("01-法兰安装板",Project.demo()),("02-定位轴",Project.fixture()),("03-变截面放样",Project.skin()),("04-U形板",Project.sheet()),("06-全约束矩形",Project.constrained()),("07-闭环装配",Project.closedLoop()),("08-多道折弯",Project.strip()),("10-双槽联轴盘",Project.coupling())] {
                     try! JSONEncoder().encode(pr).write(to:dir.appendingPathComponent(name+".axis"),options:.atomic)
                 }
                 s.edit(s.doc.features[0]);s.quick=true;s.draft?.p["w"]=108
@@ -135,6 +177,7 @@ func smoke(_ s:Studio,folder:String){
                 let batch=s.kernel.request(["action":"export","format":"native","file":group.path,"keys":keys,"assembly":true])
                 guard batch["counts"] as? [Int]==[1,1] else{exit(24)}
                 do { _=try NativeRequest.endpoint(group);exit(25) }catch{}
+                try! checkHandoff(s.temp)
                 s.dirty=false;s.openSample(4)
             case 14:
                 record(dir,"new-part")
@@ -321,6 +364,92 @@ func smoke(_ s:Studio,folder:String){
                 s.manager=0
             case 48:
                 record(dir,"two-holes")
+                let part=s.parts[0]
+                for index in (part.surf["ends"] as! [Int]).indices{
+                    s.select(Pick(id:part.id,face:index))
+                    if let b=s.info["basis"] as? [Double],abs(b[2]-8)<0.001{break}
+                }
+                s.trigger("convert")
+                precondition(s.sketching && s.draft?.p["w"]==80 && s.draft?.contours==nil)
+                s.historyStep(false);precondition(s.sketchBlank)
+                s.trigger("convertAll")
+                precondition(s.draft?.contours?.count==2 && s.draft?.contours?.allSatisfy{abs(($0.p["d"] ?? 0)-10)<0.001}==true)
+                s.trigger("pad");s.draft?.p["depth"]=3;s.apply()
+                i=59;proceed();return
+            case 59:
+                let m=s.kernel.request(["action":"mass","keys":s.parts.map(\.id)])
+                precondition(abs((m["volume"] as? Double ?? 0)-11*(3200-50*Double.pi))<0.001)
+                print("PASS convert outer edges and inner circles from selected face, undo, re-extrude")
+                s.dirty=false;s.openSample(8);i=50;proceed();return
+            case 50:
+                checkDisc(5.4)
+                record(dir,"coupling")
+                let path=dir.appendingPathComponent("coupling.step")
+                let r=s.kernel.request(["action":"export","keys":["disc"],"format":"step","file":path.path])
+                precondition(r["error"]==nil)
+                let dwg=s.kernel.request(["action":"export","keys":["disc"],"format":"drawing"])
+                try! printViews(dwg["views"] as! Drawing,"Coupling",s.visibleSize,dir.appendingPathComponent("coupling.pdf"))
+                s.selectFeature(s.doc.features[5]);i=60;proceed();return
+            case 60:
+                record(dir,"selection-path")
+                s.trigger("linear")
+                precondition(s.draft?.usesCutter==true && s.draft?.other=="bolt");s.cancel()
+                s.edit(s.doc.features[6]);i=51;proceed();return
+            case 51:
+                guard let preview=s.previewMesh,let lo=preview["lo"] as? [Double],let hi=preview["hi"] as? [Double] else{exit(82)}
+                precondition(lo[2] > -6 && hi[2] < 19)
+                record(dir,"pattern-preview");s.cancel()
+                s.edit(s.doc.features[5]);s.draft?.p["d"]=6;s.apply()
+            case 52:
+                checkDisc(6)
+                s.url=dir.appendingPathComponent("coupling.axis");s.save();s.open(s.url)
+            case 53:
+                precondition(s.doc.revision==2)
+                checkDisc(6)
+                s.edit(s.doc.features[1])
+            case 54:
+                record(dir,"two-directions");s.cancel()
+                let before=s.doc
+                s.change(5)
+                i=55
+                func afterFailure(){
+                    if s.busy{DispatchQueue.main.asyncAfter(deadline:.now()+0.1){afterFailure()};return}
+                    precondition(!s.problem.isEmpty && s.doc==before)
+                    s.cancel();s.dirty=false;s.openSample(4);proceed()
+                }
+                afterFailure();return
+            case 55:
+                print("PASS associative pattern, preview, save, reopen and missing seed rollback")
+                s.choosePlane(.front);s.trigger("slot")
+            case 56:
+                guard let w=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}),
+                      let input=findSketchInput(w.contentView!) else{exit(81)}
+                let scale=min(input.bounds.width/144,input.bounds.height/118)
+                func click(_ x:Double,_ y:Double){
+                    let p=CGPoint(x:input.bounds.midX+x*scale,y:input.bounds.midY-y*scale)
+                    for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp]{
+                        w.sendEvent(NSEvent.mouseEvent(with:type,location:input.convert(p,to:nil),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!)
+                    }
+                }
+                click(-30,-8);click(0,-8)
+                precondition(s.slotSizing);click(-15,-3)
+                precondition(s.draft?.p["span"]==30 && s.draft?.p["d"]==10 && !s.slotSizing)
+                s.trigger("sketchOffset");s.addOffset(2)
+                precondition(s.draft?.p["d"]==14 && s.draft?.contours?.count==1)
+                s.historyStep(false);precondition(s.draft?.p["d"]==10)
+                s.historyStep(true);precondition(s.draft?.p["d"]==14)
+                s.trigger("centerSlot");click(0,0);click(5,0);s.escapeCommand()
+                precondition(!s.slotSizing && s.draft?.p["d"]==14 && !s.sketchBlank)
+                s.trigger("polygon");click(25,0);click(38,0)
+                precondition(s.draft?.p["d"]==26 && s.draft?.profileIndex==7)
+            case 57:
+                record(dir,"slot-sketch")
+                s.trigger("pad");s.draft?.p["secondDir"]=1;s.draft?.p["depth2"]=3;s.apply()
+            case 58:
+                let result=s.kernel.request(["action":"mass","keys":s.parts.map(\.id)])
+                let rings=30*4+Double.pi*(49-25)
+                precondition(abs((result["volume"] as? Double ?? 0)-13*(rings+1.5*sqrt(3.0)*169))<0.001)
+                print("PASS AppKit slot, offset, undo/redo, cancel, polygon and two-direction solid")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

@@ -1,0 +1,120 @@
+import SwiftUI
+
+extension Feature {
+    var pattern:Bool {kind=="linear" || kind=="radial"}
+    var usesCutter:Bool {pattern && p["patternFeature"]==1}
+    var cutter:Bool {kind=="hole" || kind=="cut"}
+    func patternSources(in project:Project)->[Feature]{
+        project.features.prefix(while:{$0.id != id}).filter{$0.cutter && !$0.skip && $0.target==target}
+    }
+
+    // The persistent reference is a feature ID. Use its current dimensions,
+    // including linked sketches, when rebuilding or previewing a pattern.
+    func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
+        var record=request(file)
+        if let previewTarget,cutter{record["previewBounds"]=[previewTarget.lo,previewTarget.hi]}
+        if usesCutter {
+            guard let source=patternSources(in:project).first(where:{$0.id==other}) else{
+                throw StatusError("阵列引用的孔或切除特征缺失、已压缩或顺序错误。")
+            }
+            record["seed"]=try source.buildRecord(in:project,previewTarget:previewTarget)
+        }
+        return record
+    }
+
+    mutating func selectSource(_ source:Feature?){
+        other=source?.id ?? ""
+        p["patternFeature"]=source==nil ? 0:1
+        if let source {
+            name=(kind=="linear" ? "线性阵列":"圆周阵列")+" · "+source.name
+        }else{name=tool(kind).title}
+    }
+}
+struct PatternSource:View {
+    @ObservedObject var s:Studio
+    @Binding var f:Feature
+    var body:some View{
+        let sources=f.patternSources(in:s.doc)
+        Caption("要阵列的特征或实体")
+        Picker("阵列对象",selection:Binding(get:{f.usesCutter ? f.other:""},set:{id in
+            f.selectSource(sources.first{$0.id==id})
+        })){
+            Text("整个实体").tag("")
+            ForEach(sources){feature in Text(feature.name+"   "+feature.summary).tag(feature.id)}
+        }.labelsHidden().frame(maxWidth:.infinity)
+        if f.usesCutter{Text("保留原特征，实例数包含原特征。").font(.caption).foregroundStyle(infoGray)}
+        else{Text("将生成多个独立实体。").font(.caption).foregroundStyle(infoGray)}
+    }
+}
+struct ExtrudeDirections:View {
+    @Binding var f:Feature
+    var endCondition:Binding<Int>{
+        Binding(get:{
+            if f.p["through"]==1{return f.p["oneWay"]==1 ? 3:1}
+            return f.p["midplane"]==1 ? 2:0
+        },set:{v in
+            var p=f.p
+            p["through"]=(v==1 || v==3) ? 1:0
+            p["oneWay"]=v==3 ? 1:0
+            p["midplane"]=v==2 ? 1:0
+            if v != 0{p["secondDir"]=0}
+            f.p=p
+        })
+    }
+    func field(_ key:String,_ title:String,_ fallback:Double=0)->some View{
+        Scalar(title:title,value:Binding(get:{f.p[key] ?? fallback},set:{f.p[key]=$0}))
+    }
+    var body:some View{
+        Caption("从")
+        field("startOffset","起始等距")
+        Caption("方向 1")
+        HStack{
+            Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{
+                Image(systemName:(f.p["depth"] ?? 10)<0 ? "arrow.down":"arrow.up")
+            }.help("反向").disabled([1,2].contains(endCondition.wrappedValue))
+            Picker("终止条件",selection:endCondition){
+                Text("给定深度").tag(0)
+                if f.kind=="cut"{Text("完全贯穿").tag(3);Text("完全贯穿 - 两者").tag(1)}
+                Text("两侧对称").tag(2)
+            }.labelsHidden()
+        }
+        if f.p["through"] != 1 {field("depth",f.p["midplane"]==1 ? "总深度":"深度",10)}
+        if endCondition.wrappedValue==0{
+            Toggle("方向 2",isOn:Binding(get:{f.p["secondDir"]==1},set:{enabled in
+                f.p["secondDir"]=enabled ? 1:0
+                if enabled && f.p["depth2"]==nil{f.p["depth2"]=5}
+            })).toggleStyle(.checkbox)
+            if f.p["secondDir"]==1{field("depth2","反向深度",5)}
+        }
+    }
+}
+
+extension Project {
+    // Prevent earlier readers from interpreting a cutter pattern as a body array.
+    var fileRevision:Int{
+        func newGeometry(_ feature:Feature)->Bool{
+            feature.usesCutter || (feature.p["profile"] ?? 0)>=6 ||
+            (feature.contours ?? []).contains{($0.p["profile"] ?? 0)>=6} ||
+            ["oneWay","secondDir","startOffset"].contains{(feature.p[$0] ?? 0) != 0}
+        }
+        if revision==2 || features.contains(where:newGeometry){return 2}
+        return (configurations ?? [:]).values.contains{$0.features.contains(where:newGeometry)} ? 2:1
+    }
+    static func coupling()->Project{
+        var disc=Feature("sketch","草图1",["profile":1,"d":110],"","outline")
+        disc.contours=[-36.0,36].map{x in
+            SketchContour(Feature("sketch","",["profile":6,"span":14,"d":8,"x":x]))
+        }
+        var pad=Feature("pad","凸台-拉伸1",["depth":7,"secondDir":1,"depth2":3],"","disc")
+        pad.useSketch(disc);pad.color="999B9F"
+        let hub=Feature("pad","凸台-拉伸2",["profile":1,"d":46,"depth":9,"z":7,"merge":1],"disc","hub")
+        let hex=Feature("sketch","草图2",["profile":7,"sides":6,"d":26,"rotation":30,"z":16],"disc","hex")
+        var cut=Feature("cut","切除-拉伸1",["depth":-10,"through":1,"oneWay":1],"disc","cut")
+        cut.useSketch(hex)
+        let hole=Feature("hole","柱形沉头孔1",["x":45*cos(.pi/8),"y":45*sin(.pi/8),"z":7,
+                                      "d":5.4,"through":1,"head":10,"recess":3],"disc","bolt")
+        var pattern=Feature("radial","圆周阵列1",["count":8,"angle":360,"patternFeature":1],"disc","boltCircle")
+        pattern.other=hole.id
+        return Project(features:[disc,pad,hub,hex,cut,hole,pattern],revision:2)
+    }
+}

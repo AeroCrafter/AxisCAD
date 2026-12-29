@@ -23,6 +23,8 @@ final class Studio:ObservableObject {
     @Published var sketchBlank=false
     @Published var snap=true
     @Published var sketchAnchor:CGPoint?
+    @Published var slotSizing=false
+    @Published var offsetting=false
     @Published var previewMesh:Dict?
     @Published var previewID=0
     @Published var wireframe=false
@@ -113,7 +115,7 @@ final class Studio:ObservableObject {
                     if !FileManager.default.fileExists(atPath:file.path){try data.write(to:file,options:.atomic)}
                     path=file.path
                 }
-                records.append(op.request(path))
+                records.append(try op.buildRecord(in:next,file:path))
             }
             run(["action":"build","features":records],"几何重建中…"){[self] res in
                 let rows=res["bodies"] as? [Dict] ?? []
@@ -153,7 +155,7 @@ final class Studio:ObservableObject {
     func orient(_ i:Int){orientation=i;fitRequest+=1}
     func openSample(_ i:Int){
         guard canDiscard() else{return}
-        let a:[(Project,String)]=[(.demo(),"法兰安装板"),(.fixture(),"定位轴装配"),(.skin(),"变截面放样"),(.sheet(),"U 形支架"),(Project(),"零件1"),(.constrained(),"全约束矩形"),(.closedLoop(),"三层闭环装配"),(.strip(),"异向折弯支架")]
+        let a:[(Project,String)]=[(.demo(),"法兰安装板"),(.fixture(),"定位轴装配"),(.skin(),"变截面放样"),(.sheet(),"U 形支架"),(Project(),"零件1"),(.constrained(),"全约束矩形"),(.closedLoop(),"三层闭环装配"),(.strip(),"异向折弯支架"),(.coupling(),"双槽联轴盘")]
         rebuild(a[i].0,mode:3,fit:true){self.url=nil;self.name=a[i].1}
     }
     func canDiscard()->Bool{
@@ -181,7 +183,7 @@ final class Studio:ObservableObject {
             guard s.runModal() == .OK else{return};f=s.url
         }
         if let dst=f{do{
-            var out=doc;var active=Set(doc.features.map{$0.asset})
+            var out=doc;out.revision=doc.fileRevision;var active=Set(doc.features.map{$0.asset})
             for config in (doc.configurations ?? [:]).values {active.formUnion(config.features.map{$0.asset})}
             out.assets=doc.assets.filter{active.contains($0.key)}
             try JSONEncoder().encode(out).write(to:dst,options:.atomic)
@@ -202,7 +204,7 @@ final class Studio:ObservableObject {
         do{
             if ext=="axis"{
                 let project=try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-                guard project.revision==1,Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
+                guard (1...2).contains(project.revision),Set(project.features.map{$0.id}).count==project.features.count else{throw StatusError("项目版本或特征 ID 无效。")}
                 rebuild(project,mode:3,fit:true){self.remember(file);self.url=file;self.name=file.deletingPathExtension().lastPathComponent}
                 return
             }
@@ -278,6 +280,7 @@ final class Studio:ObservableObject {
         guard !busy else{return}
         showPalette=false;floatingBar="";problem=""
         if sketchTools[k] != nil {chooseTool(k);return}
+        if k=="convert" || k=="convertAll"{convertFace(includeInner:k=="convertAll");return}
         if k=="sketch" {
             if sketching {finishSketch()}
             else if draft==nil {startProfile(k)}
@@ -290,8 +293,15 @@ final class Studio:ObservableObject {
             return
         }
         if k=="snap" {snap.toggle();return}
+        if k=="sketchOffset"{
+            guard sketching,!sketchBlank,sketchAnchor==nil,!slotSizing,let f=draft,[0,1,6,7].contains(f.profileIndex) else{notice("请先选择矩形、圆、直槽口或正多边形。");return}
+            treeVisible=true;manager=1;quick=false;smartDimension=false;sketchTool=""
+            offsetting.toggle();return
+        }
         if k=="smart" || k=="relations" || k=="solve" {
             guard sketching else{notice("请先编辑草图。");return}
+            guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
+            offsetting=false
             manager=1;treeVisible=true;quick=false
             if k=="smart" {sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
             if k=="solve" {solveDraft()}
@@ -352,7 +362,9 @@ final class Studio:ObservableObject {
         case "loft":q.points=sections0;add(["solid":1])
         case "sweep","curve":q.points=sweep0;add(["solid":1,"d":5,"spline":1])
         case "sphere":add(["d":25])
-        case "linear","radial":add(["count":4,"angle":360,"dx":35,"dy":0,"dz":0,"rows":1,"pitch":30])
+        case "linear","radial":
+            add(["count":4,"angle":360,"dx":35,"dy":0,"dz":0,"rows":1,"pitch":30])
+            if let seed=activeFeature,seed.cutter,!seed.skip,seed.target==selected{q.selectSource(seed)}
         case "move":add(["rx":0,"ry":0,"rz":0])
         case "fillet","chamfer":add(["r":1,"edges":(q.p["edge"] ?? 0)>0 ? 0:1])
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])

@@ -14,7 +14,7 @@ struct Relation:Codable,Identifiable,Equatable {
     }
 }
 extension Feature{
-    var constrained:Bool{(isProfile && (p["profile"] ?? 0)>=3)||kind=="curve"||kind=="sweep"}
+    var constrained:Bool{(isProfile && (3...5).contains(Int(p["profile"] ?? 0)))||kind=="curve"||kind=="sweep"}
     mutating func solveSketch()throws->Int{
         guard constrained,let r=relations,!r.isEmpty else{return points.count*2}
         let out=AxisKernel().request(["action":"sketch","points":points,"relations":r.map{$0.item}])

@@ -74,6 +74,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var studio=Studio()
     @AppStorage("AxisDirectD") var directD=false
+    init(){
+        // Preserve an explicit D-key choice made before the bundle ID changed.
+        if let prior=UserDefaults(suiteName:"studio.c81.AxisCAD")?.object(forKey:"AxisDirectD") as? Bool{
+            UserDefaults.standard.register(defaults:["AxisDirectD":prior])
+        }
+    }
     var body:some Scene{
         Window("AxisCAD",id:"workspace"){
             Workspace(s:studio).onAppear{delegate.bind(studio)}

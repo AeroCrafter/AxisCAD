@@ -10,9 +10,9 @@ struct Inspector:View{
     @ObservedObject var s:Studio
     @Binding var f:Feature
     @FocusState var field:Bool
-    func number(_ k:String)->Binding<Double>{Binding(get:{f.p[k] ?? 0},set:{v in f.p[k]=["count","rows"].contains(k) ? v.rounded():v})}
+    func number(_ k:String)->Binding<Double>{Binding(get:{f.p[k] ?? 0},set:{v in f.p[k]=["count","rows","sides"].contains(k) ? v.rounded():v})}
     func param(_ k:String)->some View{
-        Scalar(title:k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
+        Scalar(title:k=="d" && f.profileIndex==6 ? "槽宽":k=="d" && f.profileIndex==7 ? "外接圆直径":k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
     }
     func check(_ k:String,_ label:String)->some View{
         Toggle(label,isOn:Binding(get:{f.p[k]==1},set:{v in f.p[k]=v ? 1:0})).toggleStyle(.checkbox).font(.system(size:12))
@@ -71,6 +71,7 @@ struct Inspector:View{
                                     .buttonStyle(ToolButtonStyle(active:s.sketchTool==id)).help(tool(id).title)
                             }
                         }
+                        if s.offsetting{OffsetEditor(s:s)}
                         if !(f.contours ?? []).isEmpty{
                             ContourList(s:s,f:f)
                         }
@@ -80,27 +81,17 @@ struct Inspector:View{
                             Caption("所选轮廓")
                             Text(source?.name ?? "草图").frame(maxWidth:.infinity,alignment:.leading).padding(6).background(selectionBlue).border(blueInk)
                         }else{
-                            options("profile",["矩形","圆","椭圆","多边形","闭合样条","三点圆弧"])
+                            options("profile",["矩形","圆","椭圆","折线","闭合样条","三点圆弧","直槽口","多边形"])
                             Button("编辑草图"){s.sketching=true;s.tab=6;s.previewMesh=nil}.controlSize(.small)
                         }
                         if ["pad","cut","surface"].contains(f.kind) {
-                            Caption("方向 1")
-                            HStack{
-                                Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{Image(systemName:"arrow.up.arrow.down")}.help("反向").disabled(f.p["through"]==1 || f.p["midplane"]==1)
-                                Picker("终止条件",selection:Binding(get:{f.p["through"]==1 ? 1:f.p["midplane"]==1 ? 2:0},set:{v in
-                                    f.p["through"]=v==1 ? 1:0;f.p["midplane"]=v==2 ? 1:0
-                                })){
-                                    Text("给定深度").tag(0)
-                                    if f.kind=="cut"{Text("完全贯穿").tag(1)}
-                                    Text("两侧对称").tag(2)
-                                }.labelsHidden()
-                            }
-                            if f.p["through"] != 1 {param("depth")}
+                            ExtrudeDirections(f:$f)
                         }
                     }
                     if f.kind=="curve" || f.kind=="sweep" {options("spline",["折线","插值样条","三点圆弧"])}
                     if f.sketchID==nil && ((f.isProfile && (f.p["profile"] ?? 0)==0) || f.constrained) && !s.sketchBlank {RelationInspector(s:s,f:$f)}
-                    if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && (f.p["profile"] ?? 0)>=3){pointsEditor}
+                    if ["curve","sweep","loft"].contains(f.kind) || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
+                    if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
                     if ["fillet","chamfer"].contains(f.kind){options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
                     if f.kind=="strip"{StripPanel(f:$f)}
@@ -122,7 +113,7 @@ struct Inspector:View{
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
                     if f.kind=="move"{check("copy","保留原件")}
                     let keys=f.dims.filter{!(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !(s.sketching && ["angle","pivot"].contains($0))}
-                    if !keys.isEmpty && !s.sketchBlank{
+                    if !keys.isEmpty && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }

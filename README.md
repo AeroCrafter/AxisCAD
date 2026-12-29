@@ -2,11 +2,13 @@
 
 A native mechanical CAD workbench for Apple silicon. Learn parametric modeling, inspect the geometry code, and contribute to familiar desktop CAD workflows. The current interface is in Simplified Chinese.
 
-AxisCAD 是一款可在 Mac 本地运行的机械 CAD。你可以画草图、做特征、回改尺寸、装配零件和导出工程图。当前版本为 0.3.1，仍在开发中。
+AxisCAD 是一款可在 Mac 本地运行的机械 CAD。你可以画草图、做特征、回改尺寸、装配零件和导出工程图。当前版本为 0.4.0，仍在开发中。
+
+在右侧「设计库」打开 **双槽联轴盘**。双击树中的「柱形沉头孔1」，将直径由 5.4 改为 6 mm，确认后其余七孔会一起更新。「评估 → 质量属性」应显示约 94,934.250 mm³。保存为 .axis 可继续修改，另存 STEP 可在其他 CAD 中检查几何。旧版工程可打开，使用新特征后请用 0.4 或更新版本读取。
 
 **[Community license / 社区许可](LICENSE)** · Noncommercial use and collaboration only. No Anthropic or Claude use or processing. 本项目源码可见，允许非商业学习、使用、修改、协作与按相同条件分享。禁止商用，禁止 Anthropic 或 Claude 使用、训练或处理项目代码。第三方依赖按各自许可使用。
 
-![AxisCAD native modeling window with a flange, feature history, reference planes and view toolbar](Docs/part.png)
+![AxisCAD with a slotted coupling and eight patterned counterbores](Docs/coupling.png)
 
 ## Build and run / 构建运行
 
@@ -30,7 +32,7 @@ open .build/AxisCAD.app
 1. 选左侧的前视基准面，点 **草图 → 草图绘制 → 中心矩形**。单击原点和角点。选智能尺寸，点水平边或竖直边，输入宽和高。
 2. 在矩形内部画两个圆，退出草图。选中树中的草图，点 **特征 → 拉伸凸台/基体**。拖动预览箭头或输入深度，点绿色勾。
 3. 右键凸台选择 **编辑草图**。更改直径后退出，下游特征会重建。用 ⌘S 保存 .axis 工程。
-4. 点右侧的书本图标可打开示例。用中键旋转，Ctrl + 中键平移，滚轮缩放，双击中键适合窗口。按 S 调出快捷栏，空格选择方向，D 调出上下文操作。
+4. 点右侧的书本图标可打开示例。用中键旋转，Ctrl + 中键平移，滚轮缩放，双击中键适合窗口。按 S 调出快捷栏，空格选择方向，D 调出上下文操作。若之前已开启 D 快捷尺寸，会沿用你的选择。
 
 [工作流与差距清单](Docs/WORKFLOWS.md) · [使用手册](Resources/Guide.txt) · [贡献指南](CONTRIBUTING.md) · [提交可复现问题](https://github.com/AeroCrafter/AxisCAD/issues/new/choose)
 
@@ -40,11 +42,11 @@ open .build/AxisCAD.app
 
 | Area | Current implementation |
 | --- | --- |
-| Sketches and features | Plane or planar face, multiple closed loops, geometric constraints, linked features, extrude, revolve, loft, sweep, cuts, fillet, chamfer and shell. Not all sketch relations or termination modes are implemented. |
+| Sketches and features | Planar sketches, slots, regular polygons, independent offsets, conversion of planar boundaries, linked sketches, two-direction extrusions, feature and body patterns, revolve, loft, sweep, cuts, fillet, chamfer and shell. Not all sketch relations or termination modes are implemented. |
 | Documents | Single window, independent configurations, dimension edits, undo/redo, rebuild and rollback on failure. The project file is JSON with embedded exchange data. Keep a backup before saving older projects. |
 | Assemblies | Multiple bodies, selected face mates, interference and distance, exploded display. No general mechanism simulator or linked external assembly tree. |
 | Drawings and analysis | Three projected views, PDF, top DXF, simple sheet-metal flats, uniform-density mass properties. Flow examples are educational and require independent verification. |
-| Exchange | STEP, IGES and BREP import/export. STL export. Native SLDPRT, SLDASM and SLDDRW editing is unavailable on macOS. The optional [Windows bridge](Bridge/README.md) requires a separately licensed SOLIDWORKS 2024 installation and has not been validated on a live Windows host. |
+| Exchange | STEP, IGES and BREP import/export. STL export. Native SLDPRT, SLDASM and SLDDRW editing is unavailable on macOS. The optional [Windows bridge](Bridge/README.md) requires a separately licensed SOLIDWORKS 2024 or 2025 installation and has not been validated on a live Windows host. |
 
 AxisCAD is an independent implementation. It is not affiliated with or endorsed by Dassault Systèmes. SOLIDWORKS is referenced to describe interaction goals and interchange. Full feature equivalence has not been achieved. No vendor program, installer, proprietary icon pack or license component is included.
 

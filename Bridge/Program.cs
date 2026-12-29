@@ -15,6 +15,7 @@ using System.Security.Cryptography;
 static class AxisHost {
     static ISldWorks sw;
     static string session;
+    static string protocol,outputFolder;
     static readonly Encoding Utf = new UTF8Encoding(false);
     static readonly Regex JobName = new Regex(@"^AX-[A-F0-9]{32}$");
     static readonly Regex PartName = new Regex(@"^P[0-9]{5}$");
@@ -30,7 +31,8 @@ static class AxisHost {
         Require((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0,"Links are not allowed");
     }
     static string Revision() {
-        string r=sw.RevisionNumber();Require(r.StartsWith("32.",StringComparison.Ordinal),"SOLIDWORKS 2024 required");
+        string r=sw.RevisionNumber();
+        Require(Regex.IsMatch(r,@"^(32|33)(\.\d+){1,3}$"),"SOLIDWORKS 2024 or 2025 required");
         return r;
     }
     static int Bodies(ModelDoc2 doc) {
@@ -101,7 +103,7 @@ static class AxisHost {
         string manifest=Path.Combine(dir,"ready.txt");Plain(manifest);
         Require(new FileInfo(manifest).Length<1500000,"Oversized manifest");
         string[] rows=File.ReadAllLines(manifest);
-        Require(rows.Length>=2 && rows.Length<=5001 && (rows[0]=="AXIS24 "+session+" PART"||rows[0]=="AXIS24 "+session+" ASSEMBLY"),"Session mismatch");
+        Require(rows.Length>=2 && rows.Length<=5001 && (rows[0]==protocol+" "+session+" PART"||rows[0]==protocol+" "+session+" ASSEMBLY"),"Session mismatch");
         bool assy=rows[0].EndsWith(" ASSEMBLY");
         Require(assy || rows.Length==2,"Multiple parts in one part job");
         for(int i=1;i<rows.Length;i++){
@@ -113,7 +115,7 @@ static class AxisHost {
         }
         string rev=Revision();
         Require(sw.GetDocumentCount()==0,"Close all user documents on this dedicated workstation first.");
-        string folder=Path.Combine(dir,"Native2024");Require(!Directory.Exists(folder),"No overwrites");
+        string folder=Path.Combine(dir,outputFolder);Require(!Directory.Exists(folder),"No overwrites");
         Directory.CreateDirectory(folder);Plain(folder);
         bool link=sw.GetUserPreferenceToggle(691),split=sw.GetUserPreferenceToggle(220);
         var built=new List<string>();
@@ -131,14 +133,16 @@ static class AxisHost {
             sw.SetUserPreferenceToggle(220,split);sw.SetUserPreferenceToggle(691,link);
         }
         Require(Revision()==rev&&sw.GetUserPreferenceToggle(691)==link&&sw.GetUserPreferenceToggle(220)==split,"Check SOLIDWORKS preferences");
-        WriteNew(Path.Combine(dir,"complete.txt"),"AXIS24 "+rev+" "+session+"\n"+string.Join("\n",built.Select(p=>Path.GetFileName(p)+"\t"+Hash(p))));
+        WriteNew(Path.Combine(dir,"complete.txt"),protocol+" "+rev+" "+session+"\n"+string.Join("\n",built.Select(p=>Path.GetFileName(p)+"\t"+Hash(p))));
     }
     [STAThread] static int Main(string[] args) {
         try{
             CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
             sw=(ISldWorks)Marshal.GetActiveObject("SldWorks.Application");
             string rev=Revision();
-            Require(sw.GetDocumentCount()==0,"Start with a clean SOLIDWORKS 2024 session.");
+            protocol=rev.StartsWith("33.",StringComparison.Ordinal) ? "AXIS25":"AXIS24";
+            outputFolder=protocol=="AXIS25" ? "Native2025":"Native2024";
+            Require(sw.GetDocumentCount()==0,"Start with a clean SOLIDWORKS 2024 or 2025 session.");
             using(var d=new FolderBrowserDialog {Description="Choose an EMPTY private folder on your own Mac / Windows shared disk. No internet or network service."}){
                 if(d.ShowDialog()!=DialogResult.OK)return 0;
                 string root=d.SelectedPath;Plain(root);
@@ -146,7 +150,7 @@ static class AxisHost {
                 if(MessageBox.Show("Process STEP files from your private AxisCAD session in "+root+"? Keep other SOLIDWORKS documents closed. Import settings are restored after each job. Close the console to finish when idle.","AxisCAD | SOLIDWORKS "+rev,MessageBoxButtons.OKCancel)!=DialogResult.OK)return 0;
                 session=Guid.NewGuid().ToString("N");
                 string marker=Path.Combine(root,"AxisHost.txt");
-                WriteNew(marker,"AXIS24 "+rev+" "+session);
+                WriteNew(marker,protocol+" "+rev+" "+session);
                 Console.WriteLine("Listening on private folder {0}. Press Q to stop when idle.",root);
                 while(true){
                     if(Console.KeyAvailable && Console.ReadKey(true).Key==ConsoleKey.Q)break;
@@ -165,6 +169,6 @@ static class AxisHost {
                 File.SetLastWriteTimeUtc(marker,DateTime.UtcNow.AddHours(-1));
             }
             return 0;
-        }catch(Exception e){MessageBox.Show(e.Message+"\nRequires an active, licensed SOLIDWORKS 2024 desktop session. No files were uploaded.","AxisCAD");return 1;}
+        }catch(Exception e){MessageBox.Show(e.Message+"\nRequires an active, licensed SOLIDWORKS 2024 or 2025 desktop session. No files were uploaded.","AxisCAD");return 1;}
     }
 }

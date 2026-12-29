@@ -1,13 +1,13 @@
 # 工作流和待办 / Workflow checklist
 
-Baseline for interaction comparisons is the desktop 2024 release. This is an independent implementation. A row describes a specific workflow and its limits. A matching name does not establish equivalent behavior.
+The current modeling reference is the desktop 2025 release. Earlier shortcut and navigation checks used 2024. This is an independent implementation. A row describes a specific workflow and its limits. A matching name does not establish equivalent behavior.
 
 | 工作流 | 当前能做 | 尚未实现或需要验证 |
 | --- | --- | --- |
 | 零件 | 基准面或平面起草，独立多轮廓草图，关联拉伸与切除，压缩、回改、配置切换和保存 | 相交轮廓分区、拓扑变化后的稳定面引用、电子表格驱动的配置表 |
 | 鼠标 | 中键旋转、平移与缩放，双击中键适合窗口，左右方向框选，右键菜单和四向视图 | 框选按实体的投影边判断，缺少边/面选择过滤和完整手势定制 |
-| 草图 | 矩形、圆、椭圆、折线、样条和圆弧，简单尺寸与点约束 | 智能尺寸仅覆盖部分图元，未支持完整修剪、转换实体引用和任意开放轮廓 |
-| 特征 | 盲孔与贯穿孔、沉台、圆角、倒角、抽壳、旋转、放样、扫掠、阵列和布尔 | 孔标准库、可变半径圆角、完整终止条件、特征级阵列 |
+| 草图 | 两种直槽口、正多边形、独立等距轮廓、平面直边与整圆转换、基础图元与点约束 | 智能尺寸仅覆盖部分图元，未支持完整修剪、转换后的外部关联和任意开放轮廓 |
+| 特征 | 偏移起点、双向深度、单向及双向贯穿、孔与切除的线性及圆周阵列、实体阵列、圆角、倒角、抽壳、旋转、放样、扫掠和布尔 | 孔标准库、可变半径圆角、到面等终止条件、任意特征组阵列 |
 | 钣金 | 等厚平行折弯、展开和 DXF | 复杂折弯、自动避空、成形工具 |
 | 装配 | 插入交换文件、部分刚体配合、两体干涉和爆炸显示 | 外部装配引用、完整自由度交互、运动仿真和大型装配管理 |
 | 工程图 | 从模型投影三视图，尺寸校对，PDF、俯视 DXF | 独立工程图文档、任意布局、剖视与完整 GD&T |
@@ -18,7 +18,7 @@ Baseline for interaction comparisons is the desktop 2024 release. This is an ind
 
 按日常使用频率安排。每项对照都要记录基准版本、具体操作、鼠标键与修饰键、屏幕响应、文件结果和仍然存在的差异。仅有相似界面不能算作完成。
 
-1. **每天建模**。优先检验新建、打开、草图、尺寸、选择、拉伸、切除、圆角、阵列与保存重开。补齐草图修剪、转换实体引用、孔型库、端面终止、边与面过滤和多选编辑。用带孔支架逐项核验尺寸和特征依赖。
+1. **每天建模**。优先检验新建、打开、草图、尺寸、选择、拉伸、切除、圆角、阵列与保存重开。补齐草图修剪、关联转换、孔型库、端面终止、边与面过滤和多选编辑。用带孔支架逐项核验尺寸和特征依赖。
 2. **常用装配和出图**。补原生文档互操作、外部零件引用、子装配、拖动配合、爆炸步骤、剖面、工程图标注、BOM 和图框。交换后分别检查几何、材料、装配位置、引用关系和可编辑性。
 3. **专项工具**。扩展高级曲面、钣金、焊件、模具、布线、设计表、动画与仿真。各模块需要独立的参考样例及数值验证。宏、插件接口和数据管理还需逐项定义兼容性测试。
 
@@ -35,7 +35,21 @@ Baseline for interaction comparisons is the desktop 2024 release. This is an ind
 3. 在树中右键凸台，编辑草图，把宽改成 96 mm。退出并保存，重新打开。体积应为 61,440 mm³。
 4. 在前视基准面以原点为圆心画直径 10 mm 的圆，拉伸切除，完全贯穿。体积应为 61,440 − 400π mm³。撤销后恢复到上一步。
 
+## 0.4 验收模型
+
+在「设计库」选择「双槽联轴盘」。整个零件为单实体，外径 110 mm，高 19 mm。基板从草图向上 7 mm，向下 3 mm。每条槽的圆心距 14 mm，宽 8 mm。六边形外接圆直径 26 mm。圆周阵列含原孔共 8 孔，沉台直径 10 mm、深度 3 mm。
+
+- 原孔 5.4 mm 时体积约 95,235.089 mm³。改为 6 mm 后约 94,934.250 mm³，保存重开仍应一致。
+- 尝试压缩原孔，依赖它的阵列必须阻止重建并保留上一次完整模型。
+- 选有两个圆孔的平板上表面，执行「草图 → 转换全部环」。重新拉伸后两个孔应保持通透。轮廓是独立快照。
+- 仅在 Mac 测试了 2024、2025 的文件交接协议和版本检查。Windows 写入端的实际输出、文件回读及应用间一致性仍需 Windows 验证。
+
 ## 参考交互
+
+- [2025 草图槽口](https://help.solidworks.com/2025/english/solidworks/sldworks/c_slots.htm)
+- [2025 转换实体引用](https://help.solidworks.com/2025/english/SolidWorks/sldworks/t_Using_Convert_Entities.htm)
+- [2025 拉伸终止条件](https://help.solidworks.com/2025/English/SolidWorks/sldworks/c_end_condition_extrude.htm)
+- [2025 线性阵列](https://help.solidworks.com/2025/english/Solidworks/sldworks/t_Linear_Patterns_Overview.htm)
 
 - [CommandManager](https://help.solidworks.com/2024/English/SolidWorks/Sldworks/c_commandmanager.htm)
 - [Sketching with bosses and bases](https://help.solidworks.com/2024/english/SolidWorks/sldworks/t_sketching_bosses_bases.htm)
