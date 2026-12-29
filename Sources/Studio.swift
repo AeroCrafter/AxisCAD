@@ -10,7 +10,8 @@ final class Studio:ObservableObject {
     @Published var chooser:DocumentDialog?
     @Published var drawingFile:URL?
     var afterSheet:(()->Void)?
-    @Published var doc=Project()
+    let agent=AgentSession()
+    @Published var doc=Project(){didSet{agent.documentChanged()}}
     @Published var welcomePage:Int?
     @Published var showFilters=false
     @Published var selectionFilter=SelectionFilter.none
@@ -109,24 +110,27 @@ final class Studio:ObservableObject {
     func notice(_ s:String){problem=s;status="请检查输入"}
     func clearSelection(){selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
     func show(_ s:String){status=s;problem=""}
-    func run(_ req:Dict, _ message:String,_ completion:@escaping(Dict)->Void){
+    func run(_ req:Dict, _ message:String,failure:((String)->Void)?=nil,_ completion:@escaping(Dict)->Void){
         guard !busy else{return}
         busy=true;show(message)
         queue.async{[self] in
             let result=kernel.request(req)
             DispatchQueue.main.async{[self] in
                 busy=false
-                if let err=result["error"] as? String{notice(err)}else{completion(result)}
+                if let err=result["error"] as? String{notice(err);failure?(err)}else{completion(result)}
                 onDone?()
             }
         }
     }
     func rebuild(_ submitted:Project,mode:Int=0,fit:Bool=false,success:(()->Void)?=nil){
+        rebuild(submitted,mode:mode,fit:fit,failure:nil,success:success)
+    }
+    func rebuild(_ submitted:Project,mode:Int,fit:Bool,failure:((String)->Void)?,success:(()->Void)?){
         guard !busy else{return}
         do {
             var next=submitted
             let request=try next.buildRequest(in:temp)
-            run(request,"几何重建中…"){[self] res in
+            run(request,"几何重建中…",failure:failure){[self] res in
                 if mode==3 && next.assembly==nil && res["importedAssembly"] as? Bool==true {
                     next.assembly=true
                 }
@@ -135,7 +139,7 @@ final class Studio:ObservableObject {
                 if mode==0 {history.append(doc);future=[]}
                 if mode==1 {future.append(doc);_ = history.popLast()}
                 if mode==2 {history.append(doc);_ = future.popLast()}
-                if mode==3 {history=[];future=[]}
+                if mode==3 {history=[];future=[];agent.reset()}
                 if history.count>60{history.removeFirst()}
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
@@ -162,7 +166,7 @@ final class Studio:ObservableObject {
                 if fit || parts.count==1 && next.features.count<=2 || parts.isEmpty{orient(0)}
                 viewID += 1;success?()
             }
-        }catch{notice(error.localizedDescription)}
+        }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
     }
     func historyStep(_ forward:Bool){
         if sketching{undoSketch(forward);return}
@@ -214,10 +218,7 @@ final class Studio:ObservableObject {
             guard s.runModal() == .OK else{return};f=s.url
         }
         if let dst=f{do{
-            var out=doc;out.revision=doc.fileRevision;var active=Set(doc.features.map{$0.asset})
-            for config in (doc.configurations ?? [:]).values {active.formUnion(config.features.map{$0.asset})}
-            out.assets=doc.assets.filter{active.contains($0.key)}
-            try JSONEncoder().encode(out).write(to:dst,options:.atomic)
+            try doc.archiveData().write(to:dst,options:.atomic)
             remember(dst);url=dst;dirty=false;show("已保存 \(dst.lastPathComponent)")
         }catch{notice(error.localizedDescription)}}
     }

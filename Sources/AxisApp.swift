@@ -91,7 +91,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         return .terminateCancel
     }
 }
-@main struct AxisApp:App{
+struct AxisApp:App{
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var studio=Studio()
     @AppStorage("AxisDirectD") var directD=false
@@ -122,6 +122,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
                 Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!studio.modeling || (studio.sketching ? studio.sketchRedo.isEmpty:studio.future.isEmpty))
             }
             CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling)}}
+            CommandMenu("Agent"){AgentCommands(s:studio,agent:studio.agent)}
             CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}

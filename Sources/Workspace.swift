@@ -420,9 +420,9 @@ struct StartAssembly:View {
 
 struct TaskRail:View{
     @ObservedObject var s:Studio
-    let titles=["资源","设计库","文件探索器","最近文档","外观","属性","快捷键"]
-    let icons=["home","book","explorer","open","displayTab","paneProps","help"]
-    let symbols=["house","books.vertical","folder","clock","paintpalette","list.bullet.rectangle","keyboard"]
+    let titles=["资源","设计库","文件探索器","最近文档","外观","属性","快捷键","Agent"]
+    let icons=["home","book","explorer","open","displayTab","paneProps","help","agent"]
+    let symbols=["house","books.vertical","folder","clock","paintpalette","list.bullet.rectangle","keyboard","terminal"]
     var body:some View{
         HStack(alignment:.top,spacing:0){
             VStack(spacing:0){
@@ -445,6 +445,7 @@ struct TaskRail:View{
                     if s.taskPane=="属性"{Properties(s:s)}
                     else if s.taskPane=="外观"{DisplayManager(s:s)}
                     else if s.taskPane=="快捷键"{ShortcutGuide()}
+                    else if s.taskPane=="Agent"{AgentPanel(s:s,agent:s.agent)}
                     else{
                         ScrollView{
                             VStack(alignment:.leading,spacing:0){
@@ -511,7 +512,13 @@ struct LayoutBody:View{
                 }
                 ZStack(alignment:.topTrailing){
                     if s.sketching && s.draft != nil {SketchView(s:s)}
-                    else{CADCanvas(s:s)}
+                    else{
+                        CADCanvas(s:s)
+                            .onGeometryChange(for:CGSize.self){$0.size}action:{_ in
+                                if s.taskPane=="Agent" && !s.hasCommand{s.orient(5)}
+                            }
+                            .padding(.trailing,s.taskPane=="Agent" ? 245:0)
+                    }
                     TaskRail(s:s)
                 }.frame(minWidth:440,maxWidth:.infinity,maxHeight:.infinity)
             }
@@ -524,6 +531,7 @@ struct LayoutBody:View{
                 if !s.ribbonVisible {Button("工具栏  F10"){s.ribbonVisible=true}}
                 Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? ink:Color.red).lineLimit(1).help(s.problem.isEmpty ? s.status:s.problem)
                 Spacer(minLength:1)
+                if s.modeling{AgentStatus(s:s,agent:s.agent);Divider()}
                 if s.sketching{Text(s.planeName);Divider();Text(s.sketchFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
                 Text(s.atStart ? "" : s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
                 Divider()

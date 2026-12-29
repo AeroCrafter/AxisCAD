@@ -12,6 +12,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 
 - **装配**。选择装配体，点左侧「开始装配体 → 浏览…」或按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
 - **外观**。点选零部件或一个面，在视图工具栏选择「编辑外观」。调节颜色、金属度、粗糙度和纹理方向，点绿色勾应用。密度在「编辑材质」中独立设置。
+- **[Agent 建模](Docs/AGENT.md)**。点底部的 Agent，开启「允许本机控制」，复制 MCP 配置或 CLI 命令。在模型和设计树中逐步查看草图、拉伸、孔和阵列，点击右侧操作记录定位特征。
 - **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。
 - **[直接打开 SOLIDWORKS 原件](Docs/Native-SOLIDWORKS.md)**　按 ⌘O 选择 .SLDASM 或 .SLDPRT。用「三维」旋转查看保存的显示网格，点左侧零件可单独查看。「原图」显示内嵌预览。「属性」可修改已有文档属性并另存同格式副本。保留零件目录和文件名。需要本机 Python 3.11 或以上，可用 FreeCAD 自带解释器。
 - **新建几何的保存**　⌘S / Ctrl+S 根据文档类型选择零件 .SLDPRT 或装配体 .SLDASM。Windows 写入端须运行已授权的 SOLIDWORKS 2024 或 2025。也可先准备离线转换包。纯 Mac 可直接生成 STEP 等交换文件。保留可编辑历史请用「文件 → 存储可编辑工程副本」。
@@ -69,6 +70,7 @@ AxisCAD is an independent implementation. It is not affiliated with or endorsed 
 
 ```sh
 bash build.sh test
+python3 Tests/Agent.py .build/AxisCAD.app
 # Optional independent VTK/CSV check with NumPy
 python3 Tests/checkVolume.py .build/testUI
 # Rebuild without the smoke driver

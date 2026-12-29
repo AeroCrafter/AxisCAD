@@ -117,8 +117,58 @@ private func record(_ dir:URL,_ key:String){
         }
     }
 }
+// Test-only harness for Tests/Agent.py. No socket is opened in a normal build
+// until the user enables control on an existing modeling document.
+private func agentSmoke(_ s:Studio,_ dir:URL) {
+    let fm=FileManager.default
+    func mark(_ name:String){try! Data().write(to:dir.appendingPathComponent(name))}
+    s.rebuild(Project(),mode:3){
+        s.taskPane="Agent"
+        s.agent.enable(true,in:s)
+        precondition(s.agent.listener != nil,s.agent.issue)
+        mark("ready")
+    }
+    _ = Timer.scheduledTimer(withTimeInterval:0.15,repeats:true){_ in
+        let command=dir.appendingPathComponent("control")
+        guard !s.busy,let action=try? String(contentsOf:command,encoding:.utf8) else{return}
+        try! fm.removeItem(at:command)
+        switch action {
+        case "compact":s.ownerWindow?.setContentSize(NSSize(width:940,height:650))
+        case "wide":s.ownerWindow?.setContentSize(NSSize(width:1360,height:862))
+        case "capture","failure","empty","narrow":
+            precondition(s.taskPane=="Agent" && s.agent.steps.allSatisfy(\.finished))
+            if action=="failure"{precondition(s.agent.steps.first?.error != nil)}
+            record(dir,action)
+        case "example":s.taskPane="Agent";s.agent.example(in:s)
+        case "exampleResult":
+            guard s.doc.features.count==10 else{
+                try! action.write(to:command,atomically:true,encoding:.utf8)
+                return
+            }
+            precondition(s.agent.steps.count==10 && s.history.count==10 && s.parts.count==1)
+            record(dir,"example")
+        case "pause":s.agent.enable(false,in:s)
+        case "resume":s.agent.enable(true,in:s)
+        case "draft":s.trigger("sphere")
+        case "cancel":s.cancel()
+        case "manual":s.historyStep(false)
+        case "replace":
+            s.rebuild(Project(),mode:3){
+                precondition(s.agent.listener==nil && s.agent.steps.isEmpty)
+                mark("replace.done")
+            }
+            return
+        case "exit":
+            s.agent.reset();try? fm.removeItem(at:s.temp);exit(0)
+        default:preconditionFailure()
+        }
+        mark(action+".done")
+    }
+}
+
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
+    if ProcessInfo.processInfo.environment["AXIS_AGENT_TEST"]==folder{agentSmoke(s,dir);return}
     var i = -24
     let source=dir.appendingPathComponent("Mount.axis")
     let multi=dir.appendingPathComponent("fixture.step")
