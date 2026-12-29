@@ -181,19 +181,20 @@ extension SketchView {
                 path.addArc(tangent1End:v,tangent2End:screen(c.exit),radius:c.radius*scale)
                 if !inactive && f.detail?.virtualCorners==true{
                     var guides=Path();guides.addLines([screen(c.entry),v,screen(c.exit)])
-                    g.stroke(guides,with:.color(infoGray),style:StrokeStyle(lineWidth:1,dash:[3,3]))
+                    g.stroke(projected(guides),with:.color(infoGray),style:StrokeStyle(lineWidth:1,dash:[3,3]))
                 }
                 if !inactive && (!labelled || f.detail?.individual==true){
                     let label=Text("R "+fmt(c.radius)).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundColor(teal)
-                    g.draw(label,at:CGPoint(x:v.x+(v.x>center.x ? 20:-20),y:v.y+(v.y>center.y ? 21:-21)))
+                    g.draw(label,at:projected(CGPoint(x:v.x+(v.x>center.x ? 20:-20),y:v.y+(v.y>center.y ? 21:-21))))
                     labelled=true
                 }
             }
             if marked{
+                let v=projected(v)
                 let dot=Path(ellipseIn:CGRect(x:v.x-4,y:v.y-4,width:8,height:8))
                 g.fill(dot,with:.color(s.adjustment.selected.contains(i) ? .orange:.white))
                 g.stroke(dot,with:.color(blueInk),lineWidth:1)
-                g.draw(Text(String(i+1)).font(.system(size:11)).foregroundColor(blueInk),at:CGPoint(x:v.x+(v.x>center.x ? 13:-13),y:v.y))
+                g.draw(Text(String(i+1)).font(.system(size:11)).foregroundColor(blueInk),at:CGPoint(x:v.x+(v.x>projected(center).x ? 13:-13),y:v.y))
             }
         }
         path.closeSubpath()

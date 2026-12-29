@@ -34,14 +34,14 @@ extension SketchView {
             axis.addEllipse(in:CGRect(x:-r,y:-r,width:2*r,height:2*r))
         }
         path=shape.applying(t)
-        g.stroke(axis.applying(t),with:.color(blueInk.opacity(0.7)),style:StrokeStyle(lineWidth:0.8,dash:[6,3,1,3]))
+        g.stroke(projected(axis.applying(t)),with:.color(blueInk.opacity(0.7)),style:StrokeStyle(lineWidth:0.8,dash:[6,3,1,3]))
         for x in f.profileIndex==6 ? [-a,a] : [0] {
-            let pt=CGPoint(x:x,y:0).applying(t)
+            let pt=projected(CGPoint(x:x,y:0).applying(t))
             g.fill(Path(ellipseIn:CGRect(x:pt.x-2,y:pt.y-2,width:4,height:4)),with:.color(blueInk))
         }
         guard !inactive else{return}
         let text=f.profileIndex==6 ? fmt(2*a)+" × "+fmt(2*r) : "\(f.polygonSides) 边   Ø "+fmt(2*r)
-        g.draw(Text(text).font(.system(size:12,design:.monospaced)).foregroundColor(teal),at:CGPoint(x:center.x,y:min(path.boundingRect.minY,center.y-r*scale)-18))
+        g.draw(Text(text).font(.system(size:12,design:.monospaced)).foregroundColor(teal),at:projected(CGPoint(x:center.x,y:min(path.boundingRect.minY,center.y-r*scale)-18)))
     }
 }
 

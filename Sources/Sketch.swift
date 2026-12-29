@@ -27,16 +27,20 @@ struct Scalar:View {
 }
 struct SketchView:View {
     @ObservedObject var s:Studio
-    var zoom:Double{get{s.sketchZoom} nonmutating set{s.sketchZoom=newValue}}
+    @ObservedObject var camera:SketchCamera
+    init(s:Studio){self.s=s;self.camera=s.sketchCamera}
+    var projection:SketchProjection{camera.projection}
+    func projected(_ p:CGPoint)->CGPoint{p.applying(projection.transform)}
+    func projected(_ p:Path)->Path{p.applying(projection.transform)}
     @State private var dimensionKey=""
     @State private var input=""
     @State private var dimensionPoint=CGPoint.zero
     @FocusState private var editingDimension:Bool
     @State private var started=false
     @State private var controlPoint:Int?
-    @State private var reference=Path()
     var snap:Bool{s.snap}
     @State var pointDrag:Int?
+    @State var contourDrag:ContourDrag?
     func update(_ p:CGPoint,_ start:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
         guard var f=s.draft else{return}
         let mode=Int(f.p["profile"] ?? 0)
@@ -87,20 +91,10 @@ struct SketchView:View {
         let shiftY=f.basis.isEmpty ? f.p[ax==0 ? "y":"z"] ?? 0:(f.p["dv"] ?? 0)
         let x=mid.x+shiftX*scale,y=mid.y-shiftY*scale
         func segment(_ a:CGPoint,_ b:CGPoint,_ c:Color){
-            var q=Path();q.move(to:a);q.addLine(to:b);g.stroke(q,with:.color(c),lineWidth:1)
+            var q=Path();q.move(to:projected(a));q.addLine(to:projected(b));g.stroke(q,with:.color(c),lineWidth:1)
         }
         if !inactive {
-        let pitch=scale*(scale<3 ? 10:5)
-        var grid=Path()
-        for xx in stride(from:mid.x.truncatingRemainder(dividingBy:pitch),to:size.width,by:pitch){
-            grid.move(to:CGPoint(x:xx,y:0));grid.addLine(to:CGPoint(x:xx,y:size.height))
-        }
-        for yy in stride(from:mid.y.truncatingRemainder(dividingBy:pitch),to:size.height,by:pitch){
-            grid.move(to:CGPoint(x:0,y:yy));grid.addLine(to:CGPoint(x:size.width,y:yy))
-        }
-        if s.grid {g.stroke(grid,with:.color(.gray.opacity(0.14)),lineWidth:0.65)}
-        segment(CGPoint(x:0,y:mid.y),CGPoint(x:size.width,y:mid.y),.red.opacity(0.4))
-        segment(CGPoint(x:mid.x,y:0),CGPoint(x:mid.x,y:size.height),teal.opacity(0.48))
+        drawSketchGrid(&g,size)
         for contour in f.contours ?? []{
             sheet(&g,size,contour.feature(f.basis),scale:scale,mid:mid,inactive:true)
         }
@@ -116,12 +110,12 @@ struct SketchView:View {
             drawProfile(f,inactive,CGPoint(x:x,y:y),scale,&path,&g)
         }else if mode<3{
             if mode==0{path.addRect(rect)}else{path.addEllipse(in:rect)}
-            if inactive{strokeContour(f,path,inactive,&g);return}
+            if inactive{strokeContour(f,projected(path),inactive,&g);return}
             segment(CGPoint(x:rect.minX,y:rect.minY-20),CGPoint(x:rect.maxX,y:rect.minY-20),teal)
             for q in [rect.minX,rect.maxX]{segment(CGPoint(x:q,y:rect.minY-26),CGPoint(x:q,y:rect.minY-4),teal)}
             let txt=(mode==1 ? "Ø ":"")+fmt(w/scale)
-            g.draw(Text(txt).font(.system(size:14,weight:.medium,design:.monospaced)).foregroundColor(teal),at:CGPoint(x:x,y:rect.minY-33))
-            if mode != 1{g.draw(Text(fmt(h/scale)).font(.system(size:13,design:.monospaced)).foregroundColor(teal),at:CGPoint(x:rect.maxX+23,y:y))}
+            g.draw(Text(txt).font(.system(size:14,weight:.medium,design:.monospaced)).foregroundColor(teal),at:projected(CGPoint(x:x,y:rect.minY-33)))
+            if mode != 1{g.draw(Text(fmt(h/scale)).font(.system(size:13,design:.monospaced)).foregroundColor(teal),at:projected(CGPoint(x:rect.maxX+23,y:y)))}
         }else{
             let pts=f.points.map{CGPoint(x:x+$0[0]*scale,y:y-$0[1]*scale)}
             if let a=pts.first{
@@ -143,16 +137,22 @@ struct SketchView:View {
                     }
                 }else{for p in pts.dropFirst(){path.addLine(to:p)}}
                 if pts.count>=3{path.closeSubpath()}
-                for (i,pt) in pts.enumerated(){
+                for (i,p) in pts.enumerated(){
+                    let pt=projected(p)
                     g.fill(Path(ellipseIn:CGRect(x:pt.x-4,y:pt.y-4,width:8,height:8)),with:.color(teal))
                     g.draw(Text("\(i+1)").font(.system(size:11)).foregroundColor(infoGray),at:CGPoint(x:pt.x+10,y:pt.y-11))
                 }
             }
         }
-        strokeContour(f,path,inactive,&g)
+        strokeContour(f,projected(path),inactive,&g)
         if inactive{return}
+        if !f.isPointProfile && !s.adjustment.active && !f.linkedOffset {
+            let center=projected(CGPoint(x:x,y:y))
+            let marker=Path(ellipseIn:CGRect(x:center.x-3,y:center.y-3,width:6,height:6))
+            g.fill(marker,with:.color(.white));g.stroke(marker,with:.color(blueInk),lineWidth:1.3)
+        }
         if f.isPointProfile {
-            let pts=f.points.map{CGPoint(x:x+$0[0]*scale,y:y-$0[1]*scale)}
+            let pts=f.points.map{projected(CGPoint(x:x+$0[0]*scale,y:y-$0[1]*scale))}
             var blocked=pts.map{CGRect(x:$0.x-6,y:$0.y-20,width:30,height:28)}
             let bounds=CGRect(origin:.zero,size:size).insetBy(dx:4,dy:4)
             for r in f.relations ?? [] where [3,4,5,9].contains(r.type) && pts.indices.contains(r.a) && pts.indices.contains(r.b) {
@@ -177,6 +177,8 @@ struct SketchView:View {
     func startDimension(_ pt:CGPoint,_ scale:Double,_ mid:CGPoint){
         s.selectNearestContour(pt,scale,mid)
         guard let f=s.draft,!s.sketchBlank else{return}
+        let pick=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
+        if !f.isPointProfile && f.sketchDistance(pick)*scale>18{s.show("请点选要标注的边线或圆弧。");return}
         if f.linkedOffset{s.manager=1;s.treeVisible=true;s.show("在等距关系中更改距离，或选择原始轮廓修改尺寸。");return}
         let mode=Int(f.p["profile"] ?? 0),axis=Int(f.p["axis"] ?? 0)
         let u=f.p[f.basis.isEmpty ? (axis==2 ? "y":"x"):"du"] ?? 0
@@ -186,7 +188,7 @@ struct SketchView:View {
             let q=CGPoint(x:x/scale,y:y/scale)
             if let i=corners.indices.min(by:{corners[$0].arcDistance(q)<corners[$1].arcDistance(q)}),
                corners[i].arcDistance(q)*scale<10{
-                dimensionKey="cornerRadius";controlPoint=i;dimensionPoint=pt;input=fmt(corners[i].radius,5)
+                dimensionKey="cornerRadius";controlPoint=i;dimensionPoint=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale);input=fmt(corners[i].radius,5)
                 DispatchQueue.main.async{editingDimension=true};return
             }
         }
@@ -214,7 +216,7 @@ struct SketchView:View {
             input=fmt(hypot(b[0]-a[0],b[1]-a[1]),5)
             key="segment";controlPoint=index
         }else{input=fmt(f.p[key] ?? 0,5)}
-        dimensionPoint=pt
+        dimensionPoint=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
         dimensionKey=key
         DispatchQueue.main.async{editingDimension=true}
     }
@@ -236,7 +238,10 @@ struct SketchView:View {
         s.rememberSketch();s.draft=f
         dimensionKey="";s.show("尺寸已更新")
     }
-    func inputEvent(_ first:CGPoint,_ current:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
+    func inputEvent(_ startUV:CGPoint,_ nowUV:CGPoint,_ end:Bool){
+        let scale=projection.scale,mid=CGPoint.zero
+        func local(_ uv:CGPoint)->CGPoint{CGPoint(x:uv.x*scale,y:-uv.y*scale)}
+        let first=local(startUV),current=local(nowUV)
         if !dimensionKey.isEmpty{return}
         if s.adjustment.active{if end{s.pickCorner(current,scale,mid)};return}
         if s.slotSizing {
@@ -251,8 +256,9 @@ struct SketchView:View {
         defer{if end{started=false}}
         if s.smartDimension {if end{startDimension(current,scale,mid)};return}
         if s.sketchTool.isEmpty && pointDrag==nil {
-            if !end{s.selectNearestContour(first,scale,mid)}
-            guard let f=s.draft,f.isPointProfile else{return}
+            if !end && first==current{s.selectNearestContour(first,scale,mid,centers:true)}
+            guard let f=s.draft else{return}
+            if !f.isPointProfile{dragContour(startUV,nowUV,end);return}
             let o=f.sketchOffset
             let pt=first
             guard f.points.contains(where:{hypot(mid.x+($0[0]+o.x)*scale-pt.x,mid.y-($0[1]+o.y)*scale-pt.y)<10}) else{return}
@@ -262,10 +268,10 @@ struct SketchView:View {
         guard let f=s.draft else{return}
         let mode=f.profileIndex
         if !f.isPointProfile && s.sketchAnchor==nil && distance<3{
-            if end{s.sketchAnchor=first;s.show("指定第二点。")}
+            if end{s.sketchAnchor=startUV;s.show("指定第二点。")}
             return
         }
-        let start=s.sketchAnchor ?? first
+        let start=local(s.sketchAnchor ?? startUV)
         update(current,start,end,scale,mid)
         if end{
             s.sketchAnchor=nil
@@ -276,6 +282,7 @@ struct SketchView:View {
     }
     @ViewBuilder func dimensionEditor(_ size:CGSize)->some View{
         if !dimensionKey.isEmpty{
+            let position=projection.screen(dimensionPoint)
             HStack(spacing:5){
                 Text(dimensionKey=="cornerRadius" ? "R":dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
                 TextField("尺寸",text:$input).frame(width:75).focused($editingDimension).onSubmit(setDimension).onExitCommand{dimensionKey=""}
@@ -283,72 +290,42 @@ struct SketchView:View {
                 Button(action:setDimension){Image(systemName:"checkmark").foregroundStyle(.green)}
                 Button{dimensionKey=""}label:{Image(systemName:"xmark").foregroundStyle(.red)}
             }.buttonStyle(.plain).padding(7).background(barColor).border(lineColor).shadow(radius:4)
-            .position(x:max(98,min(size.width-98,dimensionPoint.x)),y:max(25,min(size.height-25,dimensionPoint.y-35)))
+            .position(x:max(98,min(size.width-98,position.x)),y:max(25,min(size.height-25,position.y-35)))
         }
     }
     var body:some View{
         GeometryReader{g in
-            let scale=max(0.1,min(g.size.width/144,g.size.height/118)*zoom)
-            let mid=CGPoint(x:g.size.width/2,y:g.size.height/2)
             ZStack(alignment:.top){
-                LinearGradient(colors:[Color(nsColor:rgb("DCE6F1")),.white],startPoint:.top,endPoint:.bottom)
                 Canvas{ctx,sz in
-                    ctx.stroke(reference,with:.color(.gray.opacity(0.65)),lineWidth:1)
-                    if let f=s.displaySketch{sheet(&ctx,sz,f,scale:scale,mid:mid)}
+                    if let f=s.displaySketch{sheet(&ctx,sz,f,scale:projection.scale,mid:.zero)}
                 }
-                .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;started=false}
+                .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;contourDrag=nil;started=false}
                 .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
-                .onChange(of:scale,initial:true){_,_ in reference=s.projectEdges(scale,mid)}
-                .onChange(of:mid){_,_ in reference=s.projectEdges(scale,mid)}
-                .onChange(of:s.planeName){_,_ in reference=s.projectEdges(scale,mid)}
                 .allowsHitTesting(false)
-                SketchPointer(s:s,point:{a,b,end in
-                    inputEvent(a,b,end,scale,mid)
-                },hover:{point in
-                    if s.slotSizing{update(point,point,false,scale,mid)}
-                    else if let a=s.sketchAnchor,!started{update(point,a,false,scale,mid)}
+                SketchPointer(s:s,point:inputEvent,hover:{point in
+                    let scale=projection.scale
+                    let q=CGPoint(x:point.x*scale,y:-point.y*scale)
+                    if s.slotSizing{update(q,q,false,scale,.zero)}
+                    else if let a=s.sketchAnchor,!started{update(q,CGPoint(x:a.x*scale,y:-a.y*scale),false,scale,.zero)}
                 }).frame(width:g.size.width,height:g.size.height)
                 if s.ribbonVisible {
                     HStack(spacing:7){
                         Text(s.planeName)
                         Divider().frame(height:16)
                         Toggle("捕捉",isOn:$s.snap).toggleStyle(.checkbox)
-                        Button("−"){zoom=max(0.05,zoom/1.4)};Button("＋"){zoom=min(40,zoom*1.4)}
+                        Button{ s.goView(5) }label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}.help("整屏显示全图  F")
+                        Button{ s.goView(0) }label:{Image(systemName:"rotate.3d")}.help("等轴测  Ctrl+7")
+                        Button{ s.goView(8) }label:{Image(systemName:"viewfinder")}.help("正视于草图  Ctrl+8")
+                        Menu{ViewCommands(s:s)}label:{Image(systemName:"cube")}.fixedSize().help("视图定向  空格")
                         Button(s.adjustment.active ? "确定":"退出草图"){s.apply()}
-                    }.padding(6).background(.white.opacity(0.85)).border(lineColor).padding(.top,5).font(.callout)
+                    }.controlSize(.small).padding(6).background(.white.opacity(0.91)).border(lineColor).padding(.top,5).font(.callout)
                 }
-                AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(5)
+                if !projection.editable {
+                    Button("草图接近侧视，点此正视  Ctrl+8"){s.goView(8)}.padding(.top,50)
+                }
+                AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(5).padding(.trailing,30)
                 dimensionEditor(g.size)
             }.clipped()
         }
-    }
-}
-
-extension Studio {
-    // Orthogonal reference edges from the displayed part, in the same U/V frame as OCCT.
-    func projectEdges(_ scale:Double,_ mid:CGPoint)->Path{
-        var path=Path()
-        guard let f=draft else{return path}
-        let ax=Int(f.p["axis"] ?? 0)
-        var u=ax==2 ? SIMD3<Double>(0,1,0):SIMD3(1,0,0)
-        var v=ax==0 ? SIMD3<Double>(0,1,0):SIMD3(0,0,1)
-        var origin=SIMD3<Double>.zero
-        let b=f.basis
-        if b.count==9{
-            origin=SIMD3(b[0],b[1],b[2])
-            u=SIMD3(b[3],b[4],b[5]);v=SIMD3(b[6],b[7],b[8])
-        }
-        for piece in showing where f.target.isEmpty || piece.id==f.target {
-            guard let data=piece.surf["lines"] as? Data else{continue}
-            data.withUnsafeBytes{raw in
-                for i in stride(from:0,to:raw.count-11,by:12){
-                    let q=raw.loadUnaligned(fromByteOffset:i,as:SIMD3Packed.self)
-                    let point=SIMD3(Double(q.x),Double(q.y),Double(q.z))-origin
-                    let p=CGPoint(x:mid.x+simd_dot(u,point)*scale,y:mid.y-simd_dot(v,point)*scale)
-                    if i%24==0{path.move(to:p)}else{path.addLine(to:p)}
-                }
-            }
-        }
-        return path
     }
 }

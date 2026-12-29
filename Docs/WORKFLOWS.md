@@ -11,8 +11,32 @@ The current modeling reference is the desktop 2025 release. Earlier shortcut and
 | 钣金 | 等厚平行折弯、展开和 DXF | 复杂折弯、自动避空、成形工具 |
 | 装配 | 多文件插入、工程快照、固定与浮动、拖动、复制、刚体配合、全体干涉检查和爆炸显示 | 外部装配引用、完整自由度交互、运动仿真和大型装配管理 |
 | 工程图 | 新建时选模型或使用当前模型，投影三视图、PDF、俯视 DXF | 独立工程图文档、任意布局、剖视与完整 GD&T |
-| 交换 | 显式工程副本，STEP/IGES/BREP、STL 输出，按类型直连或离线交给 Windows 写入端 | Mac 端无 SLDPRT、SLDASM、SLDDRW 读写。可选 Windows 端尚未实机验收 |
+| 交换 | 显式工程副本，STEP/IGES/BREP、STL 输出，按类型直连或离线交给 Windows 写入端 | Mac 可查看 SLDPRT 和 SLDASM 的显示网格、另存属性副本。新建原生几何及 SLDDRW 仍有限制，详见[原件说明](Native-SOLIDWORKS.md) |
 | 分析 | 最短距离、材质、质量与质心、低分辨率流场示例 | 生产级 FEA、CFD 及工程安全验证 |
+
+## 草图与相机
+
+选基准面、在实体面上编辑草图和查看零件共用一个正交相机。中键旋转、Ctrl 加中键平移、Shift 加中键缩放。选择模式下拖背景旋转，拖中心点移动普通轮廓，拖矩形边或圆周改变尺寸。Ctrl + 8 正视草图并可再次翻面。接近侧视时禁止拾取，避免从屏幕反算出极远的坐标。
+
+对照 2025 SP5 安装介质中的命令和接口，在 Mac 用 SceneKit 和草图平面实现以下操作。命令号仅用于核对操作含义。
+
+| SP5 命令 | Mac 行为 | 建议复核 |
+| --- | --- | --- |
+| 169 NormalTo、341 ViewOrientation | 正视、反向、标准视图、等轴测 | 斜面上正视时 U 向右、V 向上，背面文字保持可读 |
+| 329 RotateView、330 Pan、331 ZoomInOut | 修改相机方向、焦点和正交比例 | 视角改变时实体、草图和坐标轴同步 |
+| 332 ZoomToFit、333 ZoomToArea | 按模型和轮廓范围适应窗口，或放大指定方框 | 平移再按 F，选偏离中心的放大框 |
+| 338 ViewPlanes、45 Sketch | 投影标准平面和标注，点选后将光标反算至草图坐标 | 旋转后选顶面，画两点矩形，中途转动视角 |
+
+本地接口对照包括 IModelView 的 RotateAboutCenter、TranslateBy、ZoomByFactor、Orientation3 和 ISketch 的 ModelToSketchTransform。应用没有调用 Windows 程序。相机使用正交投影，尚未实现透视草图或任意轴旋转锁定。拖动尺寸目前覆盖常用参数轮廓，已有点约束的轮廓仍由求解器控制。
+
+先用 `bash build.sh test` 生成测试应用，再单独运行窗口回归。
+
+```sh
+mkdir -p .build/sketch-test
+AXIS_SKETCH_TEST="$PWD/.build/sketch-test" AXIS_SMOKE="$PWD/.build/sketch-test" .build/AxisCAD.app/Contents/MacOS/AxisCAD
+```
+
+检查输出目录中的选面、斜视草图和实体面截图。测试从上视基准面绘制 60 × 36 mm 的中心矩形和直径 12 mm 的圆，拉伸 8 mm 后在顶面切直径 8 mm 的通孔。最终体积应为 (2160 − 52π) × 8 mm³。测试还核对屏幕投影、选面命中、平移距离、缩放中心、撤销、几何关系和侧视保护。
 
 ## 0.7 验收
 

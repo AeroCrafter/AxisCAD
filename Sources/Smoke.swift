@@ -169,6 +169,14 @@ private func agentSmoke(_ s:Studio,_ dir:URL) {
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     if ProcessInfo.processInfo.environment["AXIS_AGENT_TEST"]==folder{agentSmoke(s,dir);return}
+    if ProcessInfo.processInfo.environment["AXIS_SKETCH_TEST"]==folder {
+        s.rebuild(Project(),mode:3,fit:true) {
+            sketchNavigationSmoke(s,dir,input:findSketchInput,capture:record) {
+                print("SKETCH PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
+            }
+        }
+        return
+    }
     var i = -24
     let source=dir.appendingPathComponent("Mount.axis")
     let multi=dir.appendingPathComponent("fixture.step")

@@ -131,12 +131,12 @@ extension Studio {
         f.basis=info["basis"] as? [Double] ?? []
         if activeFeature?.kind=="reference"{f.planeID=activeFeature?.id}
         choosingPlane=false
+        zoomBox=false
         draft=f
         editing=nil
         sketching=true
         sketchBlank=true
         sketchTool=""
-        sketchZoom=1
         quick=false
         tab=6
         manager=1
@@ -154,6 +154,7 @@ extension Studio {
     }
     func chooseTool(_ id:String) {
         guard let mode=sketchTools[id] else{return}
+        floatingBar=""
         if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
         if draft==nil {startProfile("sketch",toolID:id);return}
         guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
@@ -212,7 +213,6 @@ extension Studio {
         sketchBlank=false
         sketchTool=""
         tab=6
-        sketchZoom=1
         show("编辑草图 · "+source.planeTitle)
     }
     func checkSketch()->Bool {
@@ -266,6 +266,7 @@ extension Studio {
     }
     func resetCommand() {
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
+        if zoomBox{toggleZoomBox()}
         draft=nil
         editing=nil
         choosingPlane=false
@@ -285,10 +286,15 @@ extension Studio {
         floatingBar=""
         previewMesh=nil
     }
+    func toggleZoomBox(){
+        zoomBox.toggle()
+        orbit?.guides.rect=nil;orbit?.guides.needsDisplay=true
+        show(zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
+    }
     func escapeCommand() {
         if startingAssembly{manager=0;return}
         if sectionView{endSection();return}
-        if zoomBox{zoomBox=false;return}
+        if zoomBox{toggleZoomBox();return}
         if pickingMate{clearSelection();show("已取消配合");return}
         if !floatingBar.isEmpty {floatingBar="";return}
         if pickingLimit, draft?.p["endFace"] != nil{pickingLimit=false;return}

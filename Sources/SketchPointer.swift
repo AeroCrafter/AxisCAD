@@ -7,7 +7,13 @@ import SwiftUI
 final class SketchPointerView:NSView {
     var point:((CGPoint,CGPoint,Bool)->Void)?
     var hover:((CGPoint)->Void)?
-    var scaleBy:((CGFloat)->Void)?
+    weak var studio:Studio?
+    private var rotating=false
+    private var boxing=false
+    private var middleDown=false
+    private var camera: OrbitView? { studio?.orbit }
+    private var sheet: SketchProjection? { studio?.sketchCamera.projection }
+    private func pointOnSheet(_ e:NSEvent) -> CGPoint? { sheet?.plane(local(e)) }
     var menuAction:((String)->Void)?
     var anchor:CGPoint?
     private var tracking:NSTrackingArea?
@@ -24,27 +30,54 @@ final class SketchPointerView:NSView {
     func local(_ e:NSEvent)->CGPoint{convert(e.locationInWindow,from:nil)}
     override func mouseDown(with e:NSEvent){
         window?.makeFirstResponder(self)
-        let start=local(e)
+        guard !middleDown,let studio,!studio.busy else{return}
+        if studio.zoomBox,let camera {
+            boxing=true;camera.last=camera.local(e);return
+        }
+        let free = studio.sketchTool.isEmpty && !studio.smartDimension && !studio.adjustment.active && !studio.slotSizing
+        let uv=pointOnSheet(e)
+        rotating=e.modifierFlags.contains(.option) || (free && uv.map(studio.onSketchGeometry) != true)
+        if rotating {
+            camera?.last=camera?.local(e) ?? .zero
+            camera?.dragged=false
+            return
+        }
+        guard let start=uv else {
+            studio.show("草图接近侧视，按 Ctrl + 8 正视后继续绘制。");return
+        }
         anchor=start
         point?(start,start,false)
     }
     override func mouseDragged(with e:NSEvent){
-        if let anchor{point?(anchor,local(e),false)}
+        if boxing,let camera {camera.beginWindow(camera.local(e));return}
+        if rotating {camera?.drag(e,pan:false);return}
+        if let anchor,let p=pointOnSheet(e){point?(anchor,p,false)}
     }
     override func mouseUp(with e:NSEvent){
+        if boxing{boxing=false;if studio?.zoomBox==true{camera?.finishZoomBox()};return}
+        if rotating {rotating=false;return}
         guard let start=anchor else{return}
         anchor=nil
-        point?(start,local(e),true)
+        point?(start,pointOnSheet(e) ?? start,true)
     }
-    override func mouseMoved(with e:NSEvent){if anchor==nil{hover?(local(e))}}
-    override func magnify(with e:NSEvent){scaleBy?(max(0.01,1+e.magnification))}
-    override func scrollWheel(with e:NSEvent){
-        scaleBy?(exp(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 0.011:0.08)))
+    override func mouseMoved(with e:NSEvent){
+        if anchor==nil,!rotating,!boxing,!middleDown,let p=pointOnSheet(e){hover?(p)}
     }
-    override func otherMouseDown(with e:NSEvent){if e.buttonNumber==2 && e.clickCount==2{menuAction?("fit")}}
+    override func magnify(with e:NSEvent){camera?.magnify(with:e)}
+    override func scrollWheel(with e:NSEvent){camera?.scrollWheel(with:e)}
+    override func otherMouseDown(with e:NSEvent){
+        guard e.buttonNumber==2,!rotating,!boxing,anchor==nil else{return}
+        middleDown=true;camera?.otherMouseDown(with:e)
+    }
+    override func otherMouseDragged(with e:NSEvent){
+        if middleDown{camera?.otherMouseDragged(with:e)}
+    }
+    override func otherMouseUp(with e:NSEvent){
+        if middleDown && e.buttonNumber==2{middleDown=false;camera?.otherMouseUp(with:e)}
+    }
     override func rightMouseDown(with e:NSEvent){
         let menu=NSMenu()
-        for (id,name) in [("select","选择"),("smart","智能尺寸"),("sketch","退出草图"),("cancel","取消草图")]{
+        for (id,name) in [("select","选择"),("smart","智能尺寸"),("normal","正视于草图"),("fit","整屏显示全图"),("sketch","退出草图"),("cancel","取消草图")]{
             menu.add(name){[weak self] in self?.menuAction?(id)}
         }
         NSMenu.popUpContextMenu(menu,with:e,for:self)
@@ -58,15 +91,13 @@ struct SketchPointer:NSViewRepresentable{
     func updateNSView(_ view:SketchPointerView,context:Context){
         view.point=point
         view.hover=hover
-        view.scaleBy={factor in
-            guard s.sketchAnchor==nil else{return}
-            s.sketchZoom=min(40,max(0.05,s.sketchZoom*factor))
-        }
+        view.studio=s
         view.menuAction={command in
             switch command{
             case "select":if s.adjustment.active || s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
             case "cancel":s.cancel()
-            case "fit":s.sketchZoom=1
+            case "fit":s.goView(5)
+            case "normal":s.goView(8)
             default:s.trigger(command)
             }
         }

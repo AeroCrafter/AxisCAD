@@ -31,6 +31,13 @@ extension Feature{
 extension Studio{
     func solveDraft(){
         guard var f=draft else{return}
+        if sketching && (sketchBlank || !f.constrained || f.points.isEmpty) {
+            sketchFreedom=nil
+            if sketchBlank {show("请先绘制草图实体。")}
+            else if f.linkedOffset {show("该轮廓由原始轮廓和等距距离驱动。")}
+            else {show("当前轮廓由参数控制。几何关系求解适用于带控制点的轮廓。")}
+            return
+        }
         do{
             let n=try f.solveSketch()
             sketchFreedom=n;draft=f;show(n==0 ? "草图完全约束":"草图尚有 \(n) 个平面自由度")
@@ -53,12 +60,13 @@ struct RelationInspector:View{
         let v=ids.map{min($0,f.points.count-1)}
         let target=kind==0 ? f.points[v[0]][0]:goal
         let r=Relation(type:kind,a:v[0],b:v[1],c:v[2],d:v[3],goal:target,aux:f.points[v[0]][1])
+        s.rememberSketch()
         var list=f.relations ?? [];list.append(r);f.relations=list;s.solveDraft()
     }
     var body:some View{
         VStack(alignment:.leading,spacing:7){
             if f.isProfile && (f.p["profile"] ?? 0)==0{
-                Button("转为全约束矩形"){f.rectangleRelations();s.solveDraft();s.sketching=true}.controlSize(.small)
+                Button("转为全约束矩形"){s.rememberSketch();f.rectangleRelations();s.solveDraft();s.sketching=true}.controlSize(.small)
             }else if f.constrained{
                 HStack{
                     Text("几何约束").font(.system(size:12,weight:.semibold));Spacer()
@@ -69,7 +77,7 @@ struct RelationInspector:View{
                         HStack(spacing:3){
                             Text(r.description).font(.system(size:11)).lineLimit(2);Spacer(minLength:0)
                             if r.dimensional{Scalar(title:"",value:binding(i),small:true).frame(width:66)}
-                            Button{if f.relations?.indices.contains(i)==true{f.relations?.remove(at:i);s.solveDraft()}}label:{Image(systemName:"minus.circle")}.buttonStyle(.plain)
+                            Button{s.removeRelation(r.id)}label:{Image(systemName:"minus.circle")}.buttonStyle(.plain).help("删除"+r.description)
                         }
                     }
                 }
@@ -87,5 +95,48 @@ struct RelationInspector:View{
                 Text("修改 U、V 标注后重新求解。").font(.caption).foregroundStyle(infoGray)
             }
         }.padding(8).background(paper,in:RoundedRectangle(cornerRadius:7))
+    }
+}
+
+extension Studio {
+    func removeRelation(_ id:String) {
+        guard var copy=draft,let i=copy.relations?.firstIndex(where:{$0.id==id}) else{return}
+        rememberSketch()
+        copy.relations?.remove(at:i)
+        draft=copy
+        solveDraft()
+    }
+}
+
+struct SketchRelationsManager:View {
+    @ObservedObject var s:Studio
+    @Binding var f:Feature
+    var body:some View{
+        VStack(alignment:.leading,spacing:0){
+            HStack{
+                Text("显示/删除几何关系").font(.headline)
+                Spacer()
+                Button("完成"){s.floatingBar="";s.show("编辑草图 · "+s.planeName)}
+            }.padding(9).background(barColor)
+            Divider()
+            ScrollView{
+                VStack(alignment:.leading,spacing:10){
+                    if s.sketchBlank{
+                        Text("当前草图没有轮廓。")
+                    }else{
+                        Text(SketchContour(f).name+"  ·  "+String(f.relations?.count ?? 0)+" 项点约束").bold()
+                        if f.linkedOffset{
+                            LinkedDistanceEditor(s:s,distance:f.detail?.distance ?? 0).id(f.detail?.id)
+                        }else if f.constrained || f.profileIndex==0{
+                            RelationInspector(s:s,f:$f)
+                        }else{
+                            Text("未添加几何关系。可在草图属性中修改尺寸和位置。")
+                        }
+                        if let loops=f.contours,!loops.isEmpty{ContourList(s:s,f:s.displaySketch ?? f)}
+                        if !s.problem.isEmpty{Text(s.problem).foregroundStyle(.red)}
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(12)
+            }
+        }.font(.system(size:12))
     }
 }

@@ -8,6 +8,8 @@ struct ViewCommands:View {
             Button(Studio.viewNames[i]+"    Ctrl+"+String(i+1)){s.goView(Studio.directions[i])}
         }
         Button("整屏显示全图    F"){s.goView(5)}
+        Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
+        if s.sketching {Toggle("草图网格",isOn:$s.grid)}
     }
 }
 struct AcceptCancel:View {
@@ -220,6 +222,7 @@ struct Manager:View {
             else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
                 if s.adjustment.active{SketchAdjustPanel(s:s)}
+                else if s.sketching && s.floatingBar=="relations"{SketchRelationsManager(s:s,f:bound)}
                 else if s.quick{
                     HStack{Text("尺寸").bold();Spacer();AcceptCancel(s:s)}.padding(9)
                     Divider()
@@ -265,9 +268,7 @@ struct HeadsUp:View{
     var body:some View{
         HStack(spacing:0){
             item("fit","arrow.up.left.and.arrow.down.right","整屏显示全图  F"){s.goView(5)}
-            item("area","plus.magnifyingglass","局部放大",s.zoomBox){
-                s.zoomBox.toggle();s.show(s.zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
-            }
+            item("area","plus.magnifyingglass","局部放大",s.zoomBox){s.toggleZoomBox()}
             item("iso","rotate.3d","等轴测  Ctrl+7"){s.goView(0)}
             item("normal","viewfinder","正视于  Ctrl+8"){s.goView(8)}
             item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}
@@ -346,13 +347,11 @@ struct CADCanvas:View{
     var body:some View{
         ZStack(alignment:.top){
             Stage(studio:s)
-            if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
+            if s.sketching && s.draft != nil {SketchView(s:s)}
+            else if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
             if let hit=s.focus,let part=s.selection,!s.hasCommand,!s.busy,s.second==nil,s.boxIDs.isEmpty{
                 SelectionPath(s:s,part:part,pick:hit).frame(maxWidth:340,alignment:.leading)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
-            }
-            if s.parts.isEmpty && s.outlines.isEmpty && s.draft==nil && !s.busy && s.choosingPlane{
-                PlaneChooser(s:s).frame(maxWidth:.infinity,maxHeight:.infinity).padding(.top,30)
             }
             VStack{
                 Spacer()
@@ -364,40 +363,10 @@ struct CADCanvas:View{
                 if s.choosingPlane && !s.parts.isEmpty {HStack{ForEach(ReferencePlane.allCases){p in Button(p.title){s.choosePlane(p)}}}.padding(7).background(barColor)}
                 if s.busy{ProgressView(s.status).controlSize(.small).padding(8).background(.white)}
             }.padding(.bottom,12)
-            if s.hasCommand {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
+            if s.hasCommand && !s.sketching {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
         }.clipped()
     }
 }
-struct PlaneChooser:View{
-    @ObservedObject var s:Studio
-    @State var hover:ReferencePlane?
-    func pts(_ p:ReferencePlane)->[CGPoint]{
-        let a:CGPoint=CGPoint(x:60,y:150),b=CGPoint(x:224,y:236),c=CGPoint(x:382,y:150),d=CGPoint(x:218,y:64)
-        if p == .top{return [a,b,c,d]}
-        let v=p == .front ? [CGPoint(x:65,y:107),CGPoint(x:340,y:250)]:[CGPoint(x:362,y:101),CGPoint(x:101,y:238)]
-        return [v[0],v[1],CGPoint(x:v[1].x,y:v[1].y-140),CGPoint(x:v[0].x,y:v[0].y-140)].map{CGPoint(x:$0.x,y:$0.y+43)}
-    }
-    func shape(_ p:ReferencePlane)->Path{Path{q in q.addLines(pts(p));q.closeSubpath()}}
-    var body:some View{
-        VStack(spacing:8){
-                ZStack{
-                    ForEach(ReferencePlane.allCases){p in
-                        let active=hover==p || s.selectedPlane==p
-                        let c=active ? Color.orange:blueInk
-                        shape(p).fill(c.opacity(active ? 0.15:0.035)).overlay(shape(p).stroke(c,lineWidth:active ? 2:1))
-                            .contentShape(shape(p)).onHover{hover=$0 ? p:nil}.onTapGesture{s.choosePlane(p)}
-                    }
-                    ForEach(ReferencePlane.allCases){p in
-                        Button(p.title){s.choosePlane(p)}.buttonStyle(.plain)
-                            .foregroundStyle(s.selectedPlane==p || hover==p ? Color.orange:blueInk)
-                            .onHover{hover=$0 ? p:nil}.position(x:p == .front ? 74:p == .right ? 350:380,y:p == .top ? 170:26)
-                    }
-                    Image(systemName:"plus").foregroundStyle(.red).position(x:221,y:150)
-                }.frame(width:442,height:304)
-        }
-    }
-}
-
 struct StartAssembly:View {
     @ObservedObject var s:Studio
     var body:some View{
@@ -529,14 +498,11 @@ struct LayoutBody:View{
                         }.onEnded{_ in initialWidth=nil})
                 }
                 ZStack(alignment:.topTrailing){
-                    if s.sketching && s.draft != nil {SketchView(s:s)}
-                    else{
-                        CADCanvas(s:s)
-                            .onGeometryChange(for:CGSize.self){$0.size}action:{_ in
-                                if s.taskPane=="Agent" && !s.hasCommand{s.orient(5)}
-                            }
-                            .padding(.trailing,s.taskPane=="Agent" ? 245:0)
-                    }
+                    CADCanvas(s:s)
+                        .onGeometryChange(for:CGSize.self){$0.size}action:{_ in
+                            if s.taskPane=="Agent" && !s.hasCommand{s.orient(5)}
+                        }
+                        .padding(.trailing,s.taskPane=="Agent" ? 245:0)
                     TaskRail(s:s)
                 }.frame(minWidth:440,maxWidth:.infinity,maxHeight:.infinity)
             }

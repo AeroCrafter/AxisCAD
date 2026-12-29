@@ -21,18 +21,15 @@ extension Studio {
     static let viewNames=["前视","后视","左视","右视","俯视","仰视","等轴测","正视于所选面"]
     static let numberCodes:[UInt16]=[18,19,20,21,23,22,26,28]
     var planeNormal:SIMD3<Double>? {
+        if sketching,let draft{return SketchPlane(draft).normal}
         if let selectedPlane{return selectedPlane.normal}
+        if let selectedSketch{return SketchPlane(selectedSketch).normal}
         let basis=(info["basis"] as? [Double]) ?? draft?.basis ?? []
         guard basis.count==9 else{return nil}
         let n=simd_cross(SIMD3(basis[3],basis[4],basis[5]),SIMD3(basis[6],basis[7],basis[8]))
         return simd_length(n)>0.0001 ? simd_normalize(n):nil
     }
     func goView(_ id:Int) {
-        if sketching {
-            if id==5 || id==8 {sketchZoom=1}
-            else {show("二维草图已正视，退出草图后可切换三维视角。")}
-            return
-        }
         if id==8 && planeNormal==nil {notice("请先选择一个平面，再按 Ctrl + 8。");return}
         orient(id)
     }
@@ -129,12 +126,11 @@ extension Studio {
             if !e.isARepeat{goView(Self.directions[i])};return true
         }
         guard flags.intersection([.option,.command]).isEmpty else{return false}
-        if (123...126).contains(code),!sketching {
+        if (123...126).contains(code) {
             orbit?.nudge(code,pan:ctrl,quarter:shift);return true
         }
         if key=="z" && !ctrl{
-            if sketching{sketchZoom=min(40,max(0.05,sketchZoom*(shift ? 1.25:0.8)))}
-            else{orbit?.zoom(shift ? 0.2:-0.2)}
+            orbit?.zoom(shift ? 0.2:-0.2)
             return true
         }
         guard !e.isARepeat else{return false}

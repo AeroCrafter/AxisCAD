@@ -97,7 +97,7 @@ final class Studio:ObservableObject {
     var repeatCommand:String?
     @Published var treeVisible=true
     @Published var ribbonVisible=true
-    @Published var sketchZoom=1.0
+    let sketchCamera = SketchCamera()
     @Published var showPalette=false
     @Published var escapeCount=0
     @Published var history=[Project]()
@@ -385,6 +385,12 @@ final class Studio:ObservableObject {
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
             manager=1;treeVisible=true;quick=false
             if k=="smart" {sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
+            if k=="relations" {
+                smartDimension=false;sketchTool=""
+                if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
+                floatingBar="relations"
+                show("选择轮廓查看几何关系，按 Esc 返回草图属性。")
+            }
             if k=="solve" {solveDraft()}
             return
         }

@@ -101,13 +101,19 @@ extension Studio{
         draft=f
         sketchAnchor=nil;sketchBlank=false;sketchTool="";sketchFreedom=nil
     }
-    func selectNearestContour(_ pt:CGPoint,_ scale:Double,_ mid:CGPoint){
+    func selectNearestContour(_ pt:CGPoint,_ scale:Double,_ mid:CGPoint,centers:Bool=false){
         guard let f=displaySketch,let loops=f.contours,!loops.isEmpty else{return}
         let q=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
-        var distance=sketchBlank ? Double.infinity:f.sketchDistance(q)
+        func proximity(_ loop:Feature)->Double{
+            let d=loop.sketchDistance(q)
+            guard centers,!loop.isPointProfile else{return d}
+            let o=loop.sketchOffset
+            return min(d,hypot(o.x-q.x,o.y-q.y))
+        }
+        var distance=sketchBlank ? Double.infinity:proximity(f)
         var selected:Int?
         for i in loops.indices {
-            let d=loops[i].feature(f.basis).sketchDistance(q)
+            let d=proximity(loops[i].feature(f.basis))
             if d<distance {distance=d;selected=i}
         }
         if let selected,distance*scale<20{activateContour(selected)}
