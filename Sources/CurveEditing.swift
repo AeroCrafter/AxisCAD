@@ -1,0 +1,242 @@
+import AppKit
+import SwiftUI
+import simd
+
+struct CurveEditing {
+    var trim=TrimChoice()
+    var picks=[SketchPick]()
+    var placing=[UV]()
+    var cursor:UV?
+    var dragStart:SketchNetwork?
+    var dragPick:SketchPick?
+    var automatic=true
+    var preview:SketchNetwork?
+    mutating func clear(){
+        let prior=automatic
+        self=Self()
+        automatic=prior
+    }
+}
+
+extension Studio {
+    var drawingCurve:Bool{sketchTool=="line" || sketchTool=="arc"}
+    var pickingLinks:Bool{floatingBar=="relations" && curves.preview != nil}
+    var trimming:Bool{curves.trim.active}
+    var curveScale:Double{max(0.0001,sketchCamera.projection.scale)}
+    var editableNetwork:SketchNetwork?{curves.preview ?? draft?.net}
+
+    func beginTrim(_ mode:TrimMode){
+        guard sketching,!adjustment.active,sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓的绘制。");return}
+        if trimming{changeTrimMode(mode);return}
+        if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
+        guard let f=draft,!sketchBlank else{notice("请先绘制草图实体。");return}
+        do{
+            let g=try f.unifiedNetwork()
+            curves.clear()
+            curves.preview=g
+            curves.trim=TrimChoice(mode:mode,original:f,history:sketchUndo,redo:sketchRedo)
+            sketchRedo=[]
+            smartDimension=false;sketchTool="";quick=false;treeVisible=true;manager=1
+            show(mode.prompt)
+        }catch{notice(error.localizedDescription)}
+    }
+    func changeTrimMode(_ mode:TrimMode){
+        curves.trim.mode=mode;curves.trim.limits=[];curves.trim.stroke=[];curves.trim.first=nil
+        show(mode.prompt)
+    }
+    func finishTrim(cancel:Bool){
+        guard trimming else{return}
+        if cancel{
+            draft=curves.trim.original;sketchUndo=curves.trim.history;sketchRedo=curves.trim.redo;sketchBlank=false
+        }
+        curves.clear();sketchFreedom=nil
+        show(cancel ? "已取消剪裁":"剪裁完成，继续编辑草图。")
+    }
+    func setNetwork(_ g:SketchNetwork,undo:Bool=true,freedom:Int?=nil){
+        guard var f=draft else{return}
+        if undo{rememberSketch()}
+        let others=curves.preview==nil ? f.contours:nil
+        f.adopt(g);f.contours=others
+        draft=f;sketchBlank=g.edges.isEmpty
+        if trimming || pickingLinks{curves.preview=g}
+        sketchFreedom=freedom;curves.picks=[]
+    }
+    func trimInput(_ first:UV,_ point:UV,end:Bool){
+        guard var g=curves.preview else{return}
+        if !end {
+            if curves.trim.stroke.isEmpty{curves.trim.stroke=[first]}
+            if let old=curves.trim.stroke.last,(old-point).mag*curveScale>=1{curves.trim.stroke.append(point)}
+            return
+        }
+        var choice=curves.trim
+        curves.trim.stroke=[]
+        if choice.stroke.last != point{choice.stroke.append(point)}
+        let mode=choice.mode,prior=g
+        do{
+            if mode == .power && choice.stroke.contains(where:{($0-first).mag*curveScale>3}){
+                if let i=g.nearestEdge(first,skipGuides:choice.ignoreGuides),
+                   g.curve(g.edges[i]).distance(first)*curveScale<5,
+                   !g.curve(g.edges[i]).isCircle,
+                   ((first-g.nodes[g.edges[i].a]).mag*curveScale<8 || (first-g.nodes[g.edges[i].b]).mag*curveScale<8),
+                   !g.curve(g.edges[i]).contains(point),
+                   g.curve(g.edges[i]).extensionDistanceForDrag(point,from:first) {
+                    choice.mode = .extend
+                    try g.trim(i,at:first,choice:choice)
+                }else{
+                    let count=try g.powerTrim(choice.stroke,choice:choice)
+                    guard count>0 else{show("轨迹没有穿过可剪裁的曲线。");return}
+                }
+            }else{
+                let need=mode == .corner ? 1:mode == .inside || mode == .outside ? 2:0
+                let boundary=choice.limits.count<need
+                guard let i=g.nearestEdge(point,ignoring:Set(choice.limits),skipGuides:!boundary && choice.ignoreGuides),
+                      g.curve(g.edges[i]).distance(point)*curveScale<14 else{show("请点选曲线。");return}
+                if boundary {
+                    curves.trim.limits.append(i);curves.trim.first=point
+                    show(mode == .corner ? "点选第二条曲线要保留的一侧。":choice.limits.isEmpty ? "选择第二条边界。":"选择要剪裁的目标曲线。")
+                    return
+                }
+                try g.trim(i,at:point,choice:choice)
+                if need==2 {
+                    let shift=g.edges.count-prior.edges.count
+                    curves.trim.limits=choice.limits.map{$0>i ? $0+shift:$0}
+                }else{curves.trim.limits=[];curves.trim.first=nil}
+            }
+            guard g != prior else{show("所选部分已经到达边界。");return}
+            setNetwork(g)
+            let lost=prior.relationCount-g.relationCount
+            show(lost>0 ? "已解除 \(lost) 项引用被剪线段的关系。可撤销。":"剩余 \(g.edges.count) 条曲线 · 可继续剪裁或按 Enter 确定。")
+        }catch{notice(error.localizedDescription)}
+    }
+
+    func beginLinks(){
+        curves.clear()
+        guard let f=draft,!sketchBlank else{return}
+        if let graph=try? f.unifiedNetwork(){curves.preview=graph}
+    }
+    func selectCurve(_ p:UV,in g:SketchNetwork,edgeOnly:Bool=false)->SketchPick?{
+        let view=sketchCamera.projection
+        let q=view.screen(p.cg)
+        func distance(_ a:UV)->Double{
+            let b=view.screen(a.cg)
+            return hypot(q.x-b.x,q.y-b.y)
+        }
+        if !edgeOnly {
+            let ids=Set(g.edges.flatMap{$0.circle ? [$0.center!] : $0.indices})
+            if let i=ids.min(by:{distance(g.nodes[$0])<distance(g.nodes[$1])}),distance(g.nodes[i])<8{return .vertex(i)}
+        }
+        if let i=g.nearestEdge(p),distance(g.curve(g.edges[i]).nearest(p))<12{return .edge(i)}
+        return nil
+    }
+    func linkPick(_ p:UV){
+        guard let g=curves.preview,let selected=selectCurve(p,in:g) else{curves.picks=[];show("选择直线、圆、弧或端点。");return}
+        if let i=curves.picks.firstIndex(of:selected){curves.picks.remove(at:i)}
+        else{
+            if curves.picks.count==3{curves.picks=[]}
+            curves.picks.append(selected)
+        }
+        show("已选 \(curves.picks.count) 个对象，点左侧关系应用。")
+    }
+    func applyLink(_ kind:LinkKind,to picks:[SketchPick]?=nil,value:Double?=nil){
+        guard var g=editableNetwork else{return}
+        do{
+            let count=try g.constrain(kind,picks ?? curves.picks,goal:value)
+            setNetwork(g,freedom:count)
+            show("已应用"+kind.rawValue+" · 剩余 \(count) 个自由度")
+        }catch{notice(error.localizedDescription)}
+    }
+    func unlinkPoint(_ id:String){
+        guard var g=editableNetwork else{return}
+        do{
+            g.pointRules?.removeAll{$0.id==id}
+            let n=try g.solve()
+            setNetwork(g,freedom:n);show("已移除点约束。")
+        }catch{notice(error.localizedDescription)}
+    }
+    func unlink(_ id:UUID){
+        guard var g=editableNetwork else{return}
+        do{
+            g.links.removeAll{$0.id==id}
+            let n=try g.solve()
+            setNetwork(g,freedom:n);show("关系已删除")
+        }catch{notice(error.localizedDescription)}
+    }
+
+    func drawPoint(_ p:UV,in g:SketchNetwork,from start:UV?=nil)->UV{
+        let grid=snap ? 1.0:0.01
+        var q=UV((p.x/grid).rounded(),(p.y/grid).rounded())*grid
+        guard curves.automatic else{return q}
+        if let near=g.nodes.min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
+        if p.mag*curveScale<7{return .zero}
+        if let start,sketchTool=="line"{
+            if abs(q.x-start.x)*curveScale<5{q.x=start.x}
+            if abs(q.y-start.y)*curveScale<5{q.y=start.y}
+        }
+        return q
+    }
+    func placeCurve(_ first:UV,_ last:UV,end:Bool){
+        guard var f=draft else{return}
+        var g=f.net ?? SketchNetwork()
+        let dragged=(last-first).mag*curveScale>3
+        if !end{curves.cursor=last;return}
+        if curves.placing.isEmpty && dragged && sketchTool=="line"{curves.placing=[drawPoint(first,in:g)]}
+        let q=drawPoint(last,in:g,from:curves.placing.last)
+        if curves.placing.isEmpty{curves.placing=[q];show("指定下一点。");return}
+        guard let a=curves.placing.first,(q-curves.placing.last!).mag>1e-6 else{show("请指定不同的点。");return}
+        do{
+            if sketchTool=="arc"{
+                if curves.placing.count==1{curves.placing.append(q);show("指定圆弧终点。");return}
+                g.append(try .arc(a,curves.placing[1],q))
+            }else{
+                g.append(PlanarCurve(a:a,b:q))
+                if curves.automatic && (abs(a.y-q.y)<1e-8 || abs(a.x-q.x)<1e-8){
+                    let kind:LinkKind=abs(a.y-q.y)<1e-8 ? .horizontal:.vertical
+                    let link=try g.link(kind,[.edge(g.edges.count-1)])
+                    g.links.append(link)
+                }
+            }
+            let freedom=try g.solve()
+            rememberSketch()
+            let siblings=f.contours
+            f.adopt(g);f.contours=siblings
+            draft=f;sketchFreedom=freedom;sketchBlank=false
+            let closed=g.edges.count>2 && g.edges.last?.b==g.edges.first?.a
+            if sketchTool=="arc" || closed {curves.placing=[];sketchTool=""}
+            else{curves.placing=[q]}
+            show(closed ? "轮廓已闭合。":sketchTool=="line" ? "继续绘制，按 Esc 结束直线链。":"圆弧已完成。")
+        }catch{notice(error.localizedDescription)}
+    }
+    func networkInput(_ a:UV,_ p:UV,end:Bool){
+        guard var f=draft,let net=f.net else{return}
+        if curves.dragPick==nil{
+            guard let hit=selectCurve(a,in:net) else{curves.picks=[];return}
+            curves.dragPick=hit;curves.picks=[hit]
+        }
+        defer{if end{curves.dragStart=nil;curves.dragPick=nil}}
+        guard let pick=curves.dragPick,(p-a).mag*curveScale>3 || curves.dragStart != nil else{return}
+        if curves.dragStart==nil{curves.dragStart=net;rememberSketch()}
+        guard var g=curves.dragStart else{return}
+        let delta=drawPoint(p,in:g)-drawPoint(a,in:g)
+        let ids=g.fixedNodes([pick])
+        for i in ids{g.nodes[i]+=delta}
+        do{
+            let locks=ids.map{Relation(type:0,a:$0,goal:g.nodes[$0].x,aux:g.nodes[$0].y)}
+            _=try g.solve(extra:locks)
+            let n=try g.solve()
+            f.net=g;draft=f;sketchFreedom=n
+            if end{show("已移动所选草图实体。")}
+        }catch{if end{notice("移动受已有几何关系限制。")}}
+    }
+    func modifySelectedCurve(delete:Bool){
+        guard var f=draft,var net=f.net,case .edge(let i)?=curves.picks.first,net.edges.indices.contains(i) else{
+            show("请先选择一条线或圆弧。");return
+        }
+        do {
+            if delete{try net.removeEdge(i)}else{net.edges[i].guide.toggle()}
+            rememberSketch();f.net=net;draft=f;curves.picks=[];sketchFreedom=nil
+            sketchBlank=net.edges.isEmpty
+            if sketchBlank,let last=f.contours?.indices.last{activateContour(last)}
+            show(delete ? "已删除线段。":"已切换构造几何体。")
+        }catch{notice(error.localizedDescription)}
+    }
+}

@@ -178,6 +178,7 @@ extension Studio {
         case 109:ribbonVisible.toggle()
         case 103:window.toggleFullScreen(nil)
         case 117,51:
+            if sketching,draft?.net != nil,!trimming,!pickingLinks{modifySelectedCurve(delete:true);return true}
             if !hasCommand,let i=doc.features.firstIndex(where:{$0.id==selectedFeature}){change(i,delete:true)}
             else if draft==nil && focus != nil{trigger("delete")}else{return false}
         default:
@@ -211,7 +212,7 @@ private struct ShortcutPanel:View {
     let close:()->Void
 
     var commands:[String] {
-        if s.sketching {return ["smart","line","rect","circle","arc","spline","slot","polygon","convert","sketchOffset","sketchFillet","sketch"]}
+        if s.sketching {return ["smart","line","rect","circle","arc","trim","extend","addRelation","slot","polygon","sketchOffset","sketchFillet","sketch"]}
         if s.tab==3 {return ["insert","mate","move","explode","collision","measure","isolate","bom"]}
         return ["sketch","pad","cut","hole","fillet","linear","dim","measure"]
     }

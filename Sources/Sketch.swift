@@ -34,6 +34,7 @@ struct SketchView:View {
     func projected(_ p:Path)->Path{p.applying(projection.transform)}
     @State private var dimensionKey=""
     @State private var input=""
+    @State private var netDimension:SketchPick?
     @State private var dimensionPoint=CGPoint.zero
     @FocusState private var editingDimension:Bool
     @State private var started=false
@@ -95,11 +96,13 @@ struct SketchView:View {
         }
         if !inactive {
         drawSketchGrid(&g,size)
+        if let preview=s.curves.preview{drawNetwork(preview,&g);return}
         for contour in f.contours ?? []{
             sheet(&g,size,contour.feature(f.basis),scale:scale,mid:mid,inactive:true)
         }
         guard !s.sketchBlank else{return}
         }
+        if let net=f.net{drawNetwork(net,&g,inactive:inactive);return}
         let w=(mode==1 ? f.p["d"] ?? 20:f.p["w"] ?? 45)*scale,h=mode==1 ? w:(f.p["h"] ?? 28)*scale
         let rect=CGRect(x:x-w/2,y:y-h/2,width:w,height:h)
         var path=Path()
@@ -178,6 +181,15 @@ struct SketchView:View {
         s.selectNearestContour(pt,scale,mid)
         guard let f=s.draft,!s.sketchBlank else{return}
         let pick=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
+        if let net=f.net{
+            guard let edge=s.selectCurve(UV(pick),in:net,edgeOnly:true),case .edge(let i)=edge else{s.show("请选择线段或圆弧。");return}
+            let c=net.curve(net.edges[i])
+            guard c.source==nil else{s.show("曲线片段保留原有参数，暂不支持直接标注曲线长度。");return}
+            netDimension=edge
+            dimensionKey=c.center==nil ? "netLength":"netRadius"
+            input=fmt(c.center==nil ? c.length:c.radius,5);dimensionPoint=pick
+            DispatchQueue.main.async{editingDimension=true};return
+        }
         if !f.isPointProfile && f.sketchDistance(pick)*scale>18{s.show("请点选要标注的边线或圆弧。");return}
         if f.linkedOffset{s.manager=1;s.treeVisible=true;s.show("在等距关系中更改距离，或选择原始轮廓修改尺寸。");return}
         let mode=Int(f.p["profile"] ?? 0),axis=Int(f.p["axis"] ?? 0)
@@ -222,6 +234,14 @@ struct SketchView:View {
     }
     func setDimension(){
         guard let d=Double(input.replacingOccurrences(of:",",with:".")),d.isFinite,d>0,d<1e6,var f=s.draft else{s.notice("尺寸必须大于零且小于 1000000 mm。");return}
+        if ["netLength","netRadius"].contains(dimensionKey),let pick=netDimension,var net=f.net{
+            do{
+                let n=try net.constrain(dimensionKey=="netLength" ? .length:.radius,[pick],goal:d)
+                s.rememberSketch();f.net=net;s.draft=f;s.sketchFreedom=n
+                dimensionKey="";netDimension=nil;s.show("尺寸已更新")
+            }catch{s.notice(error.localizedDescription)}
+            return
+        }
         if dimensionKey=="cornerRadius",let i=controlPoint, var data=f.detail,data.radii[i] != nil{
             if data.individual{data.radii[i]=d}else{data.radii=data.radii.mapValues{_ in d}}
             f.detail=data
@@ -243,6 +263,9 @@ struct SketchView:View {
         func local(_ uv:CGPoint)->CGPoint{CGPoint(x:uv.x*scale,y:-uv.y*scale)}
         let first=local(startUV),current=local(nowUV)
         if !dimensionKey.isEmpty{return}
+        if s.trimming{s.trimInput(UV(startUV),UV(nowUV),end:end);return}
+        if s.pickingLinks{if end{s.linkPick(UV(nowUV))};return}
+        if s.drawingCurve{s.placeCurve(UV(startUV),UV(nowUV),end:end);return}
         if s.adjustment.active{if end{s.pickCorner(current,scale,mid)};return}
         if s.slotSizing {
             update(current,first,end,scale,mid)
@@ -258,6 +281,7 @@ struct SketchView:View {
         if s.sketchTool.isEmpty && pointDrag==nil {
             if !end && first==current{s.selectNearestContour(first,scale,mid,centers:true)}
             guard let f=s.draft else{return}
+            if f.net != nil{s.networkInput(UV(startUV),UV(nowUV),end:end);return}
             if !f.isPointProfile{dragContour(startUV,nowUV,end);return}
             let o=f.sketchOffset
             let pt=first
@@ -284,7 +308,7 @@ struct SketchView:View {
         if !dimensionKey.isEmpty{
             let position=projection.screen(dimensionPoint)
             HStack(spacing:5){
-                Text(dimensionKey=="cornerRadius" ? "R":dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
+                Text(["cornerRadius","netRadius"].contains(dimensionKey) ? "R":dimensionKey=="d" ? "Ø":dimensionKey=="span" ? "中心距":"D1")
                 TextField("尺寸",text:$input).frame(width:75).focused($editingDimension).onSubmit(setDimension).onExitCommand{dimensionKey=""}
                 Text("mm")
                 Button(action:setDimension){Image(systemName:"checkmark").foregroundStyle(.green)}
@@ -297,7 +321,7 @@ struct SketchView:View {
         GeometryReader{g in
             ZStack(alignment:.top){
                 Canvas{ctx,sz in
-                    if let f=s.displaySketch{sheet(&ctx,sz,f,scale:projection.scale,mid:.zero)}
+                    if let f=s.displaySketch{sheet(&ctx,sz,f,scale:projection.scale,mid:.zero);overlayCurves(&ctx)}
                 }
                 .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;contourDrag=nil;started=false}
                 .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
@@ -305,7 +329,8 @@ struct SketchView:View {
                 SketchPointer(s:s,point:inputEvent,hover:{point in
                     let scale=projection.scale
                     let q=CGPoint(x:point.x*scale,y:-point.y*scale)
-                    if s.slotSizing{update(q,q,false,scale,.zero)}
+                    if s.drawingCurve && !s.curves.placing.isEmpty{s.curves.cursor=UV(point)}
+                    else if s.slotSizing{update(q,q,false,scale,.zero)}
                     else if let a=s.sketchAnchor,!started{update(q,CGPoint(x:a.x*scale,y:-a.y*scale),false,scale,.zero)}
                 }).frame(width:g.size.width,height:g.size.height)
                 if s.ribbonVisible {
@@ -317,7 +342,7 @@ struct SketchView:View {
                         Button{ s.goView(0) }label:{Image(systemName:"rotate.3d")}.help("等轴测  Ctrl+7")
                         Button{ s.goView(8) }label:{Image(systemName:"viewfinder")}.help("正视于草图  Ctrl+8")
                         Menu{ViewCommands(s:s)}label:{Image(systemName:"cube")}.fixedSize().help("视图定向  空格")
-                        Button(s.adjustment.active ? "确定":"退出草图"){s.apply()}
+                        Button(s.adjustment.active || s.trimming || s.floatingBar=="relations" ? "确定":"退出草图"){s.apply()}
                     }.controlSize(.small).padding(6).background(.white.opacity(0.91)).border(lineColor).padding(.top,5).font(.callout)
                 }
                 if !projection.editable {

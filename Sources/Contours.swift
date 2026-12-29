@@ -7,18 +7,19 @@ struct SketchContour:Codable,Equatable {
     var points:[[Double]]
     var relations:[Relation]?
     var detail:SketchDetail?
+    var net:SketchNetwork?
     init(_ feature:Feature){
         p=feature.p.filter{profileKeys.contains($0.key)}
         points=feature.points
-        relations=feature.relations;detail=feature.detail
+        relations=feature.relations;detail=feature.detail;net=feature.net
     }
     func feature(_ basis:[Double])->Feature{
         var f=Feature("sketch","草图",p)
-        f.basis=basis;f.points=points;f.relations=relations;f.detail=detail
+        f.basis=basis;f.points=points;f.relations=relations;f.detail=detail;f.net=net
         return f
     }
     var name:String{
-        let names=["矩形","圆","椭圆","折线","样条曲线","圆弧","直槽口","多边形"]
+        let names=["矩形","圆","椭圆","折线","样条曲线","圆弧","直槽口","多边形","草图线段"]
         let i=Int(p["profile"] ?? 0)
         return (detail?.construction==true ? "构造 · ":detail?.source != nil ? "等距 · ":"")+(names.indices.contains(i) ? names[i]:"轮廓")
     }
@@ -50,6 +51,7 @@ extension Feature{
     }
     // Distance to the visible curve, used for switching the active dimension target.
     func sketchDistance(_ point:CGPoint)->Double{
+        if let net{return net.edges.map{net.curve($0).distance(UV(point))}.min() ?? .infinity}
         let x=point.x-sketchOffset.x,y=point.y-sketchOffset.y
         if hasRounds,let corners=try? cornerGeometry(){
             let q=CGPoint(x:x,y:y)
@@ -97,7 +99,7 @@ extension Studio{
         if !sketchBlank{loops.insert(SketchContour(f),at:index)}
         f.contours=loops.isEmpty ? nil:loops
         for k in profileKeys{f.p[k]=chosen.p[k]}
-        f.points=chosen.points;f.relations=chosen.relations;f.detail=chosen.detail
+        f.points=chosen.points;f.relations=chosen.relations;f.detail=chosen.detail;f.net=chosen.net
         draft=f
         sketchAnchor=nil;sketchBlank=false;sketchTool="";sketchFreedom=nil
     }
@@ -106,7 +108,7 @@ extension Studio{
         let q=CGPoint(x:(pt.x-mid.x)/scale,y:(mid.y-pt.y)/scale)
         func proximity(_ loop:Feature)->Double{
             let d=loop.sketchDistance(q)
-            guard centers,!loop.isPointProfile else{return d}
+            guard centers,!loop.isPointProfile,loop.net==nil else{return d}
             let o=loop.sketchOffset
             return min(d,hypot(o.x-q.x,o.y-q.y))
         }

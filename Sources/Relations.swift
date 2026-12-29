@@ -7,6 +7,15 @@ struct Relation:Codable,Identifiable,Equatable {
     var goal=0.0,aux=0.0
     static let titles=["固定点","水平","垂直","长度","水平有向距离","垂直有向距离","等长","平行","垂直相交","有向夹角","重合","中点","关于 U=常量对称","关于 V=常量对称","固定 U","固定 V"]
     var item:Dict{["type":type,"a":a,"b":b,"c":c,"d":d,"goal":goal,"aux":aux]}
+    func remapped(_ map:(Int)->Int?)->Relation?{
+        guard let first=map(a) else{return nil}
+        var r=self
+        r.a=first;r.b=0;r.c=0;r.d=0
+        if ![0,14,15].contains(type){guard let i=map(b) else{return nil};r.b=i}
+        if (6...9).contains(type) || type==11{guard let i=map(c) else{return nil};r.c=i}
+        if (6...9).contains(type){guard let i=map(d) else{return nil};r.d=i}
+        return r
+    }
     var dimensional:Bool{[3,4,5,9,12,13,14,15].contains(type)}
     var description:String{
         let ref=[0,14,15].contains(type) ? "\(a+1)":(6...9).contains(type) ? "\(a+1)–\(b+1) / \(c+1)–\(d+1)":type==11 ? "\(a+1) / \(b+1)–\(c+1)":"\(a+1)–\(b+1)"
@@ -16,6 +25,7 @@ struct Relation:Codable,Identifiable,Equatable {
 extension Feature{
     var constrained:Bool{(isProfile && (3...5).contains(Int(p["profile"] ?? 0)))||kind=="curve"||kind=="sweep"}
     mutating func solveSketch()throws->Int{
+        if var g=net{let n=try g.solve();net=g;return n}
         guard constrained,let r=relations,!r.isEmpty else{return points.count*2}
         let out=AxisKernel().request(["action":"sketch","points":points,"relations":r.map{$0.item}])
         if let problem=out["error"] as? String{throw StatusError(problem)}
@@ -31,7 +41,7 @@ extension Feature{
 extension Studio{
     func solveDraft(){
         guard var f=draft else{return}
-        if sketching && (sketchBlank || !f.constrained || f.points.isEmpty) {
+        if sketching && f.net==nil && (sketchBlank || !f.constrained || f.points.isEmpty) {
             sketchFreedom=nil
             if sketchBlank {show("请先绘制草图实体。")}
             else if f.linkedOffset {show("该轮廓由原始轮廓和等距距离驱动。")}
@@ -60,8 +70,12 @@ struct RelationInspector:View{
         let v=ids.map{min($0,f.points.count-1)}
         let target=kind==0 ? f.points[v[0]][0]:goal
         let r=Relation(type:kind,a:v[0],b:v[1],c:v[2],d:v[3],goal:target,aux:f.points[v[0]][1])
-        s.rememberSketch()
-        var list=f.relations ?? [];list.append(r);f.relations=list;s.solveDraft()
+        var copy=f,list=f.relations ?? []
+        list.append(r);copy.relations=list
+        do{
+            let n=try copy.solveSketch()
+            s.rememberSketch();f=copy;s.sketchFreedom=n;s.show("已添加"+r.description)
+        }catch{s.notice(error.localizedDescription)}
     }
     var body:some View{
         VStack(alignment:.leading,spacing:7){
@@ -116,12 +130,12 @@ struct SketchRelationsManager:View {
             HStack{
                 Text("显示/删除几何关系").font(.headline)
                 Spacer()
-                Button("完成"){s.floatingBar="";s.show("编辑草图 · "+s.planeName)}
+                Button("完成"){s.escapeCommand()}
             }.padding(9).background(barColor)
             Divider()
             ScrollView{
                 VStack(alignment:.leading,spacing:10){
-                    if s.sketchBlank{
+                    if let net=s.curves.preview{CurveRelationsPanel(s:s,g:net)}else if s.sketchBlank{
                         Text("当前草图没有轮廓。")
                     }else{
                         Text(SketchContour(f).name+"  ·  "+String(f.relations?.count ?? 0)+" 项点约束").bold()

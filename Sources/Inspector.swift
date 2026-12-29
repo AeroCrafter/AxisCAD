@@ -73,7 +73,16 @@ struct Inspector:View{
                             }
                         }
                         if !s.sketchBlank{
-                            Toggle("构造几何体",isOn:Binding(get:{f.construction},set:{_ in s.trigger("construction")})).toggleStyle(.checkbox)
+                            if let net=f.net{
+                                Text("\(net.edges.count) 条曲线  ·  \(net.relationCount) 项关系")
+                                HStack{
+                                    Button("添加关系"){s.trigger("addRelation")}
+                                    Button("构造线"){s.trigger("construction")}.disabled(s.curves.picks.isEmpty)
+                                    Button("删除"){s.modifySelectedCurve(delete:true)}.disabled(s.curves.picks.isEmpty)
+                                }.controlSize(.small)
+                            }else{
+                                Toggle("构造几何体",isOn:Binding(get:{f.construction},set:{_ in s.trigger("construction")})).toggleStyle(.checkbox)
+                            }
                             if f.linkedOffset{LinkedDistanceEditor(s:s,distance:f.detail?.distance ?? 0).id(f.detail?.id)}
                         }
                         if !(f.contours ?? []).isEmpty{
@@ -134,14 +143,14 @@ struct Inspector:View{
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
                         else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
                         ForEach(["x","y","z"],id:\.self){param($0)}
                     }
-                    if f.kind != "split" && f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
+                    if f.net==nil && f.kind != "split" && f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
                     if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){

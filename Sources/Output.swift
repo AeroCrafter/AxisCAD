@@ -90,8 +90,14 @@ extension Studio {
             return b-a
         }
     }
+    private func exportURL(_ name:String,_ ext:String)->URL?{
+        #if AXIS_TEST
+        if let auditDestination{return auditDestination}
+        #endif
+        return saveURL(name,ext)
+    }
     func flatExport(_ op:Feature){
-        guard let dest=saveURL(basename+"-Flat","dxf") else{return}
+        guard let dest=exportURL(basename+"-Flat","dxf") else{return}
         if op.kind=="strip"{
             if doc.features.contains(where:{!$0.skip && $0.target==op.id && $0.kind != "paint"}) && !NSAlert.ask("此图只含折弯表中的孔槽","独立的后续加工未映射。","导出校核图"){return}
             do{try op.stripDXF().write(to:dest,atomically:true,encoding:.utf8);show("已展开，BEND 层不切穿")}catch{notice(error.localizedDescription)}
@@ -121,7 +127,7 @@ extension Studio {
         let ps=showing
         guard !ps.isEmpty else{notice("没有可见几何");return}
         if kind=="bom" {
-            guard let dst=saveURL(basename+"-BOM","csv") else{return}
+            guard let dst=exportURL(basename+"-BOM","csv") else{return}
             var rows="\u{feff}序号,名称,数量,外形_mm,颜色,实体数\r\n"
             for (i,v) in ps.enumerated(){
                 let title=v.name.replacingOccurrences(of:"\"",with:"\"\"")
@@ -134,7 +140,7 @@ extension Studio {
         if kind=="group"{saveSolidWorks(configure:false);return}
         let keys=ps.map{$0.id}
         let ext=kind=="assembly" ? "step":kind
-        guard let dest=saveURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}
+        guard let dest=exportURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}
         let tempFile=temp.appendingPathComponent(UUID().uuidString+"."+ext)
         run(["action":"export","keys":keys,"format":kind,"name":basename,"file":tempFile.path],"写入可见几何并检查文件…"){[self] r in
             do{
@@ -142,6 +148,9 @@ extension Studio {
                 try Data(contentsOf:tempFile).write(to:dest,options:.atomic)
                 let note=(r["verified"] as? Int).map{"已回读 \($0) 个实体 · "} ?? "已导出 "
                 show(note+dest.lastPathComponent)
+                #if AXIS_TEST
+                if self.auditDestination != nil{return}
+                #endif
                 NSWorkspace.shared.activateFileViewerSelecting([dest])
             }catch{notice(error.localizedDescription)}
         }

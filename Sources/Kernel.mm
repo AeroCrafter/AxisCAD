@@ -157,9 +157,39 @@ static TopoDS_Wire pathOf(Plane pl,NSArray*path,int mode,bool close){
     }
     return polygon(ps,close);
 }
+#include "TrimCurves.hpp"
 static TopoDS_Wire profile(Plane pl,D f){
     D p=f[@"p"];int type=val(p,@"profile");
     NSArray *rounds=f[@"rounds"];
+    if(type==8){
+        NSArray *chain=f[@"chain"];
+        need(chain.count>0 && chain.count<=4096,"无效的草图线段链");
+        BRepBuilderAPI_MakeWire wire;
+        for(NSArray *e in chain){
+            if(e.count>=7){
+                wire.Add(trimcurve::edge(pl,e));
+                need(wire.IsDone(),"剪裁曲线端点没有连接");
+                continue;
+            }
+            need(e.count==4 || e.count==6 || e.count==3,"草图曲线数据无效");
+            for(NSNumber *x in e)need(isfinite(x.doubleValue)&&abs(x.doubleValue)<1e7,"无效的草图点");
+            auto atPoint=[&](int k){return pl.pt([e[k] doubleValue],[e[k+1] doubleValue]);};
+            if(e.count==3){
+                need(chain.count==1 && [e[2] doubleValue]>1e-6,"无效的草图整圆");
+                return circle(atPoint(0),pl.n,[e[2] doubleValue]);
+            }
+            if(e.count==4){
+                need(atPoint(0).Distance(atPoint(2))>1e-7,"不能构造零长度直线");
+                wire.Add(BRepBuilderAPI_MakeEdge(atPoint(0),atPoint(2)).Edge());
+            }else{
+                GC_MakeArcOfCircle arc(atPoint(0),atPoint(2),atPoint(4));
+                need(arc.IsDone(),"圆弧三点不构成圆");
+                wire.Add(BRepBuilderAPI_MakeEdge(arc.Value()).Edge());
+            }
+            need(wire.IsDone(),"草图线段没有首尾相接");
+        }
+        return wire.Wire();
+    }
     if(rounds.count){
         need(rounds.count>=3 && rounds.count<=512,"无效的圆角轮廓");
         BRepBuilderAPI_MakeWire w;
@@ -291,12 +321,16 @@ static Shape makeShape(NSString *kind,D f){
         return compound(tools);
     }
     NSArray *loops=f[@"contours"];
-    need(loops.count<=100,"单草图最多支持 101 个闭合轮廓");
+    need(loops.count<=(type=="sketch" ? 4096:100),"草图线段或闭合轮廓数超出上限");
     // The first contour can itself be construction geometry. Retain the
     // original sketch frame for the feature's axis and depth in that case.
     vector<Shape> wires,refs;
     NSArray *all=[@[f] arrayByAddingObjectsFromArray:loops?:@[]];
     for(D loop in all){
+            if(type=="sketch" && loop[@"chain"]){
+                refs.push_back(profile(Plane(loop),loop));
+                continue;
+            }
             if([loop[@"construction"] boolValue]){
                 if(type=="sketch")refs.push_back(profile(Plane(loop),loop));
                 continue;
@@ -304,6 +338,7 @@ static Shape makeShape(NSString *kind,D f){
             Plane frame(loop);
             need(frame.n.IsEqual(pl.n,1e-7,1e-7) && abs(V(pl.o,frame.o).Dot(pl.n))<1e-6,"轮廓必须在同一平面上");
             auto next=profile(frame,loop);
+            if(loop[@"chain"])need(next.Closed(),"存在未闭合的草图，请补齐端点或设为构造几何体");
             for(auto &other:wires){
                 BRepExtrema_DistShapeShape gap(other,next);
                 need(gap.IsDone() && gap.Value()>1e-6,"轮廓相交或相切，请分开绘制");
@@ -972,6 +1007,7 @@ static D flow(const Shape&body,D args){
     @autoreleasepool {
         try{
             NSString* action=args[@"action"];
+            if([action isEqual:@"trimCurve"])return trimcurve::query(args);
             if([action isEqual:@"sketch"])return solve::sketch(args);
             if([action isEqual:@"draftPreview"] || [action isEqual:@"directPreview"]){
                 D f=args[@"feature"];

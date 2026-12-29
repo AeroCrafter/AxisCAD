@@ -84,7 +84,15 @@ static D sketch(D f){
     for(D c in f[@"relations"]){
         auto idx=[&](NSString*k)->int{int i=int(val(c,k));need(i>=0&&i<N,"约束指向已删除的控制点");return 2*i;};
         Relation rel{int(val(c,@"type")),idx(@"a"),idx(@"b"),idx(@"c"),idx(@"d"),val(c,@"goal"),val(c,@"aux")};
-        need(rel.type>=0&&rel.type<=15,"未知约束");rels.push_back(rel);
+        need(rel.type>=0&&rel.type<=22,"未知约束");
+        // Select the nearest signed angular branch once, not again at each
+        // Jacobian sample. The residual has unit slope at 0 and 90 degrees.
+        if(rel.type==7 || rel.type==8 || rel.type==16){
+            double u=raw[rel.b]-raw[rel.a],v=raw[rel.b+1]-raw[rel.a+1];
+            double i=raw[rel.d]-raw[rel.c],j=raw[rel.d+1]-raw[rel.c+1];
+            rel.aux=rel.type==8 ? (u*j-v*i<0?-M_PI/2:M_PI/2):(u*i+v*j<0?M_PI:0.);
+        }
+        rels.push_back(rel);
     }
     auto fn=[&](const Vec&x){
         Vec r;
@@ -101,8 +109,7 @@ static D sketch(D f){
             case 4:r.push_back(u-g);break;
             case 5:r.push_back(v-g);break;
             case 6:r.push_back(h-k);break;
-            case 7:r.push_back(cross*10);break;
-            case 8:r.push_back(dot*10);break;
+            case 7:case 8:r.push_back(10*remainder(atan2(cross,dot)-l.aux,2*M_PI));break;
             case 9:r.push_back(10*(dot-cos(g*M_PI/180)));r.push_back(10*(cross-sin(g*M_PI/180)));break;
             case 10:r.push_back(u);r.push_back(v);break; // coincident
             case 11:r.push_back(x[a]-(x[b]+x[c])/2);r.push_back(x[a+1]-(x[b+1]+x[c+1])/2);break;
@@ -110,14 +117,35 @@ static D sketch(D f){
             case 13:r.push_back(x[a+1]+x[b+1]-2*g);r.push_back(u);break;
             case 14:r.push_back(x[a]-g);break;
             case 15:r.push_back(x[a+1]-g);break;
+            case 16: // infinite lines AB and CD are collinear
+                r.push_back(10*remainder(atan2(cross,dot)-l.aux,2*M_PI));
+                r.push_back(((x[c]-x[a])*v-(x[c+1]-x[a+1])*u)/max(1e-12,h));break;
+            case 17: // C lies on AB
+                r.push_back(((x[c]-x[a])*v-(x[c+1]-x[a+1])*u)/max(1e-12,h));break;
+            case 18: // C lies on the circle of center A through B
+                r.push_back(hypot(x[c]-x[a],x[c+1]-x[a+1])-h);break;
+            case 19: // preserve side of tangency while solving
+                r.push_back(((x[c]-x[a])*v-(x[c+1]-x[a+1])*u)/max(1e-12,h)-g*k);break;
+            case 20: // external, or internal with larger circle first
+                r.push_back(hypot(x[c]-x[a],x[c+1]-x[a+1])-h-g*k);break;
+            case 21: // point pair reflected about line CD
+                r.push_back(((x[a]+x[b]-2*x[c])*j-(x[a+1]+x[b+1]-2*x[c+1])*i)/max(1e-12,k));
+                r.push_back((u*i+v*j)/max(1e-12,k));break;
+            case 22: // signed distance from C to line AB
+                r.push_back(((x[c]-x[a])*v-(x[c+1]-x[a+1])*u)/max(1e-12,h)-g);break;
             }
         }
         return r;
     };
     Report s=leastSquares(raw,fn);
     if(s.residual>=1.e-5)throw runtime_error("草图约束不相容，最大残差 "+to_string(s.residual)+"。请修改标注或删除冲突项");
-    for(auto&l:rels)if(l.type==7||l.type==8||l.type==9){
+    for(auto&l:rels)if(l.type==7||l.type==8||l.type==9||l.type==16||l.type==19||l.type==20){
         need(hypot(s.x[l.a]-s.x[l.b],s.x[l.a+1]-s.x[l.b+1])>.0001&&hypot(s.x[l.c]-s.x[l.d],s.x[l.c+1]-s.x[l.d+1])>.0001,"方向约束不能作用于零长线段");
+    }
+    for(auto&l:rels){
+        if(l.type==17||l.type==18||l.type==22)
+            need(hypot(s.x[l.a]-s.x[l.b],s.x[l.a+1]-s.x[l.b+1])>1.e-6,"约束引用的直线或半径不能为零");
+        if(l.type==21)need(hypot(s.x[l.d]-s.x[l.c],s.x[l.d+1]-s.x[l.c+1])>1.e-6,"对称轴长度不能为零");
     }
     NSMutableArray*result=[NSMutableArray array];
     for(int i=0;i<N;i++){

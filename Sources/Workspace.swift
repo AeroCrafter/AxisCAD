@@ -21,11 +21,11 @@ struct AcceptCancel:View {
         HStack(spacing:corner ? 0:5){
             if !s.choosingPlane{
                 Button{s.apply()}label:{
-                    if s.sketching && !s.adjustment.active {DeskGlyph("exitSketch","pencil.and.outline",corner ? 31:19)}
+                    if s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active {DeskGlyph("exitSketch","pencil.and.outline",corner ? 31:19)}
                     else{DeskGlyph("ok","checkmark",corner ? 32:19)}
-                }.help(s.sketching && !s.adjustment.active ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching && !s.adjustment.active ? "退出草图":"确定")
+                }.help(s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active ? "退出草图":"确定")
             }
-            Button{if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{DeskGlyph("cancel","xmark",corner ? 32:19)}.help("取消").accessibilityLabel("取消")
+            Button{if s.trimming{s.finishTrim(cancel:true)}else if s.floatingBar=="relations"{s.escapeCommand()}else if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{DeskGlyph("cancel","xmark",corner ? 32:19)}.help("取消").accessibilityLabel("取消")
         }.buttonStyle(.plain).font(.system(size:corner ? 27:18,weight:.bold)).padding(corner ? 10:2)
     }
 }
@@ -223,7 +223,8 @@ struct Manager:View {
             else if s.manager==2{DisplayManager(s:s)}
             else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
-                if s.adjustment.active{SketchAdjustPanel(s:s)}
+                if s.trimming{TrimPanel(s:s)}
+                else if s.adjustment.active{SketchAdjustPanel(s:s)}
                 else if s.sketching && s.floatingBar=="relations"{SketchRelationsManager(s:s,f:bound)}
                 else if s.quick{
                     HStack{Text("尺寸").bold();Spacer();AcceptCancel(s:s)}.padding(9)

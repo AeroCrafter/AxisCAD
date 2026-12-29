@@ -171,6 +171,12 @@ func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     verifyStartup(dir)
     if ProcessInfo.processInfo.environment["AXIS_AGENT_TEST"]==folder{agentSmoke(s,dir);return}
+    if ProcessInfo.processInfo.environment["AXIS_AUDIT_TEST"]==folder {
+        commandAudit(s,dir:dir,input:findSketchInput);return
+    }
+    if ProcessInfo.processInfo.environment["AXIS_TOOLS_TEST"]==folder {
+        sketchToolsSmoke(s,dir,input:findSketchInput,capture:record);return
+    }
     if ProcessInfo.processInfo.environment["AXIS_SKETCH_TEST"]==folder {
         s.rebuild(Project(),mode:3,fit:true) {
             sketchNavigationSmoke(s,dir,input:findSketchInput,capture:record) {

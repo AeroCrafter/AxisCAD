@@ -29,6 +29,10 @@ extension Feature {
     }
     var usableOutline: Feature? {
         guard kind == "sketch", !skip else { return nil }
+        if hasNetwork{
+            guard let graph=try? unifiedNetwork(),(try? graph.paths(allowOpen:false).count)==1 else{return nil}
+            var single=self;single.adopt(graph);return single
+        }
         var list = construction ? [] : [self]
         list += (contours ?? []).filter { $0.detail?.construction != true }.map { $0.feature(basis) }
         return list.count == 1 ? list[0] : nil
@@ -49,7 +53,7 @@ extension Feature {
             guard let shape = try source(id).usableOutline else {
                 throw StatusError("请选择仅含一个普通闭合轮廓的草图。")
             }
-            var record = try shape.contourRecord()
+            var record = try shape.wireRecords(sketch:false)[0]
             record["kind"] = "sketch"
             return record
         }

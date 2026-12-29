@@ -183,6 +183,7 @@ extension OrbitView {
 
 extension Feature {
     var sheetBounds: CGRect {
+        if let net{return net.bounds}
         let center = sketchOffset
         var dx = (p["w"] ?? 45)/2, dy = (p["h"] ?? 28)/2
         let r = (p["d"] ?? 20)/2
@@ -246,6 +247,7 @@ extension Studio {
         let loops=(sketchBlank ? []:[f])+(f.contours ?? []).map{$0.feature(f.basis)}
         let tolerance=12/sketchCamera.projection.scale
         return loops.contains { loop in
+            if let net=loop.net{return net.nodes.contains(where:{($0-UV(q)).mag<tolerance}) || loop.sketchDistance(q)<tolerance}
             let o=loop.sketchOffset
             return loop.sketchDistance(q)<tolerance || hypot(o.x-q.x,o.y-q.y)<tolerance
         }

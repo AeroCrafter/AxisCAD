@@ -9,6 +9,9 @@ final class Studio:ObservableObject {
     @Published var atStart=true
     @Published var chooser:DocumentDialog?
     @Published var drawingFile:URL?
+    #if AXIS_TEST
+    var auditDestination:URL?
+    #endif
     var afterSheet:(()->Void)?
     let tabID=UUID()
     weak var book:DocumentBook?
@@ -48,6 +51,7 @@ final class Studio:ObservableObject {
     @Published var choosingPlane=false
     @Published var outlines=[Piece]()
     @Published var boxIDs=Set<String>()
+    @Published var curves=CurveEditing()
     @Published var sketchTool=""
     @Published var smartDimension=false
     @Published var sketchBlank=false
@@ -240,6 +244,11 @@ final class Studio:ObservableObject {
         guard !busy else{return}
         if append && (!modeling || hasCommand){notice("请先完成当前操作。");return}
         var files=file.map{[$0]} ?? []
+        #if AXIS_TEST
+        if append,files.isEmpty,let root=ProcessInfo.processInfo.environment["AXIS_AUDIT_TEST"]{
+            files=[URL(fileURLWithPath:root).appendingPathComponent("input.axis")]
+        }
+        #endif
         if files.isEmpty{
             let p=NSOpenPanel();p.allowsMultipleSelection = !forDrawing;p.directoryURL=inFolder
             if forDrawing{p.message="选择要生成工程图的零件或装配体。"}
@@ -342,6 +351,8 @@ final class Studio:ObservableObject {
         rebuild(next)
     }
     func apply(){
+        if trimming{finishTrim(cancel:false);return}
+        if floatingBar=="relations"{curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if adjustment.active{commitAdjustment();return}
         if sketching {finishSketch();return}
         commitDraft()
@@ -368,7 +379,17 @@ final class Studio:ObservableObject {
     }
     func trigger(_ k:String){
         guard modeling,!busy else{return}
+        if trimming {
+            if k=="trim" || k=="extend"{changeTrimMode(k=="trim" ? .power:.extend)}
+            else if k=="sketch"{finishTrim(cancel:false)}
+            else{show("请先确定剪裁，或按 Esc 取消。")}
+            return
+        }
+        if floatingBar=="relations"{curves.clear()}
         showPalette=false;floatingBar="";problem=""
+        if k=="trim" || k=="extend"{beginTrim(k=="extend" ? .extend:.power);return}
+        if k=="construction" && sketching && draft?.net != nil {modifySelectedCurve(delete:false);return}
+        if k=="autoRelations" {curves.automatic.toggle();show(curves.automatic ? "自动几何关系已打开":"自动几何关系已关闭");return}
         if sectionView{endSection()}
         if adjustment.active{if adjustment.command==k{endAdjustment()}else{notice("请先确定或取消当前草图操作。")};return}
         if ["sketchOffset","sketchFillet","construction"].contains(k){startAdjustment(k);return}
@@ -387,15 +408,15 @@ final class Studio:ObservableObject {
         }
         if k=="snap" {snap.toggle();return}
         if k=="instant" {instant3D.toggle();show(instant3D ? "Instant3D 已打开":"Instant3D 已关闭");return}
-        if k=="smart" || k=="relations" || k=="solve" {
+        if k=="smart" || k=="relations" || k=="addRelation" || k=="solve" {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
             manager=1;treeVisible=true;quick=false
             if k=="smart" {sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
-            if k=="relations" {
+            if k=="relations" || k=="addRelation" {
                 smartDimension=false;sketchTool=""
                 if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
-                floatingBar="relations"
+                floatingBar="relations";beginLinks()
                 show("选择轮廓查看几何关系，按 Esc 返回草图属性。")
             }
             if k=="solve" {solveDraft()}

@@ -40,7 +40,7 @@ let toolset:[[Tool]] = [
      Tool("centerRect","中心矩形","rectangle.dashed"),Tool("circle","圆","circle","C"),
      Tool("ellipse","椭圆","oval"),Tool("arc","三点圆弧","circle.bottomhalf.filled","A"),
      Tool("spline","样条曲线","scribble.variable","B"),Tool("slot","直槽口","capsule"),Tool("centerSlot","中心直槽口","capsule.inset.filled"),
-     Tool("polygon","多边形","hexagon"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("sketchFillet","草图圆角","angle"),Tool("construction","构造线","line.diagonal"),Tool("relations","显示/删除几何关系","link"),
+     Tool("polygon","多边形","hexagon"),Tool("trim","剪裁实体","scissors"),Tool("extend","延伸实体","arrow.up.right"),Tool("addRelation","添加几何关系","link.badge.plus"),Tool("autoRelations","自动几何关系","point.3.connected.trianglepath.dotted"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("sketchFillet","草图圆角","angle"),Tool("construction","构造线","line.diagonal"),Tool("relations","显示/删除几何关系","link"),
      Tool("solve","求解草图","checkmark.circle"),Tool("snap","网格捕捉","grid")]]
 func tool(_ k:String)->Tool {toolset.flatMap{$0}.first{$0.id==k} ?? Tool(k,k=="import" ? "导入":"特征","cube")}
 let sections0:[[Double]]=[[0,0,0,62,62,2],[22,3,0,68,58,2],[48,7,0,45,37,2],[76,9,0,19,19,2]]
@@ -52,6 +52,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var draftFaces:[Int]?
     var guides:GuideLinks?
     var sketchID:String?
+    var net:SketchNetwork?
     var planeID:String?
     var contours:[SketchContour]?
     var detail:SketchDetail?
@@ -63,16 +64,27 @@ struct Feature: Codable, Identifiable, Equatable {
         p=params;target=base;if !key.isEmpty{id=key}
     }
     func request(_ file:String)throws->Dict {
-        var out=try contourRecord()
+        var loops=try wireRecords(sketch:kind=="sketch")
+        for loop in contours ?? []{loops += try loop.feature(basis).wireRecords(sketch:kind=="sketch")}
+        guard !loops.isEmpty else{throw StatusError("构造几何体不能生成实体。")}
+        var out=loops.removeFirst()
+        // A guide-only first loop can disappear when making a solid. Retain
+        // the operation parameters on the first actual machining contour.
+        if hasNetwork {
+            var params=p
+            if let first=out["p"] as? Params{for key in profileKeys{params[key]=first[key]}}
+            out["p"]=params
+        }
         out["id"]=id;out["kind"]=kind;out["name"]=name;out["target"]=target
         out["other"]=other;out["skip"]=skip;out["color"]=color
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
         out["file"]=file;out["openings"]=openings ?? []
-        out["contours"]=try (contours ?? []).map{try $0.feature(basis).contourRecord()}
+        out["contours"]=loops
         return out
     }
     var summary:String {
+        if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
         if bodyOperation{return toolSummary}
         if kind=="sketch" && profileIndex==6{return "中心距 "+fmt(p["span"] ?? 20)+"   宽 "+fmt(p["d"] ?? 10)}
         if kind=="sketch" && profileIndex==7{return "\(polygonSides) 边   Ø "+fmt(p["d"] ?? 10)}

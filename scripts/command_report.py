@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Build a local acceptance log from the running app's TSV and an optional local command table."""
+import argparse
+import csv
+import html
+import re
+from pathlib import Path
+
+# IDs describe reference operations. A correspondence is not a claim of parity.
+REFERENCE = dict(
+    sketch=45, smart=38, line=43, rect=79, centerRect=2794, circle=46, ellipse=87, arc=80,
+    spline=47, slot=2864, centerSlot=2865, polygon=305, convert=57, convertAll=57,
+    trim=59, extend=63, sketchFillet=62, sketchOffset=76, construction=102,
+    relations=60, addRelation=71, autoRelations=52, snap=41,
+    pad=8, cut=10, fillet=9, chamfer=11, hole=39, shell=32, draft=40, mirror=83,
+    push=538, linear=18, radial=73, revolve=24, revolveCut=48, sweep=64, sweepCut=65,
+    loft=25, loftCut=82, surface=106, offset=105, helix=94, reference=23, rib=125,
+    thicken=97, section=306, split=397, heal=393, scale=350, dome=137, boolean=407,
+    material=501, measure=92, mass=343, collision=344, drawing=461, flat=138,
+    move=20, insert=13, fix=957, mate=90, explode=135, isolate=2726, bom=88,
+)
+GROUPS = [
+    ("草图", "sketch line rect centerRect circle ellipse arc spline slot centerSlot polygon convert convertAll sketchOffset sketchFillet construction relations solve smart snap autoRelations addRelation trim extend"),
+    ("零件与曲面", "pad cut push hole fillet chamfer shell draft linear radial mirror boolean revolveCut sweepCut loftCut paint scale instant reference curve loft sweep revolve surface offset sphere section helix rib split dome heal thicken intersect"),
+    ("钣金", "sheet strip flat flatDXF"),
+    ("装配", "insert fix duplicate move mate explode isolate collision"),
+    ("评估与外观", "measure mass material flow flow3 dim"),
+    ("出图与交换", "drawing group step assembly iges stl brep bom"),
+]
+CATEGORY = {key: group for group, names in GROUPS for key in names.split()}
+LIMITS = {
+    "group": "只检查保存面板。未在 Windows 上打开或重建输出文件。",
+    "material": "仅检查面板打开，未测每种材料。", "instant": "只检查开关状态。",
+    "smart": "本行检查边线选取和输入框。尺寸写入与撤销另做窗口测试。",
+    "dim": "检查快捷尺寸面板是否指向正确特征。",
+    "flow": "教学示例。未校验流体计算精度。", "flow3": "教学示例。未校验流体计算精度。",
+    "solve": "检查矩形的剩余自由度。其他约束另作数值测试。",
+    "insert": "自动指定文件，未操作系统文件对话框。",
+    "trim": "本行检查剪裁到最近端。其他模式另作几何与窗口测试。",
+}
+EXPORT = {"stl", "iges", "assembly", "step", "brep", "bom", "flatDXF"}
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("results", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--sp5", type=Path, help="Optional local swCommands_e text export")
+    args=parser.parse_args()
+    names={}
+    if args.sp5:
+        body=args.sp5.read_text(encoding="utf-8-sig").split("enum swCommands_e",1)[1].split("}",1)[0]
+        names={int(i):n for n,i in re.findall(r"swCommands_(\w+)\s*=\s*(\d+)",body)}
+    with args.results.open(encoding="utf-8-sig") as f:
+        rows=list(csv.DictReader(f,delimiter="\t"))
+    keys=[r["命令"] for r in rows]
+    if not keys or len(keys)!=len(set(keys)):
+        raise ValueError("Empty or duplicate command records")
+    escape=html.escape
+    passed=sum(r["结果"]=="通过" for r in rows)
+    data=[]
+    headings=[name for name,_ in GROUPS]+["其他"]
+    for r in sorted(rows,key=lambda row:headings.index(CATEGORY.get(row["命令"],"其他"))):
+        key=r["命令"]
+        group=CATEGORY.get(key,"其他")
+        num=REFERENCE.get(key)
+        reference=f'{num} · {names[num]}' if num in names else str(num or "—")
+        note=LIMITS.get(key,"")
+        if key in EXPORT:
+            note="自动指定文件路径。"+("核对导出回读结果。" if key in {"step","assembly"} else "检查输出文件存在和大小。")
+        result=r["结果"]
+        kind="bad" if result!="通过" else "entry" if key in {"group","material","instant","dim","smart"} else "ok"
+        data.append(f'<tr data-group="{group}" class="{kind}"><td>{group}</td><th>{escape(r["名称"])}</th>'
+                    f'<td><span>{escape(result)}</span></td><td>{escape(r["检查内容"])}<small>{escape(note)}</small></td>'
+                    f'<td>{escape(r["反馈"])}</td><td>{escape(reference)}</td></tr>')
+    options="".join(f'<option>{name}</option>' for name in headings if name in {CATEGORY.get(k,"其他") for k in keys})
+    doc="""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AxisCAD · 命令检查</title>
+<style>
+*{box-sizing:border-box}body{font:14px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;color:#202125;max-width:1240px;margin:auto;padding:42px 28px}
+header{font-weight:600;color:#1263ab;letter-spacing:.05em}h1{font-size:32px;line-height:1.25;margin:14px 0}
+p{max-width:870px;color:#50545c;margin:8px 0}nav{display:flex;gap:10px;align-items:center;margin:26px 0 14px;flex-wrap:wrap}
+input,select{font:inherit;color:inherit;border:1px solid #ccd0d5;border-radius:7px;padding:7px 11px;background:white}
+input{flex:1;max-width:355px;min-width:150px}output{margin-left:auto;font-variant-numeric:tabular-nums}
+div{overflow:auto;max-height:69vh}table{border-collapse:separate;border-spacing:0;width:100%;min-width:870px;text-align:left}
+thead{position:sticky;top:0;background:#f3f5f7;z-index:1}
+td,th{padding:11px 12px;vertical-align:top;border-bottom:1px solid #e4e7eb}
+td:nth-child(1),td:last-child,small{color:#666d77;font-size:12px}td:last-child{max-width:201px;overflow-wrap:anywhere}
+small{display:block;margin-top:2px}td:first-child,td:nth-child(3),th{white-space:nowrap}
+span{color:#116a45}.bad span{color:#b33b26}.entry span{color:#88560b}
+tr:hover{background:#f4f9fe}footer{margin-top:24px;color:#666d77}a{color:#1263ab}
+</style><header>AxisCAD　/　macOS</header>
+<h1>命令检查　__PASS__ / __TOTAL__</h1>
+<p>每个命令使用一份新试件。自动测试调用功能区的命令处理程序，部分草图工具通过窗口发送鼠标事件。每行只代表所列操作，黄色结果只验证入口或开关。</p>
+<p>SP5 列来自安装介质的参考命令号。空白映射用“—”表示。Windows 程序未在这台 Mac 上运行，表中未评估与完整 SOLIDWORKS 的功能等价性。</p>
+<nav><select id="group" aria-label="选择分类"><option value="">全部分类</option>__OPTIONS__</select>
+<input id="filter" type="search" placeholder="搜索名称、反馈或 SP5 命令号" aria-label="搜索"><output id="count"></output></nav>
+<div><table><thead><tr><th>分类</th><th>命令</th><th>结果</th><th>检查内容</th><th>实际反馈</th><th>SP5 参考</th></tr></thead>
+<tbody>__ROWS__</tbody></table></div>
+<footer>本页可以离线打开。<a href="https://help.solidworks.com/2025/English/SolidWorks/Sldworks/HIDD_TRIM_CHOICES.htm">剪裁选项</a>　<a href="https://help.solidworks.com/2025/English/Solidworks/sldworks/c_Description_of_Sketch_Relations.htm">草图关系</a></footer>
+<script>
+const select=document.querySelector('select'),search=document.querySelector('input'),rows=[...document.querySelectorAll('tbody tr')];
+function update(){let shown=0;for(const row of rows){row.hidden=!!((select.value&&row.dataset.group!==select.value)||!row.textContent.toLowerCase().includes(search.value.trim().toLowerCase()));if(!row.hidden)shown++}
+document.querySelector('output').textContent=shown+' 项'}
+select.onchange=search.oninput=update;update();
+</script></html>"""
+    args.output.write_text(doc.replace("__PASS__",str(passed)).replace("__TOTAL__",str(len(rows))).replace("__OPTIONS__",options).replace("__ROWS__","\n".join(data)),encoding="utf-8")
+    print(f"{passed}/{len(rows)} cases, {sum(REFERENCE.get(k) in names for k in keys)} reference IDs checked, {len(set(keys)-CATEGORY.keys())} unclassified")
+
+if __name__=="__main__":
+    main()

@@ -34,7 +34,7 @@ final class SketchPointerView:NSView {
         if studio.zoomBox,let camera {
             boxing=true;camera.last=camera.local(e);return
         }
-        let free = studio.sketchTool.isEmpty && !studio.smartDimension && !studio.adjustment.active && !studio.slotSizing
+        let free = !studio.trimming && !studio.pickingLinks && studio.sketchTool.isEmpty && !studio.smartDimension && !studio.adjustment.active && !studio.slotSizing
         let uv=pointOnSheet(e)
         rotating=e.modifierFlags.contains(.option) || (free && uv.map(studio.onSketchGeometry) != true)
         if rotating {
@@ -77,7 +77,7 @@ final class SketchPointerView:NSView {
     }
     override func rightMouseDown(with e:NSEvent){
         let menu=NSMenu()
-        for (id,name) in [("select","选择"),("smart","智能尺寸"),("normal","正视于草图"),("fit","整屏显示全图"),("sketch","退出草图"),("cancel","取消草图")]{
+        for (id,name) in [("select","选择"),("smart","智能尺寸"),("trim","剪裁实体"),("extend","延伸实体"),("addRelation","添加几何关系"),("normal","正视于草图"),("fit","整屏显示全图"),("sketch","退出草图"),("cancel","取消草图")]{
             menu.add(name){[weak self] in self?.menuAction?(id)}
         }
         NSMenu.popUpContextMenu(menu,with:e,for:self)
@@ -94,7 +94,7 @@ struct SketchPointer:NSViewRepresentable{
         view.studio=s
         view.menuAction={command in
             switch command{
-            case "select":if s.adjustment.active || s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
+            case "select":if s.trimming || s.pickingLinks || s.adjustment.active || s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
             case "cancel":s.cancel()
             case "fit":s.goView(5)
             case "normal":s.goView(8)

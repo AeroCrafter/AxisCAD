@@ -21,7 +21,7 @@ extension Feature {
     }
     mutating func useSketch(_ sketch:Feature) {
         for key in profileKeys { p[key]=sketch.p[key] }
-        contours=sketch.contours;detail=sketch.detail
+        contours=sketch.contours;detail=sketch.detail;net=sketch.net
         points=sketch.points
         relations=sketch.relations
         basis=sketch.basis
@@ -154,11 +154,15 @@ extension Studio {
     }
     func chooseTool(_ id:String) {
         guard let mode=sketchTools[id] else{return}
-        floatingBar=""
+        guard !trimming else{show("请先确定或取消剪裁。");return}
+        floatingBar="";curves.clear()
         if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
         if draft==nil {startProfile("sketch",toolID:id);return}
         guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
         guard sketchAnchor==nil && !slotSizing else{notice("请完成当前轮廓，或按 Esc 取消。");return}
+        if !sketchBlank && f.net != nil && (id=="line" || id=="arc"){
+            sketchTool=id;smartDimension=false;show("点选起点。");return
+        }
         if !sketchBlank && sketchTool==id && (3...5).contains(mode){return}
         if !sketchBlank {
             guard checkSketch(),let solved=draft else{return}
@@ -170,7 +174,7 @@ extension Studio {
             f.setPlaneOrigin()
         }
         f.points=[]
-        f.detail=nil;f.relations=nil
+        f.detail=nil;f.relations=nil;f.net=nil
         sketchFreedom=nil
         sketchBlank=true
         f.p["profile"]=Double(mode)
@@ -186,6 +190,8 @@ extension Studio {
         quick=false
         if mode==6{show(id=="slot" ? "单击两个圆心，再指定槽宽。":"单击中心和一端的圆心，再指定槽宽。");return}
         if mode==7{show("指定中心和第一个顶点，在左侧调整边数。");return}
+        if id=="line"{show("点选或拖动绘制直线，按 Esc 结束直线链。");return}
+        if id=="arc"{show("依次点选起点、弧上点和终点。");return}
         show(mode>=3 ? "单击放置点，拖动调整。":"单击起点和终点，或按住左键拖动。")
     }
     func rememberSketch(){
@@ -197,10 +203,15 @@ extension Studio {
         sketchRedo=[]
     }
     func undoSketch(_ redo:Bool) {
+        if trimming && !redo && sketchUndo.count<=curves.trim.history.count{return}
         guard let draft,let item=redo ? sketchRedo.popLast():sketchUndo.popLast() else{return}
         if redo {sketchUndo.append((draft,sketchBlank))} else {sketchRedo.append((draft,sketchBlank))}
         slotSizing=false;adjustment=SketchAdjustment();smartDimension=false;self.draft=item.0
         sketchBlank=item.1
+        if trimming || pickingLinks{
+            curves.preview=try? item.0.unifiedNetwork()
+            curves.trim.limits=[];curves.trim.stroke=[];curves.picks=[]
+        }else{curves.clear()}
         sketchAnchor=nil
         sketchFreedom=nil
         sketchTool=""
@@ -217,6 +228,7 @@ extension Studio {
     }
     func checkSketch()->Bool {
         guard !adjustment.active else{notice("请先确定或取消当前草图操作。");return false}
+        if trimming{show("请先确定或取消剪裁。");return false}
         if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}
         guard var f=draft, !sketchBlank,sketchAnchor==nil,!slotSizing else {notice("请完成草图轮廓。");return false}
         do {
@@ -229,6 +241,10 @@ extension Studio {
         }catch{notice(error.localizedDescription);return false}
     }
     func makeProfileFeature(_ command:String,from sketch:Feature) {
+        if sketch.hasNetwork{
+            do{_=try ([sketch]+(sketch.contours ?? []).map{$0.feature(sketch.basis)}).flatMap{try $0.wireRecords(sketch:false)}}
+            catch{notice(error.localizedDescription);return}
+        }
         let kind=command=="revolveCut" ? "revolve":command
         let target=sketch.target.isEmpty ? (parts.count==1 ? parts[0].id:""):sketch.target
         guard !["cut","revolveCut"].contains(command) || !target.isEmpty else{notice("在要切除的零件平面上绘制草图，或先选择该实体。");return}
@@ -265,6 +281,7 @@ extension Studio {
         }
     }
     func resetCommand() {
+        curves.clear()
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
         if zoomBox{toggleZoomBox()}
         draft=nil
@@ -297,13 +314,15 @@ extension Studio {
         if sectionView{endSection();return}
         if zoomBox{toggleZoomBox();return}
         if pickingMate{clearSelection();show("已取消配合");return}
-        if !floatingBar.isEmpty {floatingBar="";return}
+        if trimming{finishTrim(cancel:true);return}
+        if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
+        if sketching && !curves.picks.isEmpty{curves.picks=[];return}
         if pickingLimit, draft?.p["endFace"] != nil{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
             if sketchAnchor != nil || slotSizing {undoSketch(false)}
             if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
-            smartDimension=false;sketchTool="";sketchAnchor=nil;show("选择草图实体");return
+            curves.clear();smartDimension=false;sketchTool="";sketchAnchor=nil;show("选择草图实体");return
         }
         if hasCommand {cancel()}else{clearSelection();cancel()}
     }
