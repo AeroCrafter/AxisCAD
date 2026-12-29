@@ -158,7 +158,7 @@ extension SketchView {
         let points=s.curves.placing
         if s.drawingCurve,let a=points.first{
             if let hover=s.curves.cursor {
-                let q=s.drawPoint(hover,in:s.draft?.net ?? SketchNetwork(),from:a)
+                let q=s.drawPoint(hover,in:s.drawingNetwork,from:a)
                 var path=Path()
                 if points.count==2,let arc=try? PlanarCurve.arc(a,points[1],q){path=netPath(arc)}
                 else{path.move(to:projection.screen(a.cg));path.addLine(to:projection.screen(q.cg))}

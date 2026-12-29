@@ -16,6 +16,41 @@ private func checkSketchMath()throws{
     near(inner.edges.dropFirst(2).map{inner.curve($0).length}.reduce(0,+),17)
     near(outer.curve(outer.edges[2]).length,13)
     near(mid.curve(mid.edges.first{$0.guide}!).length,13)
+    var split=base
+    try split.constrain(.horizontal,[.edge(2)])
+    let direction=split.links[0].id
+    try split.constrain(.length,[.edge(2)],goal:30)
+    try split.trim(2,at:.zero,choice:TrimChoice(mode:.inside,limits:[0,1]))
+    precondition(split.links.filter{$0.kind == .horizontal}.count==2 && split.links.contains{$0.id==direction})
+    precondition(split.links.filter{$0.kind == .coincident}.count==2 && !split.links.contains{$0.kind == .length})
+    precondition(Set(split.links.map(\.id)).count==split.links.count)
+    let firstBound=split.edges[0],firstKept=split.edges[2]
+    _=try split.solve(extra:[Relation(type:0,a:firstBound.a,goal:-4,aux:-5),
+                             Relation(type:0,a:firstBound.b,goal:-4,aux:5)])
+    near(split.nodes[firstKept.b].x,-4)
+    near(split.nodes[firstKept.a].y,split.nodes[firstKept.b].y)
+    var detached=base
+    try detached.trim(2,at:.zero,choice:TrimChoice(mode:.outside,limits:[0,1]),automatic:false)
+    precondition(detached.links.isEmpty)
+    var drivenArc=SketchNetwork()
+    drivenArc.append(circle(0,0,10));drivenArc.append(bar)
+    try drivenArc.constrain(.radius,[.edge(0)],goal:10)
+    try drivenArc.constrain(.fixed,[.vertex(drivenArc.edges[0].center!)])
+    try drivenArc.constrain(.fixed,[.edge(1)])
+    let radial=drivenArc.links[0].id
+    try drivenArc.trim(0,at:UV(0,10),choice:TrimChoice(mode:.closest))
+    precondition(drivenArc.links.contains{$0.id==radial} && drivenArc.links.filter{$0.kind == .coincident}.count==2)
+    try drivenArc.constrain(.radius,[.edge(0)],goal:12)
+    near(drivenArc.curve(drivenArc.edges[0]).length,12*Double.pi)
+    near(drivenArc.nodes[drivenArc.edges[0].a].y,0);near(drivenArc.nodes[drivenArc.edges[0].b].y,0)
+    var seam=SketchNetwork()
+    seam.append(circle(0,0,10));seam.append(segment(10,0,12,3))
+    precondition(seam.edges[0].a != seam.edges[1].a)
+    seam.attach(seam.edges[1].a,to:[0])
+    try seam.constrain(.fixed,[.edge(0)])
+    _=try seam.solve(extra:[Relation(type:0,a:seam.edges[1].a,goal:8,aux:6)])
+    near(seam.nodes[seam.edges[0].a].x,10)
+    print("PASS retain split directions, drag boundary, resize trimmed arc, avoid circle seam and disable automatic links")
     var corner=SketchNetwork()
     corner.append(segment(-10,0,5,0));corner.append(segment(0,3,0,8))
     try corner.trim(1,at:UV(0,7),choice:TrimChoice(mode:.corner,limits:[0],first:UV(-4,0)))
@@ -153,6 +188,7 @@ func sketchToolsSmoke(_ s:Studio,_ dir:URL,input:@escaping(NSView)->SketchPointe
             case 4:
                 click(-20,0);click(0,20);click(20,0)
                 precondition(s.draft?.net?.edges.count==2)
+                precondition(s.draft!.net!.links.filter{$0.kind == .coincident}.count==2)
                 s.trigger("trim")
             case 5:
                 capture(dir,"trim-before")
@@ -164,6 +200,7 @@ func sketchToolsSmoke(_ s:Studio,_ dir:URL,input:@escaping(NSView)->SketchPointe
                 event(.leftMouseDown,UV(-25,7));event(.leftMouseDragged,UV(-25,-6))
                 event(.leftMouseDragged,UV(25,-6));event(.leftMouseUp,UV(25,7))
                 precondition(s.draft?.net?.edges.count==2 && s.draft != saved)
+                precondition(s.draft!.net!.links.map(\.kind)==[.horizontal])
                 let trimmed=s.draft
                 s.historyStep(false);precondition(s.draft==saved)
                 s.historyStep(true);precondition(s.draft==trimmed)
@@ -252,7 +289,30 @@ func sketchToolsSmoke(_ s:Studio,_ dir:URL,input:@escaping(NSView)->SketchPointe
                 precondition(abs(changed.curve(changed.edges[0]).length-34)<1e-5)
                 s.historyStep(false)
                 precondition(abs(s.draft!.net!.curve(s.draft!.net!.edges[0]).length-30)<1e-5)
-                print("PASS dimension field submission and undo")
+                precondition(s.draft!.net!.links.contains{$0.kind == .coincident})
+                if s.smartDimension{s.escapeCommand()}
+                line(UV(10,7),UV(14,7))
+                let moved=s.draft!.net!
+                precondition(abs(moved.curve(moved.edges[0]).length-34)<1e-5)
+                s.historyStep(false)
+                precondition(abs(s.draft!.net!.curve(s.draft!.net!.edges[0]).length-30)<1e-5)
+                print("PASS dimension field submission, drag connected boundary and undo")
+                let project=Project(features:[s.draft!])
+                try! project.archiveData().write(to:dir.appendingPathComponent("延伸与边界联动.axis"))
+                s.cancel();s.newDocument(false)
+            case 20:
+                s.choosePlane(.top);s.trigger("circle")
+            case 21:
+                click(0,0);click(10,0);s.trigger("line")
+                line(UV(10,0),UV(24,0));s.escapeCommand()
+                guard let g=s.draft?.net,let circle=g.edges.first else{preconditionFailure("Missing linked circle")}
+                precondition(g.edges.count==2 && circle.circle && g.links.contains{$0.kind == .coincident})
+                s.applyLink(.radius,to:[.edge(0)],value:14)
+                let solved=s.draft!.net!
+                precondition(abs(solved.curve(circle).radius-14)<1e-5)
+                precondition(solved.curve(circle).distance(solved.nodes[solved.edges[1].a])<1e-5)
+                s.historyStep(false);precondition(s.draft!.net==g)
+                print("PASS circle followed by line, snapped endpoint tracks driven radius, undo")
                 print("TOOLS PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:preconditionFailure()
             }

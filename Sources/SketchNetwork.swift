@@ -126,8 +126,24 @@ struct SketchNetwork:Equatable,Codable {
         PlanarCurve(a:nodes[e.a],b:nodes[e.b],center:e.center.map{nodes[$0]},clockwise:e.clockwise,source:e.source)
     }
     mutating func node(_ p:UV,join:Bool=true)->Int{
-        if join,let i=nodes.firstIndex(where:{($0-p).mag<1e-7}){return i}
+        if join,let i=nodes.indices.first(where:{i in
+            (nodes[i]-p).mag<1e-7 && !edges.contains(where:{$0.circle && $0.a==i})
+        }){return i}
         nodes.append(p);return nodes.count-1
+    }
+    // A point on a segment needs an equation to follow later edits. Shared
+    // endpoints already move together and must not receive redundant rules.
+    mutating func attach(_ vertex:Int,to candidates:[Int]){
+        for i in candidates {
+            let edge=edges[i]
+            guard edge.source==nil,!edge.indices.contains(vertex) else{continue}
+            let shape=curve(edge),p=nodes[vertex]
+            guard shape.distance(p)<1e-7 else{continue}
+            let picks:[SketchPick]=[.vertex(vertex),.edge(i)]
+            if !links.contains(where:{$0.kind == .coincident && Set($0.picks)==Set(picks)}){
+                links.append(SketchLink(kind:.coincident,picks:picks))
+            }
+        }
     }
     mutating func append(_ c:PlanarCurve,guide:Bool=false) {
         let a=node(c.a,join:!c.isCircle), b=c.isCircle ? a:node(c.b)

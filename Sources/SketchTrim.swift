@@ -92,19 +92,33 @@ extension SketchNetwork {
 
     /// Unaffected edge IDs are stable until this remap. Drop only constraints
     /// that reference removed geometry, and discard orphaned solver variables.
-    private mutating func replace(_ edits:[Int:[Fragment]])throws{
+    private mutating func replace(_ edits:[Int:[Fragment]],automatic:Bool=false)throws{
         var next=self
         next.edges=[]
-        var map=[Int:Int]()
+        var map=[Int:Int](),piecesByEdge=[Int:[Int]]()
+        var cutNodes=Set<Int>()
+        let seams=Set(edges.filter(\.circle).map(\.a))
         for i in edges.indices{
             guard let pieces=edits[i] else{
                 map[i]=next.edges.count;next.edges.append(edges[i]);continue
             }
             let source=edges[i]
+            func endpoint(_ p:UV)->Int{
+                // Preserve the original index even if another contour lies on it.
+                if !source.circle{
+                    if (nodes[source.a]-p).mag<1e-7{return source.a}
+                    if (nodes[source.b]-p).mag<1e-7{return source.b}
+                }
+                let id=next.nodes.indices.first{!seams.contains($0) && (next.nodes[$0]-p).mag<1e-7}
+                let index=id ?? next.node(p,join:false)
+                cutNodes.insert(index)
+                return index
+            }
             for part in pieces where part.shape.length>1e-6 {
                 let c=part.shape
-                let a=next.node(c.a),b=c.isCircle ? a:next.node(c.b)
+                let a=c.isCircle ? source.a:endpoint(c.a),b=c.isCircle ? a:endpoint(c.b)
                 if a==b && !c.isCircle{continue}
+                if part.guide == source.guide{piecesByEdge[i,default:[]].append(next.edges.count)}
                 next.edges.append(SketchEdge(a:a,b:b,center:source.center,clockwise:c.clockwise,guide:part.guide,source:c.source))
             }
         }
@@ -113,7 +127,45 @@ extension SketchNetwork {
         next.nodes=used.map{next.nodes[$0]}
         next.edges=next.edges.map{$0.reindexed{ids[$0]!}}
         next.pointRules=pointRules?.compactMap{$0.remapped{ids[$0]}}
-        next.links=links.compactMap{$0.mapped(nodes:{ids[$0]},edges:{map[$0]})}
+        // Splitting changes endpoint-dependent dimensions. Direction,
+        // circle and support-line constraints still apply to surviving spans.
+        next.links=[]
+        for link in links{
+            let affected=link.picks.compactMap{pick->Int? in
+                guard case .edge(let i)=pick,edits[i] != nil else{return nil}
+                return i
+            }
+            if !affected.isEmpty{
+                if [.fixed,.length,.midpoint].contains(link.kind){continue}
+                if link.kind == .equal && affected.contains(where:{edges[$0].center==nil}){continue}
+            }
+            let n=affected.compactMap{piecesByEdge[$0]?.count}.max() ?? 1
+            for part in 0..<n{
+                guard var new=link.mapped(nodes:{ids[$0]},edges:{i in
+                    if let pieces=piecesByEdge[i]{return pieces[min(part,pieces.count-1)]}
+                    return map[i]
+                }) else{continue}
+                if new.kind == .coincident{
+                    let (points,lines,arcs)=next.unpack(new.picks)
+                    if let v=points.first,(lines+arcs).contains(where:{$0.indices.contains(v)}){continue}
+                    if let v=points.first,let e=(lines+arcs).first,n>1,
+                       !next.curve(e).contains(next.nodes[v]){continue}
+                }
+                if part>0{
+                    if new.kind == .radius,let i=affected.first,let first=piecesByEdge[i]?.first{
+                        new=SketchLink(kind:.equal,picks:[.edge(first)]+new.picks)
+                    }else if new.kind.dimensional || [.intersection,.symmetric].contains(new.kind){continue}
+                    new.id=UUID()
+                }
+                next.links.append(new)
+            }
+        }
+        if automatic{
+            let unchanged=map.values.sorted()
+            for id in cutNodes.sorted(){
+                if let vertex=ids[id]{next.attach(vertex,to:unchanged)}
+            }
+        }
         _=try next.solve()
         self=next
     }
@@ -122,7 +174,7 @@ extension SketchNetwork {
         guard edges.indices.contains(i) else{throw StatusError("请选择曲线。")}
         try replace([i:[]])
     }
-    mutating func trim(_ i:Int,at pick:UV,choice:TrimChoice)throws{
+    mutating func trim(_ i:Int,at pick:UV,choice:TrimChoice,automatic:Bool=true)throws{
         guard edges.indices.contains(i),choice.limits.allSatisfy(edges.indices.contains),!choice.limits.contains(i) else{
             throw StatusError("请选择边界以外的目标曲线。")
         }
@@ -162,10 +214,10 @@ extension SketchNetwork {
                 return Fragment(shape:c.piece(lo,hi),guide:remove || edges[i].guide)
             }
         }
-        try replace(edits)
+        try replace(edits,automatic:automatic)
     }
 
-    mutating func powerTrim(_ points:[UV],choice:TrimChoice)throws->Int{
+    mutating func powerTrim(_ points:[UV],choice:TrimChoice,automatic:Bool=true)throws->Int{
         guard points.count>=2 else{return 0}
         var hits=[UV]()
         for (a,b) in zip(points,points.dropFirst()) where (a-b).mag>1e-8 {
@@ -181,7 +233,7 @@ extension SketchNetwork {
         var n=0
         for p in hits{
             if let i=nearestEdge(p,skipGuides:choice.ignoreGuides),curve(edges[i]).distance(p)<1e-6{
-                try trim(i,at:p,choice:choice);n+=1
+                try trim(i,at:p,choice:choice,automatic:automatic);n+=1
             }
         }
         return n

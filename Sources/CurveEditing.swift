@@ -81,22 +81,22 @@ extension Studio {
                    !g.curve(g.edges[i]).contains(point),
                    g.curve(g.edges[i]).extensionDistanceForDrag(point,from:first) {
                     choice.mode = .extend
-                    try g.trim(i,at:first,choice:choice)
+                    try g.trim(i,at:first,choice:choice,automatic:curves.automatic)
                 }else{
-                    let count=try g.powerTrim(choice.stroke,choice:choice)
+                    let count=try g.powerTrim(choice.stroke,choice:choice,automatic:curves.automatic)
                     guard count>0 else{show("轨迹没有穿过可剪裁的曲线。");return}
                 }
             }else{
                 let need=mode == .corner ? 1:mode == .inside || mode == .outside ? 2:0
                 let boundary=choice.limits.count<need
-                guard let i=g.nearestEdge(point,ignoring:Set(choice.limits),skipGuides:!boundary && choice.ignoreGuides),
+                guard let i=g.nearestEdge(point,ignoring:Set(choice.limits),skipGuides:(!boundary || mode == .corner) && choice.ignoreGuides),
                       g.curve(g.edges[i]).distance(point)*curveScale<14 else{show("请点选曲线。");return}
                 if boundary {
                     curves.trim.limits.append(i);curves.trim.first=point
                     show(mode == .corner ? "点选第二条曲线要保留的一侧。":choice.limits.isEmpty ? "选择第二条边界。":"选择要剪裁的目标曲线。")
                     return
                 }
-                try g.trim(i,at:point,choice:choice)
+                try g.trim(i,at:point,choice:choice,automatic:curves.automatic)
                 if need==2 {
                     let shift=g.edges.count-prior.edges.count
                     curves.trim.limits=choice.limits.map{$0>i ? $0+shift:$0}
@@ -104,8 +104,9 @@ extension Studio {
             }
             guard g != prior else{show("所选部分已经到达边界。");return}
             setNetwork(g)
-            let lost=prior.relationCount-g.relationCount
-            show(lost>0 ? "已解除 \(lost) 项引用被剪线段的关系。可撤销。":"剩余 \(g.edges.count) 条曲线 · 可继续剪裁或按 Enter 确定。")
+            let retained=Set(g.links.map(\.id))
+            let lost=prior.links.filter{!retained.contains($0.id)}.count+(prior.pointRules?.count ?? 0)-(g.pointRules?.count ?? 0)
+            show(lost>0 ? "已合并端点或解除失效关系，共 \(lost) 项。可撤销。":"剩余 \(g.edges.count) 条曲线 · 可继续剪裁或按 Enter 确定。")
         }catch{notice(error.localizedDescription)}
     }
 
@@ -162,15 +163,29 @@ extension Studio {
         }catch{notice(error.localizedDescription)}
     }
 
+    // Show the same snap targets as the commit path, including older
+    // parametric contours. Convert those contours only on actual contact.
+    var drawingNetwork:SketchNetwork{
+        let current=draft?.net ?? SketchNetwork()
+        guard curves.automatic,var all=draft,all.contours?.isEmpty==false else{return current}
+        all.net=current
+        return (try? all.unifiedNetwork()) ?? current
+    }
     func drawPoint(_ p:UV,in g:SketchNetwork,from start:UV?=nil)->UV{
         let grid=snap ? 1.0:0.01
         var q=UV((p.x/grid).rounded(),(p.y/grid).rounded())*grid
         guard curves.automatic else{return q}
-        if let near=g.nodes.min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
+        let vertices=Set(g.edges.flatMap{$0.circle ? [$0.center!]:$0.indices})
+        if let near=vertices.sorted().map({g.nodes[$0]}).min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
         if p.mag*curveScale<7{return .zero}
         if let start,sketchTool=="line"{
             if abs(q.x-start.x)*curveScale<5{q.x=start.x}
             if abs(q.y-start.y)*curveScale<5{q.y=start.y}
+        }
+        if drawingCurve,let i=g.nearestEdge(q),g.edges[i].source==nil{
+            let curve=g.curve(g.edges[i])
+            let hit=curve.nearest(q)
+            if (p-hit).mag*curveScale<6{return hit}
         }
         return q
     }
@@ -179,10 +194,17 @@ extension Studio {
         var g=f.net ?? SketchNetwork()
         let dragged=(last-first).mag*curveScale>3
         if !end{curves.cursor=last;return}
-        if curves.placing.isEmpty && dragged && sketchTool=="line"{curves.placing=[drawPoint(first,in:g)]}
-        let q=drawPoint(last,in:g,from:curves.placing.last)
+        let targets=drawingNetwork
+        if curves.placing.isEmpty && dragged && sketchTool=="line"{curves.placing=[drawPoint(first,in:targets)]}
+        let q=drawPoint(last,in:targets,from:curves.placing.last)
         if curves.placing.isEmpty{curves.placing=[q];show("指定下一点。");return}
         guard let a=curves.placing.first,(q-curves.placing.last!).mag>1e-6 else{show("请指定不同的点。");return}
+        if targets.edges.dropFirst(g.edges.count).contains(where:{edge in
+            let c=targets.curve(edge)
+            return c.distance(a)<1e-7 || c.distance(q)<1e-7 || c.center==a || c.center==q
+        }){
+            g=targets;f.contours=nil
+        }
         do{
             if sketchTool=="arc"{
                 if curves.placing.count==1{curves.placing.append(q);show("指定圆弧终点。");return}
@@ -194,6 +216,11 @@ extension Studio {
                     let link=try g.link(kind,[.edge(g.edges.count-1)])
                     g.links.append(link)
                 }
+            }
+            if curves.automatic,let last=g.edges.last{
+                let previous=Array(g.edges.indices.dropLast())
+                g.attach(last.a,to:previous)
+                g.attach(last.b,to:previous)
             }
             let freedom=try g.solve()
             rememberSketch()
