@@ -39,6 +39,57 @@ def strings(data, start=0, end=None):
         at = data.find(_STRING, at + 3, end)
 
 
+
+def saved_lights(data):
+    """Read the standard light list at the head of a saved DisplayLists block."""
+    ambient = b"moAmbientLight_c"
+    directional = b"moDirectionLight_c"
+    stop = min(len(data), 2 * 1024**2)
+    start = data.find(ambient, 0, stop)
+    first = data.find(directional, 0, stop)
+    if not (0 <= start < first):
+        return []
+
+    def lamp(at, is_directional):
+        if at+44 > stop:
+            raise ValueError
+        ambient_power, diffuse, _, rgb, _, _, _, enabled = struct.unpack_from("<3d5I", data, at)
+        power = diffuse if is_directional else ambient_power
+        if not 0 <= power <= 1 or rgb > 0xffffff or enabled not in (0, 1):
+            raise ValueError
+        pos = at + 44
+        for _ in range(2):
+            if not data.startswith(_STRING, pos) or pos+4 > stop or data[pos+3] == 255:
+                raise ValueError
+            pos += 4 + 2*data[pos+3]
+        # Fixed lighting flags and object ID follow the two localized names.
+        pos += 40
+        direction = None
+        if is_directional:
+            direction = struct.unpack_from("<3d", data, pos)
+            if not 1e-12 < sum(x*x for x in direction) < 1e12:
+                raise ValueError
+            pos += 32
+        if enabled and power:
+            lights.append(dict(intensity=power, color=rgb, direction=direction))
+        return pos
+
+    lights = []
+    try:
+        lamp(start + len(ambient), False)
+        pos = lamp(first + len(directional), True)
+        # Repeated CArchive class tags replace the full class name.
+        tag = data[pos:pos+2]
+        if len(tag)==2 and tag[1]==0x80:
+            for _ in range(7):
+                if data[pos:pos+2] != tag:
+                    break
+                pos = lamp(pos+2, True)
+    except (ValueError, struct.error):
+        return []
+    return lights
+
+
 class Paint(NamedTuple):
     rgb: str
     specular: float = 0.5

@@ -9,7 +9,7 @@ import unittest
 RES = Path(__file__).resolve().parents[1] / "Resources"
 sys.path.insert(0, str(RES))
 from AssemblyReader import DisplayLists, view_basis
-from SWAppearance import Textures, pack_display, read_paint, strings
+from SWAppearance import Textures, pack_display, read_paint, saved_lights, strings
 from sldprt.savedmesh import DESCRIPTORS
 
 
@@ -97,6 +97,22 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(len(self.maps.missing), 5)
         self.assertFalse(list(self.output.iterdir()))
         self.assertEqual(self.maps.get("private.dds"), self.maps.get("PRIVATE.DDS"))
+
+    def test_saved_view_lights(self):
+        def record(ambient, diffuse, enabled=1):
+            return (struct.pack("<3d5I", ambient, diffuse, .5, 0xffffff, 0, 0, 0, enabled)
+                    + string("光源") + string("A") + bytes(40))
+
+        direction = struct.pack("<3d", -3, 8, 5) + bytes(8)
+        data = (b"moAmbientLight_c" + record(.15, 0)
+                + b"moDirectionLight_c" + record(0, .84) + direction
+                + b"\x30\x80" + record(0, .23, 0) + direction
+                + b"\x30\x80" + record(0, .28) + direction)
+        lights = saved_lights(data)
+        self.assertEqual([x["intensity"] for x in lights], [.15, .84, .28])
+        self.assertEqual(lights[1]["direction"], (-3, 8, 5))
+        self.assertEqual(saved_lights(data[:-20]), [])
+        self.assertEqual(saved_lights(b""), [])
 
     def test_orientation_and_component_name_with_extension(self):
         class Block:

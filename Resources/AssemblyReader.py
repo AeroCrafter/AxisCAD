@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 ARCHIVE = Path(__file__).with_name("StepRelayNative.pyz")
 sys.path.insert(0, str(ARCHIVE.parent))
 sys.path.insert(0, str(ARCHIVE))
-from SWAppearance import Textures, pack_display, strings
+from SWAppearance import Textures, pack_display, saved_lights, strings
 from sldprt.assembly import IDENTITY, AssemblyError, compose, rigid_transform
 from sldprt.blocks import find_block, read_blocks
 from sldprt.readers import load_mesh, UnsupportedFormat
@@ -126,6 +126,9 @@ def inspect(source, output, library):
             packed, details = saved
             info["items"][0].update(details, sha256=relay["sha"](packed))
             info.update(missingTextures=textures.missing, viewBasis=view_basis(blocks))
+            display = find_block(blocks, "Contents/DisplayLists")
+            if display:
+                info["lights"] = saved_lights(display.inflate())
             (output / "0.mesh").write_bytes(packed)
             result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
         return
@@ -265,6 +268,8 @@ def inspect(source, output, library):
                 skipped(name or label)
 
     place(active.get("swModelRef"), IDENTITY, "", False, set())
+    if display.data:
+        info["lights"] = saved_lights(display.data)
     if not items and not image:
         raise ValueError("装配体没有可读的缓存，请指定引用零件目录。")
     if relay["sha"](source.read_bytes()) != info["sourceSHA256"]:

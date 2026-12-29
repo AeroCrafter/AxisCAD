@@ -3,6 +3,34 @@ import SceneKit
 import ImageIO
 import simd
 
+/// SOLIDWORKS standard view lights are defined relative to the viewer.
+struct SWSavedLight: Decodable {
+  let intensity: CGFloat
+  let color: UInt32
+  let direction: [Float]?
+
+  static let fallback = [
+    Self(intensity: 0.28, color: 0xffffff, direction: nil),
+    Self(intensity: 0.92, color: 0xffffff, direction: [3,5,6]),
+    Self(intensity: 0.48, color: 0xffffff, direction: [-4,2,-2])
+  ]
+
+  func attach(to parent: SCNNode) {
+    let node = SCNNode()
+    let light = SCNLight()
+    node.light = light
+    light.type = direction == nil ? .ambient : .directional
+    light.intensity = intensity * 1000
+    light.color = NSColor(srgbRed: CGFloat(color & 255)/255, green: CGFloat((color >> 8) & 255)/255,
+                          blue: CGFloat((color >> 16) & 255)/255, alpha: 1)
+    if let v = direction, v.count == 3 {
+      node.simdPosition = SIMD3(v[0],v[1],v[2])
+      node.look(at: SCNVector3Zero)
+    }
+    parent.addChildNode(node)
+  }
+}
+
 /// Saved face strips in part-local coordinates. Each group has a single appearance.
 struct SWStripGroup: Decodable {
   let vertices, strips: Int
@@ -57,7 +85,9 @@ final class SWTextures {
     property.wrapS = .repeat
     property.wrapT = .repeat
     property.mipFilter = .linear
-    property.maxAnisotropy = 8
+    property.minificationFilter = .linear
+    property.magnificationFilter = .linear
+    property.maxAnisotropy = 16
   }
 
   func material(_ group: SWStripGroup) -> SCNMaterial {
@@ -78,6 +108,7 @@ final class SWTextures {
     }
     apply(group.texture, to: m.diffuse)
     apply(group.normal, to: m.normal)
+    if group.normal != nil { m.normal.intensity = 0.75 }
     return m
   }
 }
@@ -114,6 +145,11 @@ extension SWDisplay {
         let tile = group.tile ?? []
         let scale = tile.count == 2 && tile[0] > 0 && tile[1] > 0
           ? SIMD2<Float>(tile[0],tile[1]) : SIMD2<Float>(repeating: 10)
+        // Keep one projection per strip. A dominant axis chosen per
+        // vertex can stretch normal maps across a curved face.
+        var stripEnd = 0
+        var stripIndex = 0
+        var axis = SIMD3<Float>(0,0,1)
         for k in 0..<n {
           let p = cursor+3*k, t = normals+3*k
           let v = SIMD3(raw[p], raw[p+1], raw[p+2])*1000
@@ -128,13 +164,22 @@ extension SWDisplay {
             } else {
               // Procedural bump maps may have only a physical tile size.
               // Project in part space so repeated or rotated parts stay aligned.
-              let a = abs(normal)
+              if k == stripEnd {
+                guard stripIndex < group.strips else { throw invalid }
+                let length = Int(raw[lengths+stripIndex].bitPattern)
+                guard length >= 3, length <= n-k else { throw invalid }
+                stripEnd += length
+                stripIndex += 1
+                let mid = t + 3*(length/2)
+                axis = SIMD3(raw[mid],raw[mid+1],raw[mid+2])
+              }
+              let a = abs(axis)
               if a.x >= a.y && a.x >= a.z {
-                st = SIMD2(normal.x < 0 ? v.z : -v.z, v.y) / scale
+                st = SIMD2(axis.x < 0 ? v.z : -v.z, v.y) / scale
               } else if a.y >= a.z {
-                st = SIMD2(v.x, normal.y < 0 ? v.z : -v.z) / scale
+                st = SIMD2(v.x, axis.y < 0 ? v.z : -v.z) / scale
               } else {
-                st = SIMD2(normal.z < 0 ? -v.x : v.x, v.y) / scale
+                st = SIMD2(axis.z < 0 ? -v.x : v.x, v.y) / scale
               }
             }
             guard st.x.isFinite, st.y.isFinite else { throw invalid }

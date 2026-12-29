@@ -27,6 +27,7 @@ struct NativeSWFile: Decodable {
   let unplaced, suppressed: Int
   var missingTextures: [String]? = nil
   var viewBasis: [Float]? = nil
+  var lights: [SWSavedLight]? = nil
   var visible: Int { items.filter { !$0.hidden }.count }
   var faces: Int { items.filter { !$0.hidden }.reduce(0) { $0 + $1.triangles } }
 }
@@ -239,17 +240,10 @@ final class SWDisplay {
     camera.camera?.usesOrthographicProjection = true
     frameVisible()
     scene.rootNode.addChildNode(camera)
-    for (type, power, position) in [
-      (SCNLight.LightType.ambient, 280.0, SCNVector3Zero),
-      (.directional, 920, SCNVector3(3, 5, 6)), (.directional, 480, SCNVector3(-4, 2, -2)),
-    ] {
-      let light = SCNNode()
-      light.light = SCNLight()
-      light.light?.type = type
-      light.light?.intensity = power
-      light.position = position
-      if type != .ambient { light.look(at: SCNVector3Zero) }
-      scene.rootNode.addChildNode(light)
+    if let lights = file.lights, lights.contains(where: { $0.direction != nil }) {
+      for lamp in lights { lamp.attach(to: camera) }
+    } else {
+      for lamp in SWSavedLight.fallback { lamp.attach(to: scene.rootNode) }
     }
   }
 }
