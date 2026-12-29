@@ -7,6 +7,8 @@ struct ViewCommands:View {
         ForEach(Studio.directions.indices,id:\.self){i in
             Button(Studio.viewNames[i]+"    Ctrl+"+String(i+1)){s.goView(Studio.directions[i])}
         }
+        Button("视图选择器    Ctrl+空格"){s.toggleViewSelector(palette:false)}
+        Button("方向    空格"){s.toggleViewSelector(palette:true)}
         Button("整屏显示全图    F"){s.goView(5)}
         Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
         if s.sketching {Toggle("草图网格",isOn:$s.grid)}

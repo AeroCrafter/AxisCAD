@@ -95,6 +95,7 @@ final class Studio:ObservableObject {
     @Published var fitRequest=0
     @Published var orientation=0
     @Published var viewID=0
+    var aboutWindow: LaunchWindow?
     weak var ownerWindow:NSWindow?
     weak var orbit:OrbitView?
     var repeatCommand:String?

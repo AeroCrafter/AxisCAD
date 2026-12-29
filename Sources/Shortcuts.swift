@@ -30,6 +30,7 @@ extension Studio {
         return simd_length(n)>0.0001 ? simd_normalize(n):nil
     }
     func goView(_ id:Int) {
+        orbit?.selector?.finish(nil)
         if id==8 && planeNormal==nil {notice("请先选择一个平面，再按 Ctrl + 8。");return}
         orient(id)
     }
@@ -121,6 +122,15 @@ extension Studio {
             if flags == .control && key=="s",drawingFile != nil {saveDrawing();return true}
             if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
+        }
+        if let panel=orbit?.selector {
+            if code==53 || code==49 {if !e.isARepeat{panel.finish(nil)};return true}
+            if code==36 || code==76 {panel.finish(panel.highlighted);return true}
+            if ![55,56,58,59,60,61,62].contains(code){panel.finish(nil)}
+        }
+        if code==49 && (flags.isEmpty || flags == .control) {
+            if !e.isARepeat{toggleViewSelector(palette:flags.isEmpty)}
+            return true
         }
         if (flags == .control || flags == .command),let i=Self.numberCodes.firstIndex(of:code){
             if !e.isARepeat{goView(Self.directions[i])};return true

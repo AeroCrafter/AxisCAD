@@ -50,12 +50,14 @@ struct Workspace:View{
     }
 }
 final class AppDelegate:NSObject,NSApplicationDelegate{
+    var launchWindow: LaunchWindow?
     weak var book:DocumentBook?
     var monitor:Any?
     var pending=[URL]()
     func bind(_ book:DocumentBook){
         if self.book != nil{return}
         self.book=book
+        defer { finishLaunchingPanel() }
         let studio=book.current
         monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] e in
             guard let book=self?.book,let w=NSApp.keyWindow,w===(book.current.ownerWindow ?? NSApp.mainWindow),
@@ -86,7 +88,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         #endif
         studio.show("选择文档类型，或打开已有文件")
         DispatchQueue.main.async {
-            if studio.atStart && !studio.busy {studio.chooseDocument()}
+            studio.openStartupPage()
         }
     }
     func application(_ application:NSApplication,open urls:[URL]){

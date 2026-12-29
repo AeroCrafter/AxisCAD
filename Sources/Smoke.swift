@@ -1,5 +1,6 @@
 #if AXIS_TEST
 import AppKit
+import simd
 private func findView(_ v:NSView)->OrbitView? {
     if let n=v as? OrbitView{return n}
     for c in v.subviews{if let n=findView(c){return n}}
@@ -168,6 +169,7 @@ private func agentSmoke(_ s:Studio,_ dir:URL) {
 
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
+    verifyStartup(dir)
     if ProcessInfo.processInfo.environment["AXIS_AGENT_TEST"]==folder{agentSmoke(s,dir);return}
     if ProcessInfo.processInfo.environment["AXIS_SKETCH_TEST"]==folder {
         s.rebuild(Project(),mode:3,fit:true) {
@@ -956,6 +958,41 @@ func smoke(_ s:Studio,folder:String){
                 precondition(abs(volume-expected)<1e-4)
                 record(dir,"dome")
                 print("PASS direct features, rib editing, split bodies, dome analytic volume and archive")
+                s.dirty=false;s.openSample(14)
+            case 108:
+                s.drawEdges=true;s.sceneStyle=0
+                precondition(ViewDirection.all.count==26)
+                let box=CGRect(x:0,y:0,width:608,height:553)
+                let front=SelectorFace.build(box,rear:false)
+                let rear=SelectorFace.build(box,rear:true)
+                precondition(Set((front+rear).map(\.direction))==Set(ViewDirection.all))
+                precondition((front+rear).allSatisfy{$0.outline.contains($0.center)})
+                if let theme=DirectionTheme.normal,let reverse=DirectionTheme.rear {
+                    precondition(Set(theme.keys.values).union(reverse.keys.values)==Set(ViewDirection.all))
+                    precondition(theme.direction(at:CGPoint(x:186,y:237),in:box)==ViewDirection(0,-1,0))
+                }
+                s.toggleViewSelector(palette:true)
+                s.orbit?.selector?.hover(ViewDirection(0,-1,0))
+            case 109:
+                let stage=s.orbit!
+                guard let panel=stage.selector else{preconditionFailure("View selector missing")}
+                record(dir,"orientation")
+                panel.updateRear(true,at:CGPoint(x:panel.cube.midX,y:panel.cube.midY))
+                panel.hover(ViewDirection(-1,1,-1))
+            case 110:
+                let stage=s.orbit!
+                record(dir,"orientation-rear")
+                stage.selector?.finish(ViewDirection(1,0,0))
+                precondition(simd_length(stage.cameraAxes.columns.2-SIMD3<Double>(1,0,0))<1e-8)
+                stage.tumble(0.27,0.12)
+                let old=stage.cameraAxes
+                let span=stage.cameraNode.camera!.orthographicScale
+                s.toggleViewSelector(palette:false)
+                stage.selector?.finish(nil)
+                precondition(stage.selector==nil && stage.cameraNode.camera!.orthographicScale==span)
+                precondition(simd_length(stage.cameraAxes.columns.2-old.columns.2)<1e-8)
+                print("PASS 26 view directions, front and rear previews, click alignment and exact cancellation")
+                if ProcessInfo.processInfo.environment["AXIS_VERIFY_EXPORT"]=="1" {try! verifyExamples(dir,temporary:s.temp)}
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

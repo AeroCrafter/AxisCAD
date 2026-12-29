@@ -173,6 +173,7 @@ final class OrbitView:SCNView {
         preview.renderingOrder=20
     }
     func update(_ s:Studio){
+        if s.hasCommand || s.busy || s.welcomePage != nil || !s.panel.isEmpty {selector?.finish(nil)}
         guides.needsDisplay=true;studio=s;s.orbit=self;let isNew=stateID != s.viewID
         if currentStyle != s.sceneStyle{
             currentStyle=s.sceneStyle

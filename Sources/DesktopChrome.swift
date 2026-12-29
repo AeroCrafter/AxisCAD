@@ -144,6 +144,7 @@ struct DesktopMenu:View{
                 Menu("帮助"){
                     Button("欢迎使用 AxisCAD"){s.presentHome(0)}
                     Button("学习"){s.presentHome(2)}
+                    Button("关于 AxisCAD…"){s.showAboutWindow()}
                     Button("使用手册"){s.openGuide()}
                 }
                 Button{pinned.toggle();expanded=false}label:{DeskGlyph(pinned ? "pinOn":"pin","pin",14).frame(width:19,height:26)}
@@ -160,12 +161,23 @@ struct DesktopMenu:View{
 struct DesktopOptions:View{
     @ObservedObject var s:Studio
     @AppStorage("AxisSkipWelcome") private var skip=false
+    @AppStorage("AxisHideStartup") private var hideLogo=false
+    @AppStorage("AxisStartupPage") private var initialPage=0
     @AppStorage("AxisMenuPinned") private var pinned=true
     @AppStorage("AxisCompactCommands") private var compact=false
     @AppStorage("AxisDirectD") private var direct=false
     var body:some View{
         VStack(alignment:.leading,spacing:11){
             Text("系统选项").font(.headline);Divider()
+            Picker("启动时",selection:Binding(get:{initialPage==1 && skip ? 2:initialPage},set:{value in
+                initialPage=value
+                if value==1{skip=false}
+            })){
+                Text("新建文档窗口").tag(0)
+                Text("欢迎对话框").tag(1)
+                Text("空白工作区").tag(2)
+            }.frame(maxWidth:310)
+            Toggle("显示启动画面",isOn:Binding(get:{!hideLogo},set:{hideLogo = !$0}))
             Toggle("取消新建后显示欢迎对话框",isOn:Binding(get:{!skip},set:{skip = !$0}))
             Toggle("固定菜单栏",isOn:$pinned)
             Toggle("紧凑工具栏",isOn:$compact)
