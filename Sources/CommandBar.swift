@@ -216,7 +216,7 @@ struct CommandBar:View {
     @AppStorage("AxisCompactCommands") var compact=false
     var groups:[[[String]]] {
         switch s.tab {
-        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","shell","mirror"]],[["reference"],["curve","helix"]],[["instant"]],[["boolean","radial","scale"]]]
+        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["chamfer","draft","shell"],["mirror"]],[["reference"],["curve","helix"]],[["instant"]],[["boolean","radial","scale"]]]
         case 3:return [[["insert"],["mate"],["linear"],["move"]],[["duplicate","fix","isolate"],["hole","boolean","reference"]],[["explode"],["collision"],["bom"]],[["drawing"],["instant"]]]
         case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["sketchFillet"],["convert","convertAll","solve"],["sketchOffset"],["relations"]],[["pad"],["cut"]]]
         default:return [toolset[s.tab].map{[$0.id]}]

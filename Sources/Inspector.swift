@@ -120,8 +120,7 @@ struct Inspector:View{
                         check("pin","固定第二个零件")
                         Text("优先采用已固定的零部件。未固定时，以首对的第二件为基准。").font(.caption).foregroundStyle(infoGray)
                     }
-                    if f.kind=="hole"{check("through","双向贯穿")}
-                    if f.kind=="hole"{check("four","四角对称孔");check("cone","90° 锥形沉头")}
+                    if ["hole","draft"].contains(f.kind){MachiningPanel(s:s,f:$f)}
                     if f.kind=="loft"{check("ruled","直纹放样")}
                     if ["loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && f.p["thin"] != 1{check("solid","封闭为实体")}
                     if ["pad","loft","sweep","revolve"].contains(f.kind) && f.p["subtract"] != 1 && !f.target.isEmpty{check("merge","合并到所选实体")}
@@ -129,12 +128,12 @@ struct Inspector:View{
                         check("copy","保留原件")
                         Text("在视图中拖动可调整位置。按 Enter 应用，Esc 取消。配合会在确认后重新求解。").font(.caption).foregroundStyle(infoGray)
                     }
-                    let keys=f.dims.filter{!(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
+                    let keys=f.dims.filter{f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if f.hasPlacement && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
@@ -144,7 +143,6 @@ struct Inspector:View{
                     if f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
-                    if f.kind=="hole"{Text("盲孔沿负法向，沉台从板顶起。").font(.caption).foregroundStyle(infoGray);check("reverse","反向开孔")}
                     if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){
                         Caption("外观")
                         HStack(spacing:6){ForEach(palette,id:\.self){c in Button{f.color=c}label:{Circle().fill(Color(nsColor:rgb(c))).frame(width:19,height:19).overlay(Circle().stroke(.white,lineWidth:f.color==c ? 3:0).padding(2))}.buttonStyle(.plain)}}

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 extension Project {
     static func readProject(_ file: URL) throws -> Project {
         let project = try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-        guard (1...6).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
+        guard (1...7).contains(project.revision),Set(project.features.map(\.id)).count==project.features.count else {
             throw StatusError("项目版本或特征 ID 无效。")
         }
         return project

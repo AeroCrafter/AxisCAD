@@ -81,6 +81,8 @@ final class Studio:ObservableObject {
     @Published var panelData=Dict()
     @Published var measure=""
     @Published var pickingPair=false
+    @Published var holePage = 0
+    @Published var pickNeutral=false
     @Published var pickingLimit=false
     @Published var pickingMate=false
     @Published var solo=""
@@ -185,7 +187,8 @@ final class Studio:ObservableObject {
         ("三层闭环装配","asm",Project.closedLoop),("异向折弯支架","strip",Project.strip),
         ("双槽联轴盘","radial",Project.coupling),("圆角安装框","sketchFillet",Project.roundedFrame),
         ("双向旋转套筒","revolve",Project.rotarySleeve),
-        ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle)
+        ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle),
+        ("拔模安装板","draft",Project.moldPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -280,6 +283,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if selectMachining(pick){return}
         if pickingLimit{chooseEndFace(pick);return}
         if let hit=pick,let item=doc.features.first(where:{$0.id==hit.id}),selectGuide(item){return}
         guard let hit=pick else{clearSelection();return}
@@ -442,7 +446,7 @@ final class Studio:ObservableObject {
             show(focus==nil ? "选择第一个配合面 · Esc 取消":"选择另一个零部件的配合面 · Esc 取消")
             return
         }
-        if ["push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
+        if ["draft","push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
         if ["mate","boolean"].contains(k) && (second==nil || second?.id==selected){pickingPair=true;notice("用 ⇧ 选中两个对象后重试");return}
         if k=="mate" && ((focus?.face ?? -1)<0 || (second?.face ?? -1)<0){notice("在模型上选两个平面或两个圆柱面。");return}
         var q=Feature(k,tool(k).title,[:],selected)
@@ -493,6 +497,7 @@ final class Studio:ObservableObject {
         case "delete":q.name="移除实体"
         default:break
         }
+        prepareMachining(&q)
         if q.usesGuideEditor{prepareGuides(&q)}
         sketchFreedom=nil;draft=q;editing=nil;quick=false;sketching=false;manager=1;treeVisible=true
         status=q.name+" · Esc 取消"

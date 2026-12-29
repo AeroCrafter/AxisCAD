@@ -882,6 +882,43 @@ func smoke(_ s:Studio,folder:String){
                 s.cancel()
                 try! checkGuideHistory(s.temp)
                 print("PASS helix, associative spring, loft, PropertyManager selection, archive and rebuild")
+                s.dirty=false;s.openSample(13)
+            case 92:
+                precondition(s.parts.count==1 && s.doc.fileRevision==7)
+                record(dir,"draft-plate")
+                s.edit(s.doc.features[3])
+            case 93:
+                record(dir,"hole-type")
+                s.holePage=1
+            case 94:
+                record(dir,"hole-positions")
+                s.cancel()
+                s.edit(s.doc.features[1])
+            case 95:
+                record(dir,"draft-side")
+                s.cancel()
+                s.rebuild(Project(features:[Feature("pad","基体",["depth":10,"w":60,"h":40],"","stock")]),mode:3,fit:true)
+            case 96:
+                let face=(0..<6).first { i in
+                    let value=s.kernel.request(["action":"info","id":"stock","face":i,"point":[0,0,10]])
+                    let b=value["basis"] as? [Double] ?? []
+                    return b.count==9 && abs(b[2]-10)<1e-6
+                }!
+                s.select(Pick(id:"stock",face:face,point:[0,0,10]));s.trigger("hole")
+                s.holePage=1
+                s.select(Pick(id:"stock",face:face,point:[10,-7,10]))
+                s.select(Pick(id:"stock",face:face,point:[-10,7,10]))
+                precondition(s.draft?.holeLayout==2 && s.draft?.points.count==2)
+                s.draft?.p["d"]=6
+                s.apply()
+            case 97:
+                let volume=s.kernel.request(["action":"mass","keys":["stock"]])["volume"] as! Double
+                precondition(abs(volume-24000+180*Double.pi)<0.0001)
+                s.url=dir.appendingPathComponent("HolePositions.axis")
+                s.archive();s.open(s.url)
+            case 98:
+                precondition(s.doc.revision==7 && s.doc.features.last?.points.count==2)
+                print("PASS selected planar face, multi-location hole wizard, draft plate and file round trip")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

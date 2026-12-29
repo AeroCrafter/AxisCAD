@@ -249,6 +249,7 @@ static pair<double,double> throughSpan(D f,P origin,V direction){
     }
     return {lo-margin,hi+margin};
 }
+#include "Machining.hpp"
 static Shape makeShape(NSString *kind,D f){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
@@ -283,27 +284,9 @@ static Shape makeShape(NSString *kind,D f){
         return BRepOffsetAPI_MakePipe(w,prof).Shape();
     }
     if(type=="hole"){
-        double r=pos(p,@"d",4)/2;
-        auto cutter=[&](P a){
-            V n=val(p,@"reverse")?pl.n:-pl.n;
-            bool through=val(p,@"through",1);
-            auto [lo,hi]=throughSpan(f,a,n);
-            P st=a.Translated((through?lo:-.01)*n);
-            Shape tool=BRepPrimAPI_MakeCylinder(gp_Ax2(st,n),r,through?hi-lo:pos(p,@"depth",5)+.01).Shape();
-            double R=val(p,@"head")/2;
-            if(R>r){
-                gp_Ax2 ax(a.Translated(-.01*n),n);
-                Shape cb=val(p,@"cone")? BRepPrimAPI_MakeCone(ax,R+.01,r,R-r+.01).Shape():BRepPrimAPI_MakeCylinder(ax,R,pos(p,@"recess",2)+.01).Shape();
-                tool=BRepAlgoAPI_Fuse(tool,cb).Shape();
-            }
-            return tool;
-        };
-        if(val(p,@"four")){
-            vector<Shape> tools;
-            for(int i:{-1,1})for(int j:{-1,1})tools.push_back(cutter(pl.pt(i*pos(p,@"px",37)/2,j*pos(p,@"py",17)/2)));
-            return compound(tools);
-        }
-        return cutter(pl.o);
+        auto tools=machining::holes(f);
+        if(tools.size()==1)return tools.front();
+        return compound(tools);
     }
     NSArray *loops=f[@"contours"];
     need(loops.count<=100,"单草图最多支持 101 个闭合轮廓");
@@ -684,7 +667,11 @@ static void build(Model&m,D f){
         return;
     }
     Shape out;bool replace=false;
-    if(kind=="mate"){out=mate(get(m,a).s,get(m,b).s,p);replace=true;}
+    if(kind=="draft"){
+        out=machining::draft(get(m,a).s,f);replace=true;
+    }else if(kind=="hole" && val(p,@"positions")){
+        out=patternCut(get(m,a).s,machining::holes(f));replace=true;
+    }else if(kind=="mate"){out=mate(get(m,a).s,get(m,b).s,p);replace=true;}
     else if(kind=="boolean"){
         need(a!=b,"请选择两个不同的实体");
         int op=val(p,@"op");out=booleanOp(get(m,a).s,get(m,b).s,op==0?"union":op==1?"cut":"common");m.erase(b);replace=true;
@@ -973,6 +960,13 @@ static D flow(const Shape&body,D args){
         try{
             NSString* action=args[@"action"];
             if([action isEqual:@"sketch"])return solve::sketch(args);
+            if([action isEqual:@"draftPreview"]){
+                D f=args[@"feature"];
+                int before=[args[@"before"] intValue];
+                const Model *model=&_current;
+                if(before>0 && before<=int(_steps.size()))model=&_steps[before-1];
+                return @{@"mesh":tessellate(machining::draft(get(*model,str(f[@"target"])).s,f))};
+            }
             // Tessellate the tool alone. Never touch the committed shape or rebuild cache.
             if([action isEqual:@"preview"]){
                 D f=args[@"feature"];

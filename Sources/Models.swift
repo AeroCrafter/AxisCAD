@@ -26,7 +26,7 @@ struct Tool: Identifiable {
 let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图"]
 let tabOrder = [0,6,1,2,3,4,5]
 let toolset:[[Tool]] = [
-    [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
+    [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("draft","拔模","trapezoid.and.line.vertical"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
      Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("paint","编辑外观","paintpalette"),Tool("material","材质","cube.transparent"),Tool("scale","缩放比例","arrow.up.left.and.arrow.down.right"),Tool("instant","Instant3D","arrow.up.and.down"),Tool("reference","参考几何体","square.3.layers.3d")],
     [Tool("helix","螺旋线/涡状线","tornado"),Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
@@ -47,6 +47,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var id=UUID().uuidString, kind:String, name:String, p:Params
     var finish:Finish?
     var sourcePose:[Double]?
+    var draftFaces:[Int]?
     var guides:GuideLinks?
     var sketchID:String?
     var planeID:String?
@@ -64,6 +65,7 @@ struct Feature: Codable, Identifiable, Equatable {
         out["id"]=id;out["kind"]=kind;out["name"]=name;out["target"]=target
         out["other"]=other;out["skip"]=skip;out["color"]=color
         out["sourcePose"]=sourcePose
+        out["draftFaces"]=draftFaces
         out["file"]=file;out["openings"]=openings ?? []
         out["contours"]=try (contours ?? []).map{try $0.feature(basis).contourRecord()}
         return out
@@ -98,6 +100,7 @@ struct Feature: Codable, Identifiable, Equatable {
             case "sweep":if guides?.profile==nil{a=["d"]}
             case "push","reference":a=["distance"]
             case "scale":a=["factor"]
+            case "draft":a=["draftAngle"]
             case "fillet","chamfer":a=["r"]
             case "offset","shell":a=["t"]
             case "mate":a=(p["mode"]==3 ? ["angle"]:(p["mode"]==4 || (p["mode"] ?? 0)==0 ? ["gap"]:[]))

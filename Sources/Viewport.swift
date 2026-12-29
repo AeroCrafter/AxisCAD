@@ -157,7 +157,7 @@ final class OrbitView:SCNView {
         previewID=s.previewID
         preview.geometry=nil
         if let verts=data["verts"] as? Data,!verts.isEmpty,let normals=data["normals"] as? Data {
-            let replacing=s.editing.flatMap{partNodes[$0]} != nil
+            let replacing=s.editing.flatMap{partNodes[$0]} != nil || s.draft?.kind=="draft"
             preview.geometry=surface(verts,normals,rgb("FFD138"))
             preview.geometry?.firstMaterial?.writesToDepthBuffer=replacing
             preview.geometry?.firstMaterial?.isDoubleSided = !replacing || (data["solids"] as? Int)==0
@@ -257,6 +257,7 @@ final class OrbitView:SCNView {
         // on exactly the same surface. Restore the committed node on cancel,
         // invalid input, and switching to a different feature.
         let replaces = preview.geometry != nil && previewComponent == nil ? s.editing : nil
+        let draftFocus = s.draft?.kind=="draft" && preview.geometry != nil ? s.draft?.target : nil
         if replaces != replacedPreviewID || isNew {
             if let previous=replacedPreviewID { partNodes[previous]?.isHidden=false }
             replacedPreviewID=replaces.flatMap { partNodes[$0] == nil ? nil : $0 }
@@ -274,8 +275,8 @@ final class OrbitView:SCNView {
         floorGrid.isHidden = !s.grid || s.sketching
         let key="\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
-        if key != lastShow || isNew || s.exploded != lastExp || painting {
-            lastShow=key;lastExp=s.exploded
+        if key + (draftFocus ?? "") != lastShow || isNew || s.exploded != lastExp || painting {
+            lastShow=key + (draftFocus ?? "");lastExp=s.exploded
             arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
             if let selected=s.focus,selected.vertex>0{
                 marker.position=SCNVector3(selected.point);marker.isHidden=false
@@ -289,14 +290,14 @@ final class OrbitView:SCNView {
                     if off.reduce(0,{$0+abs($1)})<0.001{off[2]+=radius*0.35}
                     n.position=SCNVector3(off.map{$0*s.exploded*1.4})
                 }else{n.position=SCNVector3()}
-                n.opacity=s.ghost && !on && !other ? 0.24:1
+                n.opacity=id==draftFocus ? 0.08:(s.ghost && !on && !other ? 0.24:1)
                 let finish=s.look(p)
                 if looks[id] != finish{shade(id,n,p,finish)}
                 let selected=(on && s.focus?.face == -1) || (!painting && s.boxIDs.contains(id))
                 for m in n.geometry?.materials ?? []{
                     m.emission.contents=other ? rgb("A74B11"):selected ? rgb("09539D"):NSColor.black
                     m.colorBufferWriteMask=s.wireframe ? []:.all
-                    m.writesToDepthBuffer = !s.wireframe
+                    m.writesToDepthBuffer = !s.wireframe && id != draftFocus
                 }
                 if on && s.focus?.edge==0 && s.focus?.vertex==0 {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {

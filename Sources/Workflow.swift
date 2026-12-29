@@ -269,6 +269,7 @@ extension Studio {
         if zoomBox{toggleZoomBox()}
         draft=nil
         editing=nil
+        holePage=0;pickNeutral=false
         choosingPlane=false
         pendingFeature=nil
         pendingTool=nil
@@ -308,11 +309,15 @@ extension Studio {
     }
     func refreshPreview() {
         previewJob?.cancel()
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.usesGuideEditor || f.kind=="curve",
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.kind=="draft" || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
+        let baseKernel = kernel
+        let before = doc.features.firstIndex { $0.id == f.id } ?? 0
         let job=DispatchWorkItem { [weak self] in
-            let r=AxisKernel().request(["action":"preview","feature":record])
+            let r = f.kind=="draft"
+                ? baseKernel.request(["action":"draftPreview","feature":record,"before":before])
+                : AxisKernel().request(["action":"preview","feature":record])
             DispatchQueue.main.async {
                 guard let self,self.draft==f,!self.sketching else{return}
                 self.previewMesh=r["mesh"] as? Dict
