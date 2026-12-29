@@ -149,6 +149,10 @@ def check():
     close_enough(call("measure")["volume"], vol)
     call("redo")
     close_enough(call("measure")["volume"], vol+4000)
+    assert "SLDPRT" in call("export", name="native", error=True)
+    assert not (root / "exports/native.SLDPRT").exists()
+    bundle = call("export", name="native", format="package")
+    assert bundle["conversionPending"] and (Path(bundle["path"]) / "AxisConvert.txt").read_text().startswith("AXIS-OFFLINE 1 PART")
     for fmt in ("axis", "step", "stl", "brep", "iges"):
         saved = call("export", format=fmt, name="mount")
         path = Path(saved["path"])

@@ -139,10 +139,13 @@ extension Studio {
         picker.message=offline ? "新建待转换文件夹。在 Windows 将整个文件夹拖到 AxisSW24Host.exe。"
             : assembly ? "新建装配文件夹，内含同名 .SLDASM 和全部引用的 .SLDPRT。":"保存 SOLIDWORKS 零件 (.SLDPRT)"
         guard picker.runModal() == .OK,let dest=picker.url else{return}
-        let fm=FileManager.default
-        guard !fm.fileExists(atPath:dest.path) else{notice("请使用新名称。现有文件和文件夹均已保留。");return}
-        if !offline && !assembly && dest.pathExtension.lowercased() != "sldprt"{notice("请选择 .SLDPRT 文件名。");return}
+        writeNative(to:dest,offline:offline)
+    }
+    func writeNative(to dest:URL,offline:Bool,completion:((Result<URL,Error>)->Void)?=nil){
+        let fm=FileManager.default,assembly=doc.assembly==true,items=showing
         do{
+            guard !fm.fileExists(atPath:dest.path) else{throw StatusError("请使用新名称。现有文件和文件夹均已保留。")}
+            if !offline && !assembly && dest.pathExtension.lowercased() != "sldprt"{throw StatusError("请选择 .SLDPRT 文件名。")}
             var req:NativeRequest?
             let work:URL
             if offline {
@@ -169,25 +172,25 @@ extension Studio {
                         DispatchQueue.main.async {
                             let id=UUID();self.waiting=id;self.busy=false
                             self.show("等待 SOLIDWORKS 保存并回读 · 可继续建模")
-                            self.watch(job,id,counts.count,0,dest)
+                            self.watch(job,id,counts.count,0,dest,completion)
                         }
                     } else {
                         try NativeRequest.makeOffline(in:work,destination:dest,assembly:assembly,counts:counts)
                         DispatchQueue.main.async {
                             self.busy=false;self.show("转换包已准备好 · 在 Windows 拖到 AxisSW24Host.exe 完成写入")
-                            NSWorkspace.shared.activateFileViewerSelecting([dest])
+                            if let completion{completion(.success(dest))}else{NSWorkspace.shared.activateFileViewerSelecting([dest])}
                         }
                     }
                 } catch {
                     if offline {try? fm.removeItem(at:work)}
-                    DispatchQueue.main.async{self.busy=false;self.notice(error.localizedDescription)}
+                    DispatchQueue.main.async{self.busy=false;self.notice(error.localizedDescription);completion?(.failure(error))}
                 }
             }
-        }catch{notice(error.localizedDescription)}
+        }catch{notice(error.localizedDescription);completion?(.failure(error))}
     }
-    func watch(_ req:NativeRequest,_ id:UUID,_ count:Int,_ attempts:Int,_ dest:URL){
+    func watch(_ req:NativeRequest,_ id:UUID,_ count:Int,_ attempts:Int,_ dest:URL,_ completion:((Result<URL,Error>)->Void)?=nil){
         guard waiting==id else{return}
-        if attempts>900{waiting=nil;notice("未收到回读结果。请检查共享目录中的 "+req.job.lastPathComponent);return}
+        if attempts>900{waiting=nil;notice("未收到回读结果。请检查共享目录中的 "+req.job.lastPathComponent);completion?(.failure(StatusError(problem)));return}
         DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+2){
             do {
                 let file=try req.read(count,deliverTo:dest)
@@ -195,12 +198,12 @@ extension Studio {
                     guard self.waiting==id else{return}
                     if let file {
                         self.waiting=nil;self.show("已写入并校验 "+file.lastPathComponent)
-                        NSWorkspace.shared.activateFileViewerSelecting([file])
-                    } else {self.watch(req,id,count,attempts+1,dest)}
+                        if let completion{completion(.success(file))}else{NSWorkspace.shared.activateFileViewerSelecting([file])}
+                    } else {self.watch(req,id,count,attempts+1,dest,completion)}
                 }
             } catch {
                 DispatchQueue.main.async{
-                    self.waiting=nil;self.notice(error.localizedDescription+" · 检查 "+req.job.lastPathComponent)
+                    self.waiting=nil;self.notice(error.localizedDescription+" · 检查 "+req.job.lastPathComponent);completion?(.failure(error))
                 }
             }
         }

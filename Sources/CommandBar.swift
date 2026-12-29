@@ -167,11 +167,11 @@ struct StandardBar:View{
             button("home","house","欢迎使用 AxisCAD"){s.presentHome()}
             button("new","doc","新建  Ctrl+N"){s.chooseDocument()}
             button("open","folder","打开  Ctrl+O"){s.open()}
-            button("save","externaldrive","保存为 SOLIDWORKS  Ctrl+S"){s.save()}
+            button("save","externaldrive","保存为 ."+s.saveExtension+"  Ctrl+S"){s.save()}
             if wide{
                 Menu{
                     Button("另存为…"){s.save(asCopy:true)}
-                    ForEach(toolset[5]){t in Button(t.title){s.trigger(t.id)}}
+                    ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}
                 }label:{TriangleMenuMark()}.fixedSize()
                 button("print","printer","生成可打印工程图"){s.startDrawing()}
             }
@@ -224,7 +224,7 @@ struct CommandBar:View {
     func item(_ id:String,_ small:Bool)->some View{
         let t=tool(id)
         let assemblyTitles=["insert":"插入\n零部件","linear":"线性零部件\n阵列","move":"移动\n零部件","duplicate":"复制零部件","fix":s.focus.map{s.isFixed($0.id) ? "浮动":"固定"} ?? "固定 / 浮动","isolate":"隔离","boolean":"组合","explode":"爆炸视图","collision":"干涉检查","bom":"材料\n明细表"]
-        let title=s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
+        let title=id=="group" ? "保存为\n."+s.saveExtension:s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
         let active = (id=="mate" && s.pickingMate) || (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
         let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")

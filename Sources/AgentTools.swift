@@ -64,8 +64,8 @@ struct AgentTool {
             AgentTool("measure","测量实体","Return total volume (mm³), surface area (mm²) and center (mm) of visible solids or a specific body.",["target":target]),
             AgentTool("undo","撤销上一步","Undo the latest uninterrupted Agent modeling step."),
             AgentTool("redo","重做一步","Redo an Agent modeling step undone by this interface."),
-            AgentTool("export","导出副本","Write an editable .axis copy or export visible geometry to the local AxisCAD downloads folder. Use a plain filename stem. Never overwrites.",
-                ["name":text,"format":["type":"string","enum":["axis","step","stl","brep","iges"]]],["name","format"])
+            AgentTool("export","导出副本","Default is sldprt for a part or sldasm for an assembly with a connected Windows writer. Use package for offline conversion or choose an exchange format. Outputs go to Downloads/AxisCAD. Use a filename stem without extension. Never overwrites.",
+                ["name":text,"format":["type":"string","enum":["sldprt","sldasm","package","axis","step","stl","brep","iges"]]],["name"])
         ]
     }()
 

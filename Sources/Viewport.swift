@@ -390,6 +390,6 @@ final class OrbitView:SCNView {
 }
 struct Stage:NSViewRepresentable{
     @ObservedObject var studio:Studio
-    func makeNSView(context:Context)->OrbitView{OrbitView(frame:CGRect(x:0,y:0,width:850,height:640))}
+    func makeNSView(context:Context)->OrbitView{studio.cachedView ?? OrbitView(frame:CGRect(x:0,y:0,width:850,height:640))}
     func updateNSView(_ nsView:OrbitView,context:Context){nsView.update(studio)}
 }

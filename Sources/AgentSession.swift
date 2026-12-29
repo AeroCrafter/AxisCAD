@@ -176,7 +176,8 @@ final class AgentSession:ObservableObject {
     }
 
     private func exportCopy(_ args:Dict,in s:Studio,success:@escaping(Dict)->Void,failure:@escaping(String)->Void)throws{
-        guard let name=args["name"] as? String,let format=args["format"] as? String,
+        let format=(args["format"] as? String) ?? s.doc.nativeExtension.lowercased()
+        guard let name=args["name"] as? String,
               !name.hasPrefix("."),name.utf8.count<=180,name==name.trimmingCharacters(in:.whitespaces),
               name.rangeOfCharacter(from:CharacterSet(charactersIn:"/:\\"))==nil else{
             throw StatusError("只允许文件名，不可传入目录。")
@@ -187,7 +188,7 @@ final class AgentSession:ObservableObject {
         guard try folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true else{
             throw StatusError("导出目录不允许使用符号链接。")
         }
-        let file=folder.appendingPathComponent(name+"."+format)
+        let file=folder.appendingPathComponent(name+(format=="package" ? " - SOLIDWORKS":"."+format))
         steps[0].detail=file.lastPathComponent
         guard !fm.fileExists(atPath:file.path) else{throw StatusError("已存在同名文件，请更换名称。")}
         func deliver(_ data:Data)throws{
@@ -198,6 +199,24 @@ final class AgentSession:ObservableObject {
         if format=="axis"{try deliver(s.doc.archiveData());return}
         let keys=s.showing.map(\.id)
         guard !keys.isEmpty else{throw StatusError("没有可导出的可见实体。")}
+        if ["sldprt","sldasm","package"].contains(format){
+            let ext=s.doc.nativeExtension
+            let offline=format=="package"
+            guard offline || format==ext.lowercased() else{throw StatusError("当前文档的默认格式是 ."+ext)}
+            guard offline || s.writerConnected else{
+                throw StatusError("未连接 SOLIDWORKS 写入端，无法生成 ."+ext+"。在应用中连接写入端，或明确指定 package 准备离线转换包。")
+            }
+            let destination=offline ? file:folder.appendingPathComponent(ext=="SLDASM" ? name:name+"."+ext)
+            guard !fm.fileExists(atPath:destination.path) else{throw StatusError("已存在同名文件，请更换名称。")}
+            steps[0].detail=offline ? file.lastPathComponent:name+"."+ext
+            s.writeNative(to:destination,offline:offline){result in
+                switch result {
+                case .success(let url):success(["path":url.path,"format":format,"conversionPending":offline])
+                case .failure(let error):failure(error.localizedDescription)
+                }
+            }
+            return
+        }
         let temp=s.temp.appendingPathComponent(UUID().uuidString+"."+format)
         let request:Dict=["action":"export","keys":keys,"format":format,"name":s.basename,"file":temp.path]
         s.run(request,"正在导出副本…",failure:{message in

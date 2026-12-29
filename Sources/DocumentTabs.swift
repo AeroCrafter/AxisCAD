@@ -1,0 +1,195 @@
+import AppKit
+import SwiftUI
+import Combine
+
+// One window, one Studio per tab. A draft, kernel, history or camera is never
+// serialized into another document merely to change the active tab.
+final class DocumentBook:ObservableObject {
+    @Published private(set) var tabs:[Studio]
+    @Published private(set) var current:Studio
+    private var observation:AnyCancellable?
+    private var counters=[String:Int]()
+
+    init(){
+        let initial=Studio()
+        current=initial;tabs=[initial]
+        initial.book=self
+        observe()
+    }
+    private func observe(){
+        observation=current.objectWillChange.sink{[weak self] _ in self?.objectWillChange.send()}
+    }
+    var canSwitch:Bool{current.chooser==nil && current.panel.isEmpty && current.ownerWindow?.attachedSheet==nil && NSApp.modalWindow==nil}
+    func activate(_ tab:Studio) {
+        guard tab !== current,canSwitch,tabs.contains(where:{$0===tab}) else{return}
+        let old=current
+        old.ownerWindow?.makeFirstResponder(nil)
+        old.shortcutPopover?.close()
+        old.welcomePage=nil
+        old.agent.enable(false,in:old)
+        if let view=old.orbit{old.cachedView=view}
+        tab.ownerWindow=old.ownerWindow ?? NSApp.mainWindow
+        if let writer=old.writer,old.writerConnected{tab.writer=writer}
+        current=tab
+        observe()
+    }
+    func advance(_ direction:Int){
+        guard tabs.count>1,let i=tabs.firstIndex(where:{$0===current}) else{return}
+        activate(tabs[(i+direction+tabs.count)%tabs.count])
+    }
+    private func fresh()->Studio {
+        if current.atStart && !current.busy {
+            current.atStart=false;current.welcomePage=nil
+            return current
+        }
+        let tab=Studio()
+        tab.book=self
+        tab.atStart=false
+        tabs.append(tab)
+        activate(tab)
+        return tab
+    }
+    func newModel(_ assembly:Bool) {
+        guard canSwitch else{return}
+        let kind=assembly ? "装配体":"零件"
+        repeat {counters[kind,default:0]+=1}
+        while tabs.contains(where:{!$0.atStart && $0.basename==kind+String(counters[kind]!)})
+        let name=kind+String(counters[kind]!)
+        let next=fresh()
+        next.name=name
+        next.createModel(assembly,name:name)
+    }
+    func sample(_ index:Int){
+        guard canSwitch,Studio.samples.indices.contains(index) else{return}
+        let sample=Studio.samples[index]
+        let next=fresh()
+        next.name=sample.name
+        next.rebuild(sample.make(),mode:3,fit:true)
+    }
+    func open(_ files:[URL],drawing:Bool=false,as kind:DocumentKind?=nil){
+        current.chooser?.finish()
+        guard canSwitch else{return}
+        for file in files{
+            let url=file.standardizedFileURL.resolvingSymlinksInPath()
+            if let old=tabs.first(where:{($0.url ?? $0.openedFrom)?.standardizedFileURL.resolvingSymlinksInPath()==url && ($0.drawingFile != nil)==drawing}){
+                activate(old)
+                continue
+            }
+            let tab=fresh()
+            tab.name=file.deletingPathExtension().lastPathComponent
+            tab.openedFrom=file
+            if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
+                let editor=NativeDocument(file)
+                editor.owner=tab
+                tab.native=editor
+                editor.load()
+            }else{
+                tab.loadFile(file,forDrawing:drawing,as:kind)
+            }
+        }
+    }
+    func close(_ tab:Studio){
+        guard canSwitch,!tab.working,let index=tabs.firstIndex(where:{$0===tab}) else{return}
+        if tab.unsaved || tab.waiting != nil {
+            activate(tab)
+            guard tab.confirmClose() else{return}
+        }
+        if tabs.count==1 {
+            let blank=Studio()
+            blank.book=self
+            tabs.append(blank)
+        }
+        if current === tab{activate(tabs[index>0 ? index-1:1])}
+        tabs.removeAll{$0===tab}
+        tab.dispose()
+        if current.atStart {
+            DispatchQueue.main.async{[weak self] in
+                if let self,self.current.atStart{self.current.chooseDocument()}
+            }
+        }
+    }
+    func terminate()->Bool{
+        guard !tabs.contains(where:{$0.working}) else{return false}
+        current.chooser?.finish()
+        for tab in tabs where tab.unsaved || tab.waiting != nil {
+            activate(tab)
+            guard current===tab,tab.confirmClose() else{return false}
+        }
+        tabs.forEach{$0.dispose()}
+        return true
+    }
+}
+
+extension Studio {
+    var saveExtension:String{native?.source.pathExtension.uppercased() ?? doc.nativeExtension}
+    var working:Bool{busy || native?.busy==true}
+    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false}
+    var tabTitle:String {
+        let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
+        return name+(drawingFile==nil ? "":" · 工程图")+(unsaved ? " *":"")
+    }
+    func confirmClose()->Bool{
+        if let native{return native.canClose()}
+        if waiting != nil && !NSAlert.ask("仍在等待 SOLIDWORKS 写入","关闭后请到共享目录取回结果。","关闭"){return false}
+        return canDiscard()
+    }
+    func dispose(){
+        agent.reset();cachedView=nil;previewJob?.cancel();shortcutPopover?.close()
+        try? FileManager.default.removeItem(at:temp)
+    }
+}
+
+private struct DocumentTab:View {
+    @ObservedObject var s:Studio
+    let book:DocumentBook
+    let active:Bool
+    @State private var hover=false
+    var body:some View{
+        HStack(spacing:4){
+            Button{book.activate(s)}label:{
+                HStack(spacing:6){
+                    if s.working{ProgressView().controlSize(.mini).frame(width:16)}
+                    else{DeskGlyph(s.documentKind.localIcon,s.documentKind == .assembly ? "square.stack.3d.up":s.documentKind == .drawing ? "doc":"cube",16)}
+                    Text(s.tabTitle).lineLimit(1).truncationMode(.middle).fontWeight(active ? .medium:.regular)
+                }.padding(.leading,10).padding(.trailing,5).frame(height:28).contentShape(Rectangle())
+            }.help(s.openedFrom?.path ?? s.tabTitle)
+            Button{book.close(s)}label:{
+                Image(systemName:"xmark").font(.system(size:9,weight:.medium))
+                    .frame(width:20,height:22).contentShape(Rectangle()).foregroundStyle(active || hover ? ink:Color.secondary)
+            }.disabled(s.working).accessibilityLabel("关闭 "+s.tabTitle).help("关闭文档  ⌘W")
+        }.frame(maxWidth:225).padding(.trailing,3)
+        .background(active ? Color.white:hover ? Color.white.opacity(0.5):.clear)
+        .overlay(alignment:.bottom){if active{Rectangle().fill(teal).frame(height:2)}}
+        .overlay(alignment:.trailing){Divider().padding(.vertical,5)}
+        .onHover{hover=$0}
+    }
+}
+
+struct DocumentTabs:View {
+    @ObservedObject var book:DocumentBook
+    var body:some View {
+        HStack(spacing:0){
+            ScrollViewReader{reader in
+                ScrollView(.horizontal,showsIndicators:false){
+                    HStack(spacing:0){
+                        ForEach(book.tabs,id:\.tabID){tab in
+                            DocumentTab(s:tab,book:book,active:book.current===tab).id(tab.tabID)
+                        }
+                    }
+                }.onChange(of:book.current.tabID,initial:true){_,id in reader.scrollTo(id)}
+            }
+            Divider()
+            Button{book.current.chooseDocument()}label:{Image(systemName:"plus").frame(width:31,height:28).contentShape(Rectangle())}
+                .help("新建文档  ⌘N").accessibilityLabel("新建文档")
+            Menu{
+                ForEach(book.tabs,id:\.tabID){tab in
+                    Button{book.activate(tab)}label:{
+                        if book.current===tab{Label(tab.tabTitle,systemImage:"checkmark")}else{Text(tab.tabTitle)}
+                    }
+                }
+            }label:{Image(systemName:"chevron.down").frame(width:25,height:26)}
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("所有文档  Ctrl+Tab")
+        }.buttonStyle(.plain).font(.system(size:12)).frame(height:29)
+            .background(Color(nsColor:rgb("E6E8EB"))).overlay(alignment:.top){Divider()}
+    }
+}

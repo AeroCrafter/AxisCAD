@@ -131,7 +131,7 @@ extension Studio {
             return
         }
         if kind=="drawing"{projectViews(wholeModel:false);return}
-        if kind=="group"{saveSolidWorks(configure:true);return}
+        if kind=="group"{saveSolidWorks(configure:false);return}
         let keys=ps.map{$0.id}
         let ext=kind=="assembly" ? "step":kind
         guard let dest=saveURL(basename+(kind=="assembly" ? "-Assembly":""),ext) else{return}

@@ -9,6 +9,9 @@ struct NativeSWFile: Decodable {
     let label: String
     let hidden: Bool
     let vertices, triangles: Int
+    // Only the uncached assembly reader emits placements. Cached meshes already use world coordinates.
+    let meshIndex: Int?
+    let placement: [Float]?
     var title: String {
       String(label.split(separator: "/").last?.split(separator: "@").first ?? "—")
     }
@@ -37,8 +40,9 @@ enum NativeSWEngine {
     ].first {
       FileManager.default.isExecutableFile(atPath: $0)
     }
+    let assembly = arguments.first == "read" && arguments[1].lowercased().hasSuffix(".sldasm")
     guard let python,
-      let script = Bundle.main.url(forResource: "StepRelayNative", withExtension: "pyz")
+      let script = Bundle.main.url(forResource: assembly ? "AssemblyReader":"StepRelayNative", withExtension: assembly ? "py":"pyz")
     else {
       throw SWFailure("找不到本地读取器。请检查应用资源和 Python 3.11 或更新版本。")
     }
@@ -77,7 +81,7 @@ enum NativeSWEngine {
   }
 }
 
-// Keep the indexed, world-space display triangles out of the editable solid kernel.
+// Native display triangles and exact modeling geometry remain separate.
 final class SWDisplay {
   let scene = SCNScene()
   let camera = SCNNode()
@@ -85,12 +89,16 @@ final class SWDisplay {
   var center = SCNVector3Zero
   func frameVisible() {
     let visible = nodes.filter { !$0.isHidden }
-    guard let first = visible.first else { return }
-    var (low, high) = first.boundingBox
-    for node in visible.dropFirst() {
-      let (a, b) = node.boundingBox
-      low = SCNVector3(min(a.x, low.x), min(a.y, low.y), min(a.z, low.z))
-      high = SCNVector3(max(b.x, high.x), max(b.y, high.y), max(b.z, high.z))
+    guard !visible.isEmpty else { return }
+    var low = SCNVector3(CGFloat.infinity, CGFloat.infinity, CGFloat.infinity)
+    var high = SCNVector3(-CGFloat.infinity, -CGFloat.infinity, -CGFloat.infinity)
+    for node in visible {
+      let (a,b) = node.boundingBox
+      for x in [a.x,b.x] { for y in [a.y,b.y] { for z in [a.z,b.z] {
+        let p = node.convertPosition(SCNVector3(x,y,z), to: nil)
+        low = SCNVector3(min(p.x, low.x), min(p.y, low.y), min(p.z, low.z))
+        high = SCNVector3(max(p.x, high.x), max(p.y, high.y), max(p.z, high.z))
+      } } }
     }
     center = SCNVector3((low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2)
     let size = max(0.01, high.x - low.x, high.y - low.y, high.z - low.z)
@@ -153,13 +161,33 @@ final class SWDisplay {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
       "AxisRead-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    file = try NativeSWEngine.read(source, folder: folder, library: library)
-    image = NSImage(contentsOf: folder.appendingPathComponent("preview.png"))
+    let preview = folder.appendingPathComponent("preview.png")
+    let decoded:NativeSWFile
+    do {
+      decoded = try NativeSWEngine.read(source, folder: folder, library: library)
+    } catch {
+      guard FileManager.default.fileExists(atPath:preview.path), NSImage(contentsOf:preview) != nil else {throw error}
+      decoded = NativeSWFile(sourceSHA256:try NativeRequest.hash(source), items:[], properties:[:],
+                             configurations:[], missing:[], warnings:[error.localizedDescription], unplaced:0, suppressed:0)
+    }
+    file = decoded
+    image = NSImage(contentsOf: preview)
     let root = SCNNode()
     scene.rootNode.addChildNode(root)
+    var geometries=[Int:SCNGeometry]()
     for (i, item) in file.items.enumerated() {
-      let data = try Data(contentsOf: folder.appendingPathComponent("\(i).mesh"))
-      let node = SCNNode(geometry: try Self.mesh(item, data))
+      let key=item.meshIndex ?? i
+      if geometries[key]==nil {
+        let data=try Data(contentsOf:folder.appendingPathComponent("\(key).mesh"))
+        geometries[key]=try Self.mesh(item,data)
+      }
+      let node=SCNNode(geometry:geometries[key])
+      if let m=item.placement {
+        guard m.count==16,m.allSatisfy({$0.isFinite && abs($0)<1e7}) else{throw SWFailure("装配位置无效")}
+        node.simdTransform=simd_float4x4(columns: (
+          SIMD4(m[0],m[1],m[2],0),SIMD4(m[4],m[5],m[6],0),SIMD4(m[8],m[9],m[10],0),
+          SIMD4(m[12]*1000,m[13]*1000,m[14]*1000,1)))
+      }
       node.name = item.title
       node.isHidden = item.hidden
       nodes.append(node)
@@ -217,46 +245,53 @@ private struct SWCanvas: NSViewRepresentable {
   }
 }
 
-final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
-  static var openWindows = [SWWindow]()
-  static var current: SWWindow? { NSApp.keyWindow?.delegate as? SWWindow }
+final class NativeDocument: ObservableObject {
+  weak var owner: Studio?
+  var kind:DocumentKind {source.pathExtension.lowercased()=="sldasm" ? .assembly:.part}
+  let exchange: URL?
   let source: URL
   @Published var display: SWDisplay?
   @Published var problem = ""
   @Published var status = ""
-  @Published var busy = false
-  @Published var fields = [String: String]()
+  @Published var busy = false {didSet{owner?.objectWillChange.send()}}
+  @Published var fields = [String: String]() {didSet{owner?.objectWillChange.send()}}
   var changes: [String: String] { fields.filter { display?.file.properties[$0.key] != $0.value } }
   init(_ url: URL) {
-    source = url
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1130, height: 742),
-      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false
-    )
-    super.init(window: window)
-    window.title = url.lastPathComponent
-    window.representedURL = url
-    window.isReleasedWhenClosed = false
-    window.minSize = NSSize(width: 820, height: 530)
-    window.contentView = NSHostingView(rootView: SWInspector(model: self))
-    let area = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 820)
-    window.setContentSize(
-      NSSize(width: min(1170, area.width * 0.89), height: min(780, area.height * 0.84)))
-    window.delegate = self
-    window.center()
+    source=url
+    exchange=Self.exchangeFile(url)
   }
-  required init?(coder: NSCoder) { fatalError() }
-  static func open(_ url: URL) {
-    if let old = openWindows.first(where: { $0.source == url }) {
-      old.showWindow(nil)
-      return
+  static func exchangeFile(_ source:URL)->URL? {
+    let parent=source.deletingLastPathComponent()
+    let directories=source.pathExtension.lowercased()=="sldasm" ? [parent,parent.deletingLastPathComponent()]:[parent]
+    let stem=source.deletingPathExtension().lastPathComponent
+    for folder in directories {
+      let candidates=(try? FileManager.default.contentsOfDirectory(at:folder,
+        includingPropertiesForKeys:[.isSymbolicLinkKey,.isRegularFileKey],options:.skipsHiddenFiles)) ?? []
+      let matches=candidates.filter{ item in
+        guard ["step","stp"].contains(item.pathExtension.lowercased()),
+              item.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(stem) == .orderedSame,
+              let attrs=try? item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        else{return false}
+        return attrs.isRegularFile == true && attrs.isSymbolicLink == false
+      }
+      if !matches.isEmpty{return matches.count==1 ? matches[0]:nil}
     }
-    let controller = SWWindow(url)
-    openWindows.append(controller)
-    controller.showWindow(nil)
-    controller.load()
+    return nil
   }
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
+  func importSolid(){
+    var selected=exchange
+    if selected==nil{
+      let p=NSOpenPanel()
+      p.directoryURL=source.deletingLastPathComponent()
+      p.allowedContentTypes=["step","stp"].compactMap{UTType(filenameExtension:$0)}
+      p.message="选择此模型配套的 STEP。实体会在新的建模标签中打开。"
+      guard p.runModal() == .OK else{return}
+      selected=p.url
+    }
+    if let selected{owner?.book?.open([selected],as:kind)}
+  }
+  func canClose() -> Bool {
+    if busy{return false}
     if changes.isEmpty { return true }
     let alert = NSAlert()
     alert.messageText = "放弃未保存的属性修改？"
@@ -264,15 +299,11 @@ final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
     alert.addButton(withTitle: "放弃修改")
     return alert.runModal() == .alertSecondButtonReturn
   }
-  func windowWillClose(_ notification: Notification) {
-    Self.openWindows.removeAll { $0 === self }
-    window?.contentView = nil
-  }
   func load(_ library: URL? = nil) {
     guard !busy else { return }
     problem = ""
     busy = true
-    status = "正在读取本机零件…"
+    status = kind == .part ? "正在读取零件…":"正在读取装配树和引用零件…"
     let file = source
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let result = Result { try SWDisplay(file, library: library) }
@@ -284,6 +315,10 @@ final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
         case .success(let data):
           if self.display == nil { self.fields = data.file.properties }
           self.display = data
+          #if !AXIS_TEST
+          RecentModels.remember(file)
+          NSDocumentController.shared.noteNewRecentDocumentURL(file)
+          #endif
         case .failure(let error): self.problem = error.localizedDescription
         }
       }
@@ -296,13 +331,29 @@ final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
     p.message = "选择存放引用零件的文件夹。"
     if p.runModal() == .OK, let url = p.url { load(url) }
   }
+  static func writeCopy(_ file:URL,to destination:URL,sha:String,edits:[String:String])throws{
+    let ext=file.pathExtension.lowercased()
+    guard NativeSWEngine.formats.contains(ext), destination.pathExtension.lowercased()==ext,
+          !FileManager.default.fileExists(atPath:destination.path) else{
+      throw SWFailure("请选用同格式的新文件名。")
+    }
+    if !edits.isEmpty{
+      try NativeSWEngine.save(file,destination,sha:sha,changes:edits)
+      return
+    }
+    let bytes=try Data(contentsOf:file)
+    guard try NativeRequest.hash(file)==sha else{throw SWFailure("原件已更改，请先重新打开。")}
+    try bytes.write(to:destination,options:.withoutOverwriting)
+    guard try NativeRequest.hash(destination)==sha else{throw SWFailure("副本校验未通过。")}
+  }
   func save() {
-    guard let display, !busy, !changes.isEmpty else { return }
+    guard let display, !busy else { return }
     let p = NSSavePanel()
     p.nameFieldStringValue =
       source.deletingPathExtension().lastPathComponent + " 副本." + source.pathExtension
     p.directoryURL = source.deletingLastPathComponent()
-    p.message = "仅写入修改的文件属性，保留原几何和引用。请使用新文件名。"
+    p.allowedContentTypes=[UTType(filenameExtension:source.pathExtension) ?? .data]
+    p.message = changes.isEmpty ? "保存原生文件的完整副本，引用文件仍需保持原有位置。":"仅写入修改的文件属性，保留原几何和引用。请使用新文件名。"
     guard p.runModal() == .OK, let destination = p.url else { return }
     guard !FileManager.default.fileExists(atPath: destination.path),
       destination.pathExtension.lowercased() == source.pathExtension.lowercased()
@@ -317,7 +368,7 @@ final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
     problem = ""
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let result = Result {
-        try NativeSWEngine.save(file, destination, sha: display.file.sourceSHA256, changes: edits)
+        try Self.writeCopy(file,to:destination,sha:display.file.sourceSHA256,edits:edits)
       }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
@@ -336,7 +387,7 @@ final class SWWindow: NSWindowController, NSWindowDelegate, ObservableObject {
 }
 
 private struct SWInspector: View {
-  @ObservedObject var model: SWWindow
+  @ObservedObject var model: NativeDocument
   @State private var original = false
   @State private var isolated: Int?
   @State private var showHidden = false
@@ -350,8 +401,11 @@ private struct SWInspector: View {
       } else if model.busy {
         ProgressView(model.status).frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ContentUnavailableView(
-          "无法打开模型", systemImage: "cube.transparent", description: Text(model.problem))
+        VStack(spacing:12){
+          Text("无法读取显示几何").font(.headline)
+          Text(model.problem).frame(maxWidth:530).textSelection(.enabled)
+          Button(model.exchange==nil ? "选择配套 STEP…":"导入同名 STEP 实体"){model.importSolid()}
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
       }
     }
     .frame(minWidth: 800, minHeight: 488)
@@ -366,7 +420,7 @@ private struct SWInspector: View {
         Picker("显示", selection: $original) {
           Text("三维").tag(false)
           Text("原图").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 148).disabled(display.image == nil)
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 148).disabled(display.image == nil || display.nodes.isEmpty)
         Button {
           isolated = nil
           original = false
@@ -376,7 +430,9 @@ private struct SWInspector: View {
           Image(systemName: "viewfinder")
         }.help("还原视角和可见零件")
         Spacer()
-        Button("属性另存为…") { model.save() }.disabled(model.busy || model.changes.isEmpty)
+        Button(model.exchange==nil ? "选择配套 STEP…":"导入同名 STEP 实体"){model.importSolid()}
+          .help(model.exchange?.path ?? "选择 STEP 在新标签中建模")
+        Button("另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
       }.padding(.horizontal, 16).padding(.vertical, 10)
       Divider()
       HStack(spacing: 0) {
@@ -392,7 +448,7 @@ private struct SWInspector: View {
           }
         }.frame(width: 272).background(.background)
         Divider()
-        if original, let image = display.image {
+        if original || display.nodes.isEmpty, let image = display.image {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
@@ -406,6 +462,8 @@ private struct SWInspector: View {
           Text(model.problem).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
         } else if !model.status.isEmpty {
           Text(model.status)
+        } else if display.nodes.isEmpty {
+          Text("仅有文件预览 · 选择配套 STEP 可导入实体").foregroundStyle(.orange)
         } else if original {
           Text("文件内嵌的 SOLIDWORKS 预览")
         } else {
@@ -413,7 +471,7 @@ private struct SWInspector: View {
         }
         Spacer()
         if display.file.unplaced > 0 {
-          Text("缺少 \(display.file.unplaced) 个实例").foregroundStyle(.orange)
+          Text("未载入 \(display.file.unplaced) 个实例").foregroundStyle(.orange)
             .help(display.file.missing.joined(separator: "\n"))
           Button("查找引用…") { model.chooseLibrary() }.disabled(model.busy)
         }
@@ -474,4 +532,26 @@ private struct SWInspector: View {
       }.padding(14)
     }
   }
+}
+
+struct NativeWorkspace:View {
+    @ObservedObject var s:Studio
+    @ObservedObject var book:DocumentBook
+    @ObservedObject var model:NativeDocument
+    var body:some View{
+        VStack(spacing:0){
+            HStack(spacing:10){
+                Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
+                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  Ctrl+N")
+                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  Ctrl+O")
+                Button{model.save()}label:{DeskGlyph("save","externaldrive",18)}.help("另存原生副本  Ctrl+S")
+                    .disabled(model.display==nil || model.busy)
+                Text(s.tabTitle).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity).overlay(TitleDrag())
+                CaptionButtons(studio:s)
+            }.buttonStyle(.plain).frame(height:31).background(barColor)
+            DocumentTabs(book:book)
+            Divider()
+            SWInspector(model:model)
+        }
+    }
 }

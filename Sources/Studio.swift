@@ -10,6 +10,11 @@ final class Studio:ObservableObject {
     @Published var chooser:DocumentDialog?
     @Published var drawingFile:URL?
     var afterSheet:(()->Void)?
+    let tabID=UUID()
+    weak var book:DocumentBook?
+    var openedFrom:URL?
+    var cachedView:OrbitView?
+    @Published var native:NativeDocument?
     let agent=AgentSession()
     @Published var doc=Project(){didSet{agent.documentChanged()}}
     @Published var welcomePage:Int?
@@ -182,6 +187,7 @@ final class Studio:ObservableObject {
         ("双向旋转套筒","revolve",Project.rotarySleeve)
     ]
     func openSample(_ i:Int){
+        if let book{book.sample(i);return}
         guard Self.samples.indices.contains(i),canDiscard() else{return}
         let item=Self.samples[i]
         rebuild(item.make(),mode:3,fit:true){self.url=nil;self.name=item.name}
@@ -203,7 +209,7 @@ final class Studio:ObservableObject {
         #endif
     }
     func save(asCopy:Bool=false){
-        if let native=SWWindow.current {native.save();return}
+        if let native{native.save();return}
         guard !busy,!atStart,chooser==nil,panel.isEmpty else{return}
         if drawingFile != nil{saveDrawing();return}
         if hasCommand{notice("先应用或取消当前特征。");return}
@@ -228,21 +234,31 @@ final class Studio:ObservableObject {
         if append && (!modeling || hasCommand){notice("请先完成当前操作。");return}
         var files=file.map{[$0]} ?? []
         if files.isEmpty{
-            let p=NSOpenPanel();p.allowsMultipleSelection=append;p.directoryURL=inFolder
+            let p=NSOpenPanel();p.allowsMultipleSelection = !forDrawing;p.directoryURL=inFolder
             if forDrawing{p.message="选择要生成工程图的零件或装配体。"}
             if append{p.message="可以多选，每个文件作为一个独立零部件插入，保留原始坐标。"}
-            let types=Self.formats + (append || forDrawing ? [] : NativeSWEngine.formats)
+            let types=Self.formats + NativeSWEngine.formats
             p.allowedContentTypes=types.compactMap{UTType(filenameExtension:$0)}
             guard p.runModal() == .OK else{return};files=p.urls
         }
-        if append{insertComponents(files);return}
-        guard let file=files.first else{return}
-        if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
-            guard !forDrawing else{notice("工程图需要实体模型。请打开 STEP 文件。");return}
-            SWWindow.open(file)
-            return
+        if append || forDrawing{
+            var resolved=[URL]()
+            for file in files{
+                if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
+                    guard let exchange=NativeDocument.exchangeFile(file) else{
+                        notice("找不到同名 STEP。可先打开原件查看，或选择配套的 STEP 实体文件。");return
+                    }
+                    resolved.append(exchange)
+                }else{resolved.append(file)}
+            }
+            files=resolved
         }
-        guard canDiscard() else{return}
+        if append{insertComponents(files);return}
+        if let book{book.open(files,drawing:forDrawing);return}
+        guard let file=files.first,canDiscard() else{return}
+        loadFile(file,forDrawing:forDrawing)
+    }
+    func loadFile(_ file:URL,forDrawing:Bool=false,as kind:DocumentKind?=nil){
         let ext=file.pathExtension.lowercased()
         do{
             guard Self.formats.contains(ext) else{throw StatusError("支持 SLDPRT、SLDASM、STEP、IGES、BREP 和 .axis 项目。")}
@@ -253,13 +269,13 @@ final class Studio:ObservableObject {
             }else{
                 var op=Feature("import",title)
                 op.asset=op.id+"."+ext
-                project=Project(features:[op],assets:[op.asset:try Data(contentsOf:file)])
+                project=Project(features:[op],assets:[op.asset:try Data(contentsOf:file)],assembly:kind.map{$0 == .assembly})
             }
-            rebuild(project,mode:3,fit:true){
+            rebuild(project,mode:3,fit:true,failure:{[weak self] _ in self?.openedFrom=nil}){
                 self.remember(file);self.url=ext=="axis" ? file:nil;self.name=title
                 if forDrawing{self.projectViews(wholeModel:true)}
             }
-        }catch{notice(error.localizedDescription)}
+        }catch{openedFrom=nil;notice(error.localizedDescription)}
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}

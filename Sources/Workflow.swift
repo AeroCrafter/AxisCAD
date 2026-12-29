@@ -69,10 +69,14 @@ extension Studio {
     }
     var startingAssembly:Bool{!atStart && doc.assembly==true && parts.isEmpty && doc.features.isEmpty && !hasCommand && manager==1}
     func newDocument(_ assembly:Bool) {
+        if let book{book.newModel(assembly);return}
         guard canDiscard() else{return}
+        createModel(assembly,name:assembly ? "装配体1":"零件1")
+    }
+    func createModel(_ assembly:Bool,name:String) {
         rebuild(Project(assembly:assembly),mode:3,fit:true){
             self.url=nil
-            self.name=assembly ? "装配体1":"零件1"
+            self.name=name
             self.tab=assembly ? 3:0
             if assembly{self.manager=1;self.treeVisible=true}
             self.show(assembly ? "插入零部件以开始装配":"选择基准面或绘制草图")

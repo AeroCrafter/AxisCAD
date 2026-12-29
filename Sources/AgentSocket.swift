@@ -81,7 +81,8 @@ enum AgentSocket {
         let fd=try create()
         defer{close(fd)}
         guard address({Darwin.connect(fd,$0,$1)})==0 else{throw StatusError(offline)}
-        try configure(fd,seconds:120)
+        let longWrite=name=="export" && (args["format"]==nil || ["sldprt","sldasm"].contains(args["format"] as? String ?? ""))
+        try configure(fd,seconds:longWrite ? 1860:120)
         try send(["tool":name,"arguments":args,"source":source],to:fd,limit:maxRequest)
         let result=try receive(fd,limit:maxReply)
         if let error=result["error"] as? String{throw StatusError(error)}

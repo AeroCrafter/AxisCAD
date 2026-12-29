@@ -104,9 +104,9 @@ struct DesktopMenu:View{
                         Button("浏览最近文档…    R"){s.presentHome(1)}
                     }
                     Divider()
-                    Button("保存为 SOLIDWORKS…     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
+                    Button("保存为 ."+s.saveExtension+"…     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
                     Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
-                    Menu("导出"){ForEach(toolset[5]){t in Button(t.title){s.trigger(t.id)}}}
+                    Menu("导出"){ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
                     Button("从零件或装配体制作工程图…"){s.startDrawing()}
                 }
                 Menu("编辑"){

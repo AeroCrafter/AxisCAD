@@ -15,10 +15,11 @@ enum DocumentKind: String, CaseIterable {
 
 extension Studio {
     var documentKind: DocumentKind {
+        if let native{return native.kind}
         if drawingFile != nil { return .drawing }
         return doc.assembly == true ? .assembly : .part
     }
-    var modeling: Bool { !atStart && drawingFile == nil && chooser==nil }
+    var modeling: Bool { !atStart && drawingFile == nil && native==nil && chooser==nil }
     func chooseDocument(advanced:Bool=false) {
         guard !busy,panel.isEmpty else{return}
         if let chooser{chooser.makeKeyAndOrderFront(nil);return}
@@ -35,7 +36,7 @@ extension Studio {
         case .drawing:
             if showing.isEmpty {
                 open(forDrawing:true)
-                if atStart && !busy && problem.isEmpty{chooseDocument()}
+                if atStart && !busy && problem.isEmpty && (book==nil || book?.current===self){chooseDocument()}
             }
             else if !hasCommand { projectViews(wholeModel: true) }
             else { notice("请先完成或取消正在编辑的特征。") }
@@ -91,6 +92,7 @@ struct DrawingWorkspace: View {
                 Text(s.basename+" — 工程图").frame(maxWidth:.infinity).overlay(TitleDrag())
                 CaptionButtons(studio:s)
             }.buttonStyle(.plain).frame(height:31).background(barColor)
+            if let book=s.book{DocumentTabs(book:book)}
             Divider()
             HStack(spacing:14) {
                 Button("返回模型",systemImage:"chevron.backward") { s.drawingFile=nil;s.show("返回模型") }

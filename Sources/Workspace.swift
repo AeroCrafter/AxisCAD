@@ -495,6 +495,7 @@ struct LayoutBody:View{
     var body:some View{
         VStack(spacing:0){
             StandardBar(s:s).zIndex(10)
+            if let book=s.book,!s.atStart{DocumentTabs(book:book)}
             if s.atStart || (s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty){
                 Color(nsColor:rgb("D5D6D8")).frame(maxWidth:.infinity,maxHeight:.infinity)
             }else{

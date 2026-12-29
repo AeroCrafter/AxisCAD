@@ -26,13 +26,15 @@ struct Workspace:View{
     @ObservedObject var s:Studio
     var body:some View{
         Group {
-            if let file=s.drawingFile {
+            if let native=s.native,let book=s.book {
+                NativeWorkspace(s:s,book:book,model:native).ignoresSafeArea(.container,edges:.top)
+            }else if let file=s.drawingFile {
                 DrawingWorkspace(s:s,file:file).ignoresSafeArea(.container,edges:.top).disabled(s.busy)
             } else {
                 LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).tint(teal)
             }
         }.frame(minWidth:920,minHeight:638).allowsHitTesting(s.chooser == nil).preferredColorScheme(.light)
-        .navigationTitle(s.atStart ? "AxisCAD" : s.basename+(s.dirty ? " *":"")+" — "+s.documentKind.rawValue+" · AxisCAD")
+        .navigationTitle(s.atStart ? "AxisCAD" : s.tabTitle+" — "+s.documentKind.rawValue+" · AxisCAD")
         .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}}),onDismiss:{
             let action=s.afterSheet;s.afterSheet=nil;action?()
         }){
@@ -48,52 +50,57 @@ struct Workspace:View{
     }
 }
 final class AppDelegate:NSObject,NSApplicationDelegate{
-    weak var s:Studio?
+    weak var book:DocumentBook?
     var monitor:Any?
-    var pending:URL?
-    func bind(_ studio:Studio){
-        if s != nil{return}
-        s=studio
+    var pending=[URL]()
+    func bind(_ book:DocumentBook){
+        if self.book != nil{return}
+        self.book=book
+        let studio=book.current
         monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] e in
-            if let native=SWWindow.current, NSApp.modalWindow == nil, e.charactersIgnoringModifiers?.lowercased()=="s",
-               e.modifierFlags.contains(.command) || e.modifierFlags.contains(.control) {
-                native.save();return nil
-            }
-            guard let s=self?.s,let w=NSApp.keyWindow,w===(s.ownerWindow ?? NSApp.mainWindow),
+            guard let book=self?.book,let w=NSApp.keyWindow,w===(book.current.ownerWindow ?? NSApp.mainWindow),
                   e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
+            let s=book.current
+            let flags=e.modifierFlags.intersection([.control,.command,.shift,.option])
+            if e.keyCode==48 && (flags == .control || flags == [.control,.shift]){
+                book.advance(flags.contains(.shift) ? -1:1);return nil
+            }
+            if e.charactersIgnoringModifiers?.lowercased()=="w",flags == .control || flags == .command{
+                book.close(s);return nil
+            }
+            if s.native != nil,e.charactersIgnoringModifiers?.lowercased()=="s",flags == .control || flags == .command{
+                s.save();return nil
+            }
             return s.handleKey(e,window:w) ? nil:e
         }
         // The initial Project is already empty. An asynchronous empty rebuild
         // would lose the Finder open event while the kernel reports busy.
-        if let file=pending {pending=nil;studio.open(file);return}
+        if !pending.isEmpty{book.open(pending);pending=[];return}
         #if AXIS_TEST
         if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
+            if ProcessInfo.processInfo.environment["AXIS_TABS_TEST"] != nil{tabsSmoke(book,folder:folder);return}
+            // The legacy regression driver deliberately reuses a single Studio.
+            studio.book=nil
             smoke(studio,folder:folder);return
         }
         #endif
         studio.show("选择文档类型，或打开已有文件")
         DispatchQueue.main.async {
-            if studio.atStart && !studio.busy && SWWindow.openWindows.isEmpty {studio.chooseDocument()}
+            if studio.atStart && !studio.busy {studio.chooseDocument()}
         }
     }
     func application(_ application:NSApplication,open urls:[URL]){
-        if let url=urls.first{if let s{s.open(url)}else{pending=url}}
+        if let book{book.open(urls)}else{pending.append(contentsOf:urls)}
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
-        guard let s else{return .terminateNow}
-        if s.busy || SWWindow.openWindows.contains(where: { $0.busy }) {return .terminateCancel}
-        for editor in SWWindow.openWindows where !editor.changes.isEmpty {
-            if let window=editor.window, !editor.windowShouldClose(window){return .terminateCancel}
-        }
-        if s.waiting != nil && !NSAlert.ask("仍在等待 SOLIDWORKS 写入","退出后请到共享目录取回结果。","退出"){return .terminateCancel}
-        if s.canDiscard(){try? FileManager.default.removeItem(at:s.temp);return .terminateNow}
-        return .terminateCancel
+        book?.terminate()==false ? .terminateCancel:.terminateNow
     }
 }
 struct AxisApp:App{
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject var studio=Studio()
+    @StateObject var book=DocumentBook()
+    var studio:Studio{book.current}
     @AppStorage("AxisDirectD") var directD=false
     init(){
         // Preserve an explicit D-key choice made before the bundle ID changed.
@@ -103,19 +110,20 @@ struct AxisApp:App{
     }
     var body:some Scene{
         Window("AxisCAD",id:"workspace"){
-            Workspace(s:studio).onAppear{delegate.bind(studio)}
+            Workspace(s:studio).id(studio.tabID).onAppear{delegate.bind(book)}
         }.windowStyle(.hiddenTitleBar).defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
         .commands{
             CommandGroup(replacing:.newItem){
                 Button("新建…"){studio.chooseDocument()}.keyboardShortcut("n")
                 Button("打开项目或模型…"){studio.open()}.keyboardShortcut("o")
+                Button("关闭当前文档"){book.close(studio)}.keyboardShortcut("w").disabled(studio.atStart || studio.working)
                 Button("插入零部件…"){studio.open(append:true)}.keyboardShortcut("i").disabled(!studio.modeling)
             }
             CommandGroup(replacing:.saveItem){
-                Button(studio.drawingFile != nil ? "保存 PDF…" : "保存为 SOLIDWORKS…"){studio.save()}.keyboardShortcut("s").disabled(studio.atStart)
+                Button(studio.drawingFile != nil ? "保存 PDF…" : "保存为 ."+studio.saveExtension+"…"){studio.save()}.keyboardShortcut("s").disabled(studio.atStart)
                 Button("另存为…"){studio.save(asCopy:true)}.keyboardShortcut("s",modifiers:[.command,.shift]).disabled(studio.atStart)
                 Button("存储可编辑工程副本…"){studio.archive(asCopy:true)}.disabled(!studio.modeling)
-                Button("SOLIDWORKS 写入设置…"){studio.trigger("group")}.disabled(!studio.modeling)
+                Button("SOLIDWORKS 写入设置…"){studio.panel="send"}.disabled(!studio.modeling)
             }
             CommandGroup(replacing:.undoRedo){
                 Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(!studio.modeling || (studio.sketching ? studio.sketchUndo.isEmpty:studio.history.isEmpty))
@@ -123,6 +131,7 @@ struct AxisApp:App{
             }
             CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling)}}
             CommandMenu("Agent"){AgentCommands(s:studio,agent:studio.agent)}
+            CommandMenu("文档"){Button("下一个文档"){book.advance(1)};Button("上一个文档"){book.advance(-1)};Divider();ForEach(book.tabs,id:\.tabID){tab in Button(tab.tabTitle){book.activate(tab)}}}
             CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}
