@@ -17,6 +17,20 @@ APP="$R/AxisCAD.app"
 RES="$APP/Contents/Resources"
 mkdir -p "$RES" "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"
+PLIST="$APP/Contents/Info.plist"
+if [ "${1:-}" = test ]; then
+    # A test runner must never claim a user's documents, Dock icon or app identity.
+    plutil -replace CFBundleName -string 'AxisCAD 验证' "$PLIST"
+    plutil -replace CFBundleDisplayName -string 'AxisCAD 验证' "$PLIST"
+    if [ "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = studio.aerocrafter.AxisCAD ]; then
+        plutil -replace CFBundleIdentifier -string studio.aerocrafter.AxisCAD.Validation "$PLIST"
+    fi
+    plutil -insert LSUIElement -bool YES "$PLIST"
+    plutil -remove CFBundleDocumentTypes "$PLIST"
+    plutil -remove UTExportedTypeDeclarations "$PLIST"
+elif [ -n "${AXIS_LOCAL_REVISION:-}" ]; then
+    plutil -insert AxisCADRevision -string "$AXIS_LOCAL_REVISION" "$PLIST"
+fi
 cp LICENSE NOTICE Resources/{StepRelayNative.pyz,Native2025.py,SWArchive2025.py,SWComponents2025.py,SWBody2025.py,SWMates2025.py,SWFeatures2025.py,Guide.txt,Part.png,Assembly.png,Drawing.pdf} "$R"/{LICENSE_LGPL_21,OCCT_LGPL_EXCEPTION}.txt "$RES/"
 if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];then
     swift -module-cache-path "$R/cache" scripts/Icon.swift "$R/AxisCAD.iconset"
