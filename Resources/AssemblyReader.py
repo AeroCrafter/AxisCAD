@@ -118,7 +118,11 @@ def inspect(source, output, library):
     if source.suffix.lower() == ".sldprt":
         # StepRelay supplies the preview, metadata, editable fields and a
         # fallback mesh. Replace only a successful single-part display.
-        relay["inspect"](source, output, library)
+        try:
+            relay["inspect"](source, output, library)
+        except UnsupportedFormat:
+            from NativeDetached import inspect as tessellate
+            tessellate(source,raw,output,relay)
         result = output / "result.json"
         info = json.loads(result.read_bytes())
         textures = Textures(source.parent, library, output)
@@ -297,6 +301,9 @@ def inspect(source, output, library):
     overview(source, raw, info)
     catalog(source, info, embedded)
     annotate(source, info)
+    if embedded:
+        import NativeInline
+        NativeInline.annotate(embedded,display,info)
     (output / "result.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
 
 

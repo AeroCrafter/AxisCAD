@@ -115,6 +115,41 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             }
         }
     }
+    if let path=env["AXIS_INLINE_PROJECT"] {
+        let input=URL(fileURLWithPath:path)
+        let folder=dir.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let standalone=dir.appendingPathComponent(UUID().uuidString+".SLDPRT")
+        let key="黑色电池.step.sldprt"
+        let fields=["I3621":4.98]
+        work.append {book.open([input])}
+        work.append {
+            let n=book.current.native!
+            guard let f=n.display?.file,let i=f.items.firstIndex(where:{$0.component==key}) else{preconditionFailure(n.problem)}
+            n.inspectTree(i)
+            precondition(n.selectedDepth?.embedded==key && n.treePart==nil)
+            n.treeInputs=fields.mapValues{String($0)}
+        }
+        work.append {
+            let n=book.current.native!
+            tabCapture(book.current,dir,"inline-edit")
+            n.saveDepth(input,n.selectedDepth!,mm:0,to:folder,fields:fields)
+        }
+        work.append {
+            let n=book.current.native!
+            guard n.source.deletingLastPathComponent().standardizedFileURL==folder.standardizedFileURL,
+                  let f=n.display?.file,let i=f.items.firstIndex(where:{$0.component==key}) else{preconditionFailure(n.problem)}
+            n.inspectTree(i)
+            precondition(n.selectedDepth?.fields?.first?.mm==4.98 && f.unplaced==0)
+            n.saveDepth(n.source,n.selectedDepth!,mm:0,to:standalone,fields:[:],detach:true)
+        }
+        work.append {
+            let n=book.current.native!
+            guard n.source.standardizedFileURL==standalone.standardizedFileURL,let f=n.display?.file else{preconditionFailure(n.problem)}
+            precondition(f.items.count==1 && f.faces>0 && n.selectedDepth?.fields?.first?.mm==4.98)
+            tabCapture(book.current,dir,"detached")
+            print("VERIFIED NATIVE EMBEDDED",f.faces)
+        }
+    }
     if let path=env["AXIS_DRIVE_PROJECT"] {
         let input=URL(fileURLWithPath:path)
         let folder=dir.appendingPathComponent(UUID().uuidString,isDirectory:true)

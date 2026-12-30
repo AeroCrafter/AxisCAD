@@ -576,7 +576,13 @@ def with_part(source, target, job):
         )
         report["drive"] = turned
         report["updated"] = sorted(set(report["updated"] + turned["updated"]))
-        check(nd.digest((output / Path(job["part"]).name).read_bytes()) == report["sha"])
+        if "component" in job and "part" not in job:
+            import NativeInline
+
+            saved = NativeInline.original((output / source.name).read_bytes(), job["component"])
+        else:
+            saved = (output / Path(job["part"]).name).read_bytes()
+        check(nd.digest(saved) == report["sha"])
         if ctypes.CDLL(None, use_errno=True).renamex_np(os.fsencode(output), os.fsencode(target), 4) != 0:
             raise OSError(ctypes.get_errno(), "不能创建装配副本。")
         return report

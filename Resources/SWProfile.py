@@ -55,15 +55,20 @@ def analytic(data, *, multiple=False):
     from sldprt2xt.xt.binary import parse_nodes
 
     span, tag, expanded, size = struct.unpack_from("<I16sII", data)
-    require(
-        span == size + 32
-        and span <= len(data)
-        and data[span - 4 : span] == bytes(4)
-        and 0 < expanded <= 8_000_000
-    )
-    inflater = zlib.decompressobj()
-    xt = bytearray(inflater.decompress(data[28 : span - 4], expanded + 1))
-    require(len(xt) == expanded and inflater.eof and xt.startswith(b"PS"))
+    if span > size + 32:
+        from NativeGeometry import transmit
+
+        xt = bytearray(transmit(data, 0))
+    else:
+        require(
+            span == size + 32
+            and span <= len(data)
+            and data[span - 4 : span] == bytes(4)
+            and 0 < expanded <= 8_000_000
+        )
+        inflater = zlib.decompressobj()
+        xt = bytearray(inflater.decompress(data[28 : span - 4], expanded + 1))
+        require(len(xt) == expanded and inflater.eof and xt.startswith(b"PS"))
     t = para.read_binary_transmit(bytes(xt))
     nodes, _ = parse_nodes(
         t.data, t.body_offset, base_schema(), current=None, header={}

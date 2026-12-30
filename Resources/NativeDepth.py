@@ -485,7 +485,7 @@ def annotate(source, info):
                     part.parent.resolve() != source.parent.resolve()
                     or part.is_symlink()
                     or not part.is_file()
-                    or part.stat().st_size > 2 * 1024**2
+                    or part.stat().st_size > 32 * 1024**2
                 ):
                     continue
                 raw = part.read_bytes()
@@ -500,9 +500,9 @@ def annotate(source, info):
                     if not any(r.get("curves") for r in history) and any(
                         r["type"] == "moMBimport_c" for r in history
                     ):
-                        import NativeImported
+                        from NativeImportCache import describe
 
-                        entry = NativeImported.annotate(raw, history)
+                        entry = describe(raw, history)
                     else:
                         entry = discover(raw, history)
                     if entry.get("fields"):
@@ -550,6 +550,7 @@ def edit_assembly(raw, part, shape, new, path, plan):
     from AssemblyReader import DisplayLists
     from NativeBores import Perforated, reshape, verify_cached_faces
     import NativeImported
+    import NativeExtruded
     from NativeDimensions import Plate, plate_mesh
 
     blocks = read_blocks(raw)
@@ -606,14 +607,54 @@ def edit_assembly(raw, part, shape, new, path, plan):
     check(zlib.crc32(display.data) == display.block.crc)
     pixels = bytearray(display.data)
     changed = 0
-    for a, b in display.sections.get(key, []):
+    regions = display.sections.get(key, [])
+    if not regions and isinstance(shape, NativeExtruded.SolidFeature):
+        # An assembly can retain its old display key after a part was renamed.
+        # Require matching creation IDs, a single unclaimed old key and the
+        # entire ordered face/vertex fingerprint of the actual referenced part.
+        from NativeLinks import local_file, feature_xml
+
+        primary = local_file(feature_xml(part.read_bytes()))
+        ref_id = model.get("swFileRef")
+        saved_file = next((m for m in tree.findall("./{*}swHeader/{*}swFile") if m.get("id") == ref_id), None)
+        if (
+            primary is not None
+            and saved_file is not None
+            and primary.get("swCreationTime")
+            and primary.get("swCreationTime") == saved_file.get("swCreationTime")
+        ):
+            part_data = unpack(find_block(read_blocks(part.read_bytes()), DISPLAY), 128 * 1024**2)
+
+            def fingerprint(section):
+                entries = []
+                for t in iter_tables(section):
+                    first, n = t.descriptors[1]
+                    entries.append(
+                        (
+                            tuple(round(x, 10) for x in doubles(section, t.end + 12, 10)),
+                            digest(section[first : first + n * 12]),
+                        )
+                    )
+                return sorted(entries)
+
+            original_print = fingerprint(part_data)
+            matches = [
+                (a, b)
+                for k, pairs in display.sections.items()
+                if k.endswith(".sldprt") and k not in files.values()
+                for a, b in pairs
+                if original_print and fingerprint(display.data[a:b]) == original_print
+            ]
+            if len(matches) == 1:
+                regions = matches
+    for a, b in regions:
         section = display.data[a:b]
         if not next(iter_tables(section), None):
             continue
         if isinstance(shape, Perforated):
             if verify_faces:
                 verify_cached_faces(section, shape)
-            if isinstance(shape, NativeImported.SplitBody):
+            if isinstance(shape, (NativeImported.SplitBody, NativeExtruded.SolidFeature)):
                 changed_section = NativeImported.reshape(section, shape, new)
             else:
                 changed_section = reshape(section, shape, new)
@@ -691,6 +732,10 @@ def save(source, target, job):
         from NativeDrive import with_part
 
         return with_part(source, target.absolute(), job)
+    if "component" in job and "part" not in job:
+        import NativeInline
+
+        return NativeInline.save(source, target, job)
     part = Path(job["part"]).absolute()
     assembly = source.suffix.lower() == ".sldasm"
     check(

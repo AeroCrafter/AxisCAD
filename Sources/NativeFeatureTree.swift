@@ -44,8 +44,7 @@ struct SWFeatureList: View {
   @State private var query = ""
 
   private var fields: [NativeDepth.Field] {
-    guard let part = model.treePart else { return [] }
-    return model.display?.file.editable?[part.path]?.fields ?? []
+    model.selectedDepth?.fields ?? []
   }
   private var title: String {
     if let i = instance, let file = model.display?.file, file.items.indices.contains(i) { return file.items[i].title }
@@ -240,18 +239,23 @@ struct SWFeatureList: View {
         } else {
           if fields.first?.key.hasPrefix("I") == true {
             HStack {
-              Text("导入件 · 识别通孔").fontWeight(.medium)
+              Text(model.selectedDepth?.embedded == nil ? "导入实体" : "内嵌零件").fontWeight(.medium)
               Spacer()
               Button("识别特征…") { model.recognize(key){faces=$0} }
                 .disabled(!model.treeInputs.isEmpty || !selectable)
             }
+          }
+          if model.selectedDepth?.embedded != nil {
+            Button("单独另存内嵌件为 SLDPRT…"){model.saveTree(detach:true)}
+              .buttonStyle(.link).disabled(!selectable)
+              .help("单独保存当前几何和尺寸。保留装配中的原始引用。")
           }
           if !mirrors.isEmpty {
             Text("同步镜像件 · " + mirrors.joined(separator:"、")).font(.caption).foregroundStyle(teal)
               .lineLimit(2)
           }
           if instance != nil {
-            let count = model.display?.file.items.filter { $0.part == model.treePart?.path }.count ?? 0
+            let count = model.display?.file.items.filter { $0.component == key }.count ?? 0
             Text("修改影响 \(count) 个实例 · 保存时复算可识别的关联配合")
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
           }

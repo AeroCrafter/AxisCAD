@@ -1,4 +1,4 @@
-"""Recognize paired half-cylinder through holes and edit an existing imported B-rep.
+"""Recover editable features from an imported B-rep and write analytic geometry.
 
 The imported feature remains intact. Inferred dimensions are reconstructed on
 read and never masquerade as original sketch IDs.
@@ -9,6 +9,7 @@ import struct
 from dataclasses import dataclass, replace
 
 import NativeBores as bores
+import NativeBodyEdit as edit
 from NativeDepth import (
     CONFIG,
     DISPLAY,
@@ -19,17 +20,13 @@ from NativeDepth import (
     doubles,
     iter_tables,
     near,
-    partition,
     put,
     rewrite,
     similar,
-    unpack,
 )
-from NativeDimensions import solid
-from NativeGeometry import bodies, parse
+from NativeGeometry import parse
 from NativeRadial import circle_offset
 from NativeRecognition import LOCAL
-from sldprt.blocks import find_block, read_blocks
 
 
 @dataclass
@@ -47,11 +44,12 @@ class Bore:
     radius: float
     radii: tuple
     markers: tuple
+    body: int = 0
+    caps: tuple = ()
 
 
-def read(raw):
-    blocks = read_blocks(raw)
-    return {name: unpack(find_block(blocks, name), 8 * 1024**2) for name in (LOCAL, DISPLAY, CONFIG, LW)}
+def read(raw, display=None):
+    return edit.payload(raw, display)
 
 
 def scan_face(wall, lookup, xt):
@@ -111,17 +109,21 @@ def scan_face(wall, lookup, xt):
     return walls.pop(), axis, tuple(center), tuple(sorted(ends)), r, radii, markers
 
 
-def sectors(data, profile):
+def sectors(data, profile, cache=None):
     result = []
     r = profile.radius
     c = profile.center
     axis = profile.axis
     uv = [i for i in range(3) if i != axis]
-    for t in iter_tables(data):
-        box = doubles(data, t.end + 12, 10)
+    if cache is None:
+        cache = [(t, doubles(data, t.end + 12, 10)) for t in iter_tables(data)]
+    for t, box in cache:
         if not similar((box[axis + 6], box[axis + 3]), profile.ends):
             continue
-        if all(c[j] - r - 1e-9 <= box[j + 6] <= box[j + 3] <= c[j] + r + 1e-9 for j in uv):
+        if all(
+            c[j] - r - 1e-9 <= box[j + 6] <= c[j] + 1e-9 and c[j] - 1e-9 <= box[j + 3] <= c[j] + r + 1e-9
+            for j in uv
+        ) and near(max(abs(box[i + j] - c[j]) for i in (3, 6) for j in uv), r):
             result.append((t, box))
     check(len(result) == 2, "圆孔壁与显示记录不符。")
     for j in uv:
@@ -132,21 +134,30 @@ def sectors(data, profile):
     return result
 
 
-def recognize(raw):
-    s = read(raw)
-    data = s[LOCAL]
-    records = list(bodies(data))
-    check(len(records) == 1)
-    start, end, xt = records[0]
-    check(
-        end + 4 == len(data)
-        and start >= 14
-        and struct.unpack_from("<I", data, start - 5)[0] == end - start + 5
-    )
-    nodes = parse(xt)
-    check(sum(q.name == "BODY" for q in nodes) == 1)
-    boxes = [doubles(s[DISPLAY], t.end + 12, 10) for t in iter_tables(s[DISPLAY])]
-    check(len(boxes) == sum(n.name == "FACE" for n in nodes))
+def blind_ends(wall, lookup, hole):
+    # Determine the material side of each planar end, including counterbores.
+    face = lookup[wall.values["owner"]].values
+    start = lookup[face["loop"]].values["halfedge"]
+    h = start
+    result = []
+    for _ in range(4):
+        half = lookup[h].values
+        edge = lookup[lookup[half["edge"]].values["curve"]]
+        if edge.name == "CIRCLE":
+            neighbour = lookup[half["other"]].values
+            plane = lookup[lookup[neighbour["loop"]].values["face"]].values
+            surface = lookup[plane["surface"]].values
+            z = edge.values["centre"][hole.axis]
+            direction = surface["normal"][hole.axis] * (1 if surface["sense"] == plane["sense"] else -1)
+            if (direction > 0) == near(z, hole.ends[0]):
+                result.append(z)
+        h = half["forward"]
+    return tuple(sorted(result))
+
+
+def split_holes(xt, nodes, display, tables, index, multiple):
+    if sum(q.name == "BODY" for q in nodes) != 1:
+        return []
     lookup = {n.index: n for n in nodes}
     pairs = {}
     holes = []
@@ -170,16 +181,66 @@ def recognize(raw):
             hole = Bore(
                 str(min(mate, wall.index)), c, axis, ends, r, tuple(sorted(rad | radii)), tuple(sorted(pts))
             )
-            sectors(s[DISPLAY], hole)
+            if multiple:
+                hole.key = f"{index + 1}.{hole.key}"
+            hole.body = index
+            hole.caps = blind_ends(wall, lookup, hole)
+            check(len(hole.caps) <= 1)
+            if tables:
+                sectors(display, hole, tables)
             holes.append(hole)
         except (ValueError, KeyError, IndexError, struct.error, StopIteration):
             continue
-    check(0 < len(holes) <= 64)
-    return SplitBody([], doubles(s[LW], 4, 10), bores.signature(boxes), span=(start, end), axes=tuple(holes))
+    return holes
 
 
-def annotate(raw, history):
-    shape = recognize(raw)
+def recognize(raw, display=None):
+    s = read(raw, display)
+    data = s[LOCAL]
+    records = edit.local_bodies(data)
+    tables = [(t, doubles(s[DISPLAY], t.end + 12, 10)) for t in iter_tables(s[DISPLAY])]
+    check(tables or (display is None and len(s[DISPLAY]) < 16384))
+    holes = []
+    for index, (begin, end, xt) in enumerate(records):
+        nodes = parse(xt)
+        candidates = split_holes(xt, nodes, s[DISPLAY], tables, index, len(records) > 1)
+        if candidates and len(records) > 1:
+            try:
+                edit.solid(data[begin:end])
+            except (ValueError, RuntimeError, IndexError, KeyError):
+                continue
+        holes.extend(candidates)
+    check(0 < len(holes) <= 256, "无可直接修改的双半圆柱孔壁。")
+    return SplitBody(
+        [],
+        doubles(s[LW], 4, 10),
+        bores.signature([b for t, b in tables]),
+        span=tuple((a, b) for a, b, _ in records),
+        axes=tuple(holes),
+    )
+
+
+def annotate(raw, history, display=None):
+    import NativeBoss
+    import NativeExtruded
+    import NativeStation
+
+    # Probe short, isolated pin partitions first on large components. This
+    # avoids parsing many MiB of unrelated splines just to find a driver.
+    readers = [recognize, NativeExtruded, NativeBoss, NativeStation]
+    if len(raw) > 4 * 1024**2:
+        readers = [NativeBoss, recognize, NativeExtruded, NativeStation]
+    for reader in readers:
+        try:
+            if reader is recognize:
+                shape = recognize(raw, display)
+                break
+            candidate = reader.recognize(raw, display)
+        except ValueError:
+            continue
+        return reader.label(candidate, history, raw)
+    else:
+        raise ValueError("尚未定位到可独立修改的实体特征。")
     controls = []
     dims = []
     for i, h in enumerate(shape.axes, 1):
@@ -191,11 +252,11 @@ def annotate(raw, history):
         )
         controls.append(
             {
-                "coordinates": center + " mm",
+                "coordinates": (f"实体 {h.body + 1} · " if len(shape.span) > 1 else "") + center + " mm",
                 "key": "I" + h.key,
                 "feature": "recognized",
                 "name": name,
-                "title": "通孔直径",
+                "title": "盲孔直径" if h.caps else "通孔直径",
                 "mm": round(h.radius * 2000, 8),
             }
         )
@@ -204,7 +265,7 @@ def annotate(raw, history):
         {
             "number": "recognized",
             "type": "RecognizedHoles",
-            "name": "识别特征 · 通孔",
+            "name": "识别特征 · 圆孔" if any(h.caps for h in shape.axes) else "识别特征 · 通孔",
             "config": history[0]["config"],
             "state": "active",
             "dimensions": dims,
@@ -214,6 +275,18 @@ def annotate(raw, history):
 
 
 def reshape(data, before, after):
+    if not isinstance(before, SplitBody):
+        import NativeBoss
+
+        if isinstance(before, NativeBoss.Feature):
+            return NativeBoss.reshape(data, before, after)
+        import NativeStation
+
+        if isinstance(before, NativeStation.Feature):
+            return NativeStation.reshape(data, before, after)
+        import NativeExtruded
+
+        return NativeExtruded.reshape(data, before, after)
     from NativeParameters import no_inversions
 
     out = bytearray(data)
@@ -250,6 +323,12 @@ def reshape(data, before, after):
                 points.add(pt)
         check(points)
         for t in iter_tables(data):
+            box = doubles(data, t.end + 12, 10)
+            if any(near(box[old.axis + 6], z) and near(box[old.axis + 3], z) for z in old.caps) and all(
+                near(box[j + 3], center[j] + old.radius) and near(box[j + 6], center[j] - old.radius)
+                for j in uv
+            ):
+                put(out, t.end + 12, *bounds(moved(box[6:9]), moved(box[3:6])))
             first, count = t.descriptors[1]
             for pos in range(first, first + 12 * count, 12):
                 pt = struct.unpack_from("<3f", data, pos)
@@ -262,9 +341,21 @@ def reshape(data, before, after):
     return bytes(out)
 
 
-def change(raw, fields):
-    s = read(raw)
-    before = recognize(raw)
+def change(raw, fields, display=None):
+    if fields and all(k.startswith("IS") for k in fields):
+        import NativeStation
+
+        return NativeStation.change(raw, fields, display)
+    if fields and all(k.startswith("IB") for k in fields):
+        import NativeBoss
+
+        return NativeBoss.change(raw, fields, display)
+    if fields and all(k.startswith("IP") for k in fields):
+        import NativeExtruded
+
+        return NativeExtruded.change(raw, fields, display)
+    s = read(raw, display)
+    before = recognize(raw, display)
     check(set(fields) <= {"I" + p.key for p in before.axes})
     after = replace(
         before,
@@ -272,12 +363,41 @@ def change(raw, fields):
             replace(p, radius=fields["I" + p.key] / 2000) if "I" + p.key in fields else p for p in before.axes
         ),
     )
-    data = s[LOCAL]
-    start, end = before.span
-    source = data[start:end]
-    xt, _, tag, rest = bores.analytic(source)
+    records = edit.local_bodies(s[LOCAL])
+    changes = []
+    parts = {}
+    ids = {a.body for a, b in zip(before.axes, after.axes, strict=True) if not near(a.radius, b.radius)}
+    check(ids, "请先修改直径。")
+    for index in ids:
+        start, end, transmit = records[index]
+        item = s[LOCAL][start:end]
+        xt = bytearray(transmit)
+        pairs = [(a, b) for a, b in zip(before.axes, after.axes, strict=True) if a.body == index]
+        volume, area = apply(xt, pairs)
+        updated = edit.encode(item, xt)
+        changes.append(edit.compare(item, updated, volume, area))
+        parts[index] = updated
+    saved = edit.replace_local(s[LOCAL], records, parts)
+    edits = {LOCAL: saved, CONFIG: edit.mass_delta(s[CONFIG], changes)}
+    pixels = reshape(s[DISPLAY], before, after) if before.face_boxes else s[DISPLAY]
+    if display is None:
+        edits[DISPLAY] = pixels
+    result = rewrite(raw, edits)
+    back = recognize(result, pixels if display is not None else None)
+    check(
+        len(back.axes) == len(after.axes)
+        and all(
+            a.key == b.key and near(a.radius, b.radius) and similar(a.center, b.center)
+            for a, b in zip(after.axes, back.axes, strict=True)
+        ),
+        "重开时通孔位置或尺寸发生变化。",
+    )
+    return before, after, result
+
+
+def apply(xt, pairs):
     delta = area = 0
-    for a, b in zip(before.axes, after.axes, strict=True):
+    for a, b in pairs:
         if near(a.radius, b.radius):
             continue
         check(0.00001 < b.radius < 0.5)
@@ -293,32 +413,5 @@ def change(raw, fields):
             put(xt, pos, *vals, endian=">")
         length = a.ends[1] - a.ends[0]
         delta += math.pi * (a.radius * a.radius - b.radius * b.radius) * length
-        area += 2 * math.pi * (b.radius - a.radius) * (length - a.radius - b.radius)
-    check(any(not near(a.radius, b.radius) for a, b in zip(before.axes, after.axes)), "请先修改直径。")
-    newbody = partition(xt, tag, rest)
-    old, _ = solid(source)
-    new, props = solid(newbody)
-    check(
-        new["edges"] == old["edges"]
-        and new["faces"] == old["faces"]
-        and abs(new["volume_mm3"] - old["volume_mm3"] - delta * 1e9) < 1e-4
-        and abs(new["area_mm2"] - old["area_mm2"] - area * 1e6) < 1e-4,
-        "改动影响相邻面，停止保存。",
-    )
-    saved = bytearray(data[:start]) + newbody + data[end:]
-    struct.pack_into("<I", saved, start - 5, len(newbody) + 5)
-    edits = {
-        LOCAL: saved,
-        DISPLAY: reshape(s[DISPLAY], before, after),
-        CONFIG: bores.mass_cache(s[CONFIG], old, new, props),
-    }
-    result = rewrite(raw, edits)
-    back = recognize(result)
-    check(
-        len(back.axes) == len(after.axes)
-        and all(
-            a.key == b.key and near(a.radius, b.radius) for a, b in zip(after.axes, back.axes, strict=True)
-        ),
-        "重开时通孔位置或尺寸发生变化。",
-    )
-    return before, after, result
+        area += 2 * math.pi * (b.radius - a.radius) * (length - (1 - len(a.caps)) * (a.radius + b.radius))
+    return delta, area

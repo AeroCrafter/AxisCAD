@@ -229,7 +229,7 @@ def plate_mesh(data, old, new):
     return bytes(out)
 
 
-def solid(data, *, multiple=False):
+def solid(data, *, multiple=False, precise=False):
     # Native B-rep to Open CASCADE in memory. Never construct an exchange file.
     sys.path.insert(0, str(nd.TOOLS / "sld2step"))
     from OCP.BRepGProp import BRepGProp
@@ -244,7 +244,18 @@ def solid(data, *, multiple=False):
     for shape, part in zip(shapes, report.bodies, strict=True):
         check(part["valid"] and part["solids"] == 1 and not part["face_errors"], "实体检查失败。")
         local = GProp_GProps()
-        BRepGProp.VolumeProperties_s(shape, local)
+        if precise:
+            # Adaptive quadrature is needed to resolve a small cap displacement
+            # against a very large tapered or spline-trimmed solid.
+            error = BRepGProp.VolumeProperties_s(shape, local, 1.0e-11, True, False)
+            check(0 <= error < 1.0e-8, "体积积分未收敛。")
+            surface = GProp_GProps()
+            error = BRepGProp.SurfaceProperties_s(shape, surface, 1.0e-11, False)
+            check(0 <= error < 1.0e-8 and surface.Mass() > 0, "表面积积分未收敛。")
+            part["volume_mm3"] = local.Mass()
+            part["area_mm2"] = surface.Mass()
+        else:
+            BRepGProp.VolumeProperties_s(shape, local)
         check(local.Mass() > 0)
         props.Add(local)
     body = report.bodies[0]

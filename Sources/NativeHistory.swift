@@ -10,6 +10,7 @@ struct NativeDepth: Decodable {
   }
   let fields: [Field]?
   let basic: Bool?
+  let embedded: String?
   let sha: String
   let mm: Double
   var label: String {
@@ -72,19 +73,27 @@ extension NativeDocument {
     return URL(fileURLWithPath:path)
   }
 
-  func saveTree() {
-    guard !busy, !treeInputs.isEmpty, let part=treePart, let depth=display?.file.editable?[part.path] else{return}
+  var selectedDepth:NativeDepth? {
+    guard let file=display?.file else{return nil}
+    if let path=treePart?.path {return file.editable?[path]}
+    guard let i=treeInstance,file.items.indices.contains(i),let key=file.items[i].component else{return nil}
+    return file.editable?["inline/"+key]
+  }
+
+  func saveTree(detach:Bool=false) {
+    guard !busy, (!treeInputs.isEmpty || detach), let depth=selectedDepth else{return}
+    guard let part = treePart ?? (depth.embedded == nil ? nil : source) else{return}
     var values=[String:Double]()
     for (key,raw) in treeInputs {
       let text=raw.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
       guard let value=Double(text), value.isFinite, value>0 else { problem="请输入有效的毫米数值。"; return }
       values[key]=value
     }
-    let assembly=kind == .assembly
+    let assembly=kind == .assembly && !detach
     let panel=NSSavePanel()
     panel.directoryURL=source.deletingLastPathComponent()
-    let name=source.deletingPathExtension().lastPathComponent
-    panel.nameFieldStringValue = assembly ? name + " 特征修改" : name + " 修改.SLDPRT"
+    let name=detach ? ((depth.embedded ?? "") as NSString).deletingPathExtension : source.deletingPathExtension().lastPathComponent
+    panel.nameFieldStringValue = assembly ? name + " 特征修改" : name + " 修改"
     if assembly {
       panel.nameFieldLabel="新文件夹"
       panel.message="保存原生装配及关联文件，更新同一零件的所有实例。无法满足的配合会阻止保存。"
@@ -97,14 +106,14 @@ extension NativeDocument {
       guard values.count == 1, let height=values["height"] else { return }
       saveDepth(part,depth,mm:height,to:url)
     } else {
-      saveDepth(part,depth,mm:depth.mm,to:url,fields:values)
+      saveDepth(part,depth,mm:depth.mm,to:url,fields:values,detach:detach)
     }
   }
 
-  func saveDepth(_ part: URL, _ depth: NativeDepth, mm: Double, to target: URL, fields: [String:Double]? = nil) {
-    guard let display, !busy, changes.isEmpty, !hasNativeEdits, display.file.editable?[part.path]?.sha == depth.sha else { return }
+  func saveDepth(_ part: URL, _ depth: NativeDepth, mm: Double, to target: URL, fields: [String:Double]? = nil,detach:Bool=false) {
+    guard let display, !busy, changes.isEmpty, !hasNativeEdits, display.file.editable?[depth.embedded.map{"inline/"+$0} ?? part.path]?.sha == depth.sha else { return }
     let input = source
-    let project = kind == .assembly
+    let project = kind == .assembly && !detach
     var coupling:[String:Any]?
     if project,let drive,!driveOffset.isEmpty {
       guard let angle=Double(driveOffset.replacingOccurrences(of:",",with:".")),angle.isFinite,abs(angle)<=3600 else {
@@ -125,6 +134,7 @@ extension NativeDocument {
       let result = Result { () -> String in
         var job: [String: Any] = ["sourceSHA": oldSHA, "part": part.path, "partSHA": depth.sha, "mm": mm]
         if let fields { job["fields"] = fields }
+        if let key=depth.embedded { job["component"]=key;job["part"]=nil;job["detach"]=detach }
         if let driveJob { job["drive"] = driveJob }
         var info = Data()
         try NativeSWEngine.run([fields == nil ? "depth" : "features", input.path, target.path],
@@ -164,12 +174,18 @@ struct SWComponentTree: View {
     return file.items[i].part
   }
 
+  private func depth(_ row:SWTreeRow) -> NativeDepth? {
+    guard let i=row.index,file.items.indices.contains(i) else{return nil}
+    let item=file.items[i]
+    return (item.part ?? item.component.map{"inline/"+$0}).flatMap{file.editable?[$0]}
+  }
+
   private func visible(_ filter: Bool) -> [Int] {
     var result = [Int]()
     var collapsed: Int?
     for (i, row) in rows.enumerated() {
       if filter {
-        if model.editableOnly && part(row).flatMap({ file.editable?[$0] }) == nil { continue }
+        if model.editableOnly && depth(row) == nil { continue }
         if !model.search.isEmpty && !row.label.localizedCaseInsensitiveContains(model.search) { continue }
       } else {
         if let depth = collapsed, row.depth > depth { continue }
@@ -205,7 +221,7 @@ struct SWComponentTree: View {
           Text(row.name).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
           if row.suppressed { Text("已压缩").font(.caption).foregroundStyle(.secondary) }
-          if let local, let value = file.editable?[local] {
+          if let value=depth(row) {
             Text(value.label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
           }
         }.padding(.leading, flat ? 10 : CGFloat(10 + min(5, row.depth)*12))
@@ -266,13 +282,15 @@ struct SWComponentTree: View {
               Button("原始特征树"){ model.inspectTree(i) }.controlSize(.small)
               Text("\(n) 个尺寸").font(.callout).foregroundStyle(.secondary)
               Spacer()
-              if let path = item.part, file.editable?[path] != nil {
+              if let path = item.part ?? item.component.map({"inline/"+$0}), file.editable?[path] != nil {
                 Button("修改尺寸…"){model.inspectTree(i)}.buttonStyle(.borderedProminent).controlSize(.small)
               }
             }
           }
           if let path=item.part {
             Button("单独打开零件"){ model.owner?.book?.open([URL(fileURLWithPath:path)]) }.buttonStyle(.link)
+          } else if let k=item.component,file.editable?["inline/"+k] != nil {
+            Text("内嵌零件 · 随装配保存").font(.caption).foregroundStyle(.secondary)
           } else { Text("嵌入零件 · 只读").font(.caption).foregroundStyle(.secondary) }
         }.padding(12)
       }
