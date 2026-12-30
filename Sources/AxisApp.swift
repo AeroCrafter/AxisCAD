@@ -100,12 +100,55 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         book?.terminate()==false ? .terminateCancel:.terminateNow
     }
 }
+#if AXIS_TEST
+// Retain a real ordered window for hit testing, layout and bitmap capture.
+// Test processes must never take mouse input or cover a user's document.
+@MainActor private final class BackgroundChecks:NSObject {
+    static let shared=BackgroundChecks()
+    private var started=false
+    private var verified=false
+
+    func install() {
+        guard !started,ProcessInfo.processInfo.environment["AXIS_SMOKE"] != nil else{return}
+        started=true
+        let app=NSApplication.shared
+        if app.activationPolicy() != .accessory {app.setActivationPolicy(.accessory)}
+        let center=NotificationCenter.default
+        for event in [NSWindow.didUpdateNotification,NSWindow.didChangeOcclusionStateNotification,
+                      NSWindow.didBecomeKeyNotification,NSWindow.didBecomeMainNotification,
+                      NSWindow.didMoveNotification,NSWindow.didResizeNotification] {
+            center.addObserver(self,selector:#selector(prepare(_:)),name:event,object:nil)
+        }
+        center.addObserver(self,selector:#selector(refresh),name:NSApplication.willUpdateNotification,object:app)
+        refresh()
+    }
+    @objc private func prepare(_ note:Notification){
+        if let window=note.object as? NSWindow {hide(window)}
+    }
+    @objc private func refresh(){
+        for window in NSApp.windows {hide(window)}
+    }
+    private func hide(_ window:NSWindow){
+        if !window.ignoresMouseEvents {window.ignoresMouseEvents=true}
+        if window.alphaValue != 0 {window.alphaValue=0}
+        if !verified,window.isVisible,window.frame.width>800 {
+            precondition(NSApp.activationPolicy() == .accessory && window.alphaValue==0 && window.ignoresMouseEvents)
+            verified=true
+            print("TEST WINDOW accessory, transparent and mouse passthrough")
+        }
+    }
+}
+#endif
+
 struct AxisApp:App{
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var book=DocumentBook()
     var studio:Studio{book.current}
     @AppStorage("AxisDirectD") var directD=false
     init(){
+        #if AXIS_TEST
+        BackgroundChecks.shared.install()
+        #endif
         // Preserve an explicit D-key choice made before the bundle ID changed.
         if let prior=UserDefaults(suiteName:"studio.c81.AxisCAD")?.object(forKey:"AxisDirectD") as? Bool{
             UserDefaults.standard.register(defaults:["AxisDirectD":prior])
