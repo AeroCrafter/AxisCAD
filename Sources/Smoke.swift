@@ -200,6 +200,7 @@ func smoke(_ s:Studio,folder:String){
         s.rebuild(Project.returnBend(),mode:3,fit:true){
             Task{@MainActor in
                 let window=s.ownerWindow ?? NSApp.windows.first{$0.isVisible && $0.frame.width>800}!
+                let originalFrame=window.frame
                 window.setContentSize(NSSize(width:960,height:665))
                 try? await Task.sleep(nanoseconds:500_000_000)
                 record(dir,"narrow")
@@ -220,6 +221,7 @@ func smoke(_ s:Studio,folder:String){
                 try? await Task.sleep(nanoseconds:500_000_000)
                 record(dir,"compact")
                 precondition(s.doc.features.count==6 && !s.dirty && s.history.isEmpty)
+                window.setFrame(originalFrame,display:false)
                 store.removePersistentDomain(forName:CommandLayout.testDomain)
                 print("PASS command layout validation and round trip, hidden tabs, grouping, page shortcut, narrow window, no document mutations")
                 fflush(stdout);exit(0)

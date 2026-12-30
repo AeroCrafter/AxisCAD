@@ -123,7 +123,23 @@ func sketchNavigationSmoke(_ s: Studio,_ dir: URL, input: @escaping (NSView)->Sk
                 precondition(s.draft?.sketchOffset==CGPoint(x:5,y:-3))
                 s.historyStep(false);precondition(s.draft?.sketchOffset == .zero)
                 let save=s.draft
-                drag(sheet.screen(CGPoint(x:-40,y:25)),sheet.screen(CGPoint(x:-35,y:14)))
+                // A fixed off-sketch position can fall behind the heads-up toolbar
+                // after panning and zooming in a small window. Dispatch through
+                // the actual blank part of the canvas, without forcing Option.
+                let canvas=surface!
+                let safe=canvas.bounds.insetBy(dx:44,dy:62)
+                let starts=[CGPoint(x:-40,y:25),CGPoint(x:-40,y:0),CGPoint(x:0,y:-30),CGPoint(x:-34,y:-26)]
+                let blank=starts.compactMap{uv -> CGPoint? in
+                    let p=sheet.screen(uv)
+                    guard safe.contains(p),!s.onSketchGeometry(uv) else{return nil}
+                    let hit=root.hitTest(canvas.convert(p,to:root.superview))
+                    guard hit === canvas || hit?.isDescendant(of:canvas)==true else{return nil}
+                    return p
+                }
+                guard let start=blank.first else{preconditionFailure("No visible unoccupied sketch canvas")}
+                let end=CGPoint(x:start.x+31,y:start.y+43)
+                print("BLANK DRAG",canvas.bounds.size,start,end,"first candidate",sheet.screen(starts[0]))
+                drag(start,end)
                 precondition(s.sketchCamera.projection != sheet && s.draft==save)
                 s.trigger("solve");precondition(s.sketchFreedom==nil)
                 s.trigger("relations");precondition(s.floatingBar=="relations");s.escapeCommand()
