@@ -18,7 +18,7 @@ def circle_offset(xt, node):
     return at
 
 
-def bands(xt, nodes, boxes, env, *, by_face=False):
+def bands(xt, nodes, boxes, env, *, by_face=False, allow_envelope=False):
     lookup = {n.index: n for n in nodes}
     # One infinite cylindrical surface can be shared by separated
     # faces on both sides of a through cut. Keep the rims face-specific.
@@ -36,7 +36,7 @@ def bands(xt, nodes, boxes, env, *, by_face=False):
             axis = next(i for i, x in enumerate(d["axis"]) if near(abs(x), 1))
             uv = [i for i in range(3) if i != axis]
             outside = d["sense"] == face["sense"]
-            if outside:
+            if outside and not allow_envelope:
                 # An external shoulder must be strictly within the part envelope.
                 check(all(env[6 + i] + 1e-6 < center[i] - r < center[i] + r < env[3 + i] - 1e-6 for i in uv))
             ends = []

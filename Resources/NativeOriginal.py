@@ -203,6 +203,18 @@ def candidates(s, history, source, *, verify=True):
     return result
 
 
+def extra_controls(s, history, source):
+    import NativeChamfer
+
+    try:
+        options, _ = NativeChamfer.inspect(s, history, source)
+    except ValueError:
+        import NativeTurn
+
+        return [c.param for c in NativeTurn.descriptor(s, history, source).cuts]
+    return [q[0] for q in options.values()]
+
+
 def controls(path, raw, history):
     sources = provenance(path)
     if sources and (len(sources) > 1 or sources[0].index != 0):
@@ -219,11 +231,14 @@ def controls(path, raw, history):
         from NativeEndFace import options as end_options
         import NativeMidpoint
 
-        active = end_options(s, history, sources[0])
-        fields = [op.param for op in active.values()]
-        for op in active.values():
-            if op.midpoint:
-                fields.insert(0, NativeMidpoint.control(op, history))
+        try:
+            active = end_options(s, history, sources[0])
+            fields = [op.param for op in active.values()]
+            for op in active.values():
+                if op.midpoint:
+                    fields.insert(0, NativeMidpoint.control(op, history))
+        except ValueError:
+            fields = extra_controls(s, history, sources[0])
     return dict(sha=nd.digest(raw), mm=0, fields=fields)
 
 
@@ -239,6 +254,14 @@ def change(path, raw, fields, history):
         return NativeShank.change(raw, history, sources, fields)
     check(len(sources) == 1 and sources[0].index == 0)
     s = payload(raw)
+    if all(k.startswith("ER") for k in fields):
+        import NativeTurn
+
+        return NativeTurn.change(s, raw, fields, history, sources[0])
+    if all(k.startswith("EA") for k in fields):
+        import NativeChamfer
+
+        return NativeChamfer.change(s, raw, fields, history, sources[0])
     if all(k.startswith("E") for k in fields):
         import NativeEndFace
 

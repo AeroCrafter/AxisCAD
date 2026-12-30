@@ -70,6 +70,10 @@ def replace_local(data, records, edits):
 def compare(before, after, volume=None, area=None, multiple=False, precise=False, selected=None):
     old, a = solid(before, multiple=multiple, precise=precise, selected=selected)
     new, b = solid(after, multiple=multiple, precise=precise, selected=selected)
+    return verify(old, a, new, b, volume, area)
+
+
+def verify(old, a, new, b, volume, area):
     check(
         old["faces"] == new["faces"]
         and old["edges"] == new["edges"]
