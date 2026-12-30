@@ -118,12 +118,17 @@ struct Inspector:View{
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
                     if f.edgeTreatment{
-                        SelectedEdgesPanel(s:s,f:$f)
-                        EdgeTreatment(s:s,f:$f)
-                        if !f.variableBlend{
-                            options("edges",["选择边线","沿法向的直边","所选面的所有边","全部边"]).disabled(f.hasExtraEdges || s.sourceEdgeMode)
-                            if let error=s.edgeError{Text(error).font(.caption).foregroundStyle(.red)}
+                        if f.kind=="fillet"{BlendTypeButtons(s:s,feature:f)}
+                        if f.faceBlend{BlendFaceChoices(s:s,f:f)}
+                        else{
+                            SelectedEdgesPanel(s:s,f:$f)
+                            EdgeTreatment(s:s,f:$f)
+                            if !f.variableBlend{
+                                options("edges",["选择边线","沿法向的直边","所选面的所有边","全部边"]).disabled(f.hasExtraEdges || s.sourceEdgeMode)
+                                if let error=s.edgeError{Text(error).font(.caption).foregroundStyle(.red)}
+                            }
                         }
+                        BlendPreviewOption(s:s)
                     }
                     if f.kind=="strip"{StripPanel(f:$f)}
                     if f.kind=="sheet" {
@@ -148,7 +153,7 @@ struct Inspector:View{
                     }
                     let keys=f.dims.filter{!f.perEdgeRadii && !f.variableBlend && f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
-                        Caption("驱动尺寸")
+                        Caption(f.kind=="fillet" ? "圆角参数":"驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
                     if (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {

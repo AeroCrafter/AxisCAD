@@ -78,8 +78,9 @@ extension OrbitView {
         if let studio,studio.sourceEdgeMode{
             guard let mesh=studio.previewMesh,mesh["edgeSource"] as? Bool==true,
                   let ends=mesh["ends"] as? [Int],let id=studio.draft?.target,
-                  let hit=hits.first(where:{$0.node===preview}),
-                  let face=ends.firstIndex(where:{$0>hit.faceIndex}) else{return nil}
+                  let hit=hits.first(where:{$0.node===preview}) else{return nil}
+            let triangle=hit.faceIndex+(previewOffsets.indices.contains(hit.geometryIndex) ? previewOffsets[hit.geometryIndex]:0)
+            guard let face=ends.firstIndex(where:{$0>triangle}) else{return nil}
             return Pick(id:id,face:face,point:hit.localCoordinates.array)
         }
         for h in hits{

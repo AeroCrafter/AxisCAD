@@ -75,6 +75,8 @@ final class Studio:ObservableObject {
     @Published var previewMesh:Dict?
     @Published var edgeError:String?
     @Published var edgeSetSnapshot:Feature?
+    @Published var blendFaceSlot:String?
+    @Published var edgePreviewMode=0
     @Published var previewID=0
     @Published var wireframe=false
     var sketchUndo=[(Feature,Bool)](),sketchRedo=[(Feature,Bool)]()
@@ -220,7 +222,8 @@ final class Studio:ObservableObject {
         ("双向旋转弯座","revolve",Project.returnBend),
         ("变半径握柄","fillet",Project.variableGrip),
         ("定位夹板","fillet",Project.locatingPlate),
-        ("多半径导向板","fillet",Project.edgeGuide)
+        ("多半径导向板","fillet",Project.edgeGuide),
+        ("半圆头耳板","fillet",Project.roundLug)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -330,6 +333,7 @@ final class Studio:ObservableObject {
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
         if pickBodyReference(pick) || selectMachining(pick){return}
+        if draft?.faceBlend==true{setBlendSide(pick);return}
         if pickingBlendEdge{pickBlendEdge(pick);return}
         if pickingTurn != nil{chooseTurn(pick);return}
         if pickingLimit{chooseEndFace(pick);return}
@@ -409,7 +413,8 @@ final class Studio:ObservableObject {
         }
         if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
         if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
-        if f.edgeTreatment && (f.p["edges"] ?? 0)==0 && f.firstEdge<=0{notice("请选择一条实体边线。");return}
+        if f.faceBlend,let side=f.missingSide{notice("请选择"+f.sideTitle(side));return}
+        if f.edgeTreatment && !f.faceBlend && (f.p["edges"] ?? 0)==0 && f.firstEdge<=0{notice("请选择一条实体边线。");return}
         if f.limited && !f.hasEndReference{notice(f.endPrompt);return}
         if ["count","rows"].contains(where:{ if let d=f.p[$0]{return d.rounded() != d};return false}){notice("阵列数必须是整数。");return}
         var next=doc

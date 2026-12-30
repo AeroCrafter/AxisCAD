@@ -78,7 +78,7 @@ extension Studio {
     }
     func finishSelectingEdges(cancel:Bool){
         guard let previous=edgeSetSnapshot else{return}
-        edgeSetSnapshot=nil
+        edgeSetSnapshot=nil;blendFaceSlot=nil
         previewMesh=nil
         if cancel{draft=previous}else{refreshPreview()}
         problem="";show(cancel ? "已恢复原选择":"预览所选边线")
@@ -111,7 +111,7 @@ struct SelectedEdgesPanel:View{
     }
     var body:some View{
         HStack(spacing:4){
-            Caption(f.kind=="fillet" ? "要圆角化的项目":"要倒角的项目")
+            Caption(f.kind=="fillet" ? "圆角项目":"要倒角化的项目")
             Button(s.sourceEdgeMode ? "完成选取":"选择边线"){s.editSelectedEdges()}
                 .controlSize(.small)
         }

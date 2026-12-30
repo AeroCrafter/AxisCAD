@@ -96,6 +96,7 @@ struct Feature: Codable, Identifiable, Equatable {
     }
     var summary:String {
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if faceBlend{return fullRound ? "按侧面间距确定半径":"面圆角  R"+fmt(p["r"] ?? 1)}
         if hasExtraEdges{return String(edgeIndices.count)+" 条边  ·  "+(perEdgeRadii ? "多半径":fmt(p["r"] ?? 1)+" mm")}
         if variableBlend{return "R "+fmt(p["r"] ?? 1)+" → "+fmt(p["r2"] ?? 2)+"  ·  "+String(blendPoints?.count ?? 0)+" 个控制点"}
         if bodyOperation{return toolSummary}
@@ -132,7 +133,7 @@ struct Feature: Codable, Identifiable, Equatable {
             case "push","reference":a=["distance"]
             case "scale":a=["factor"]
             case "draft":a=["draftAngle"]
-            case "fillet","chamfer":a=["r"]
+            case "fillet","chamfer":a=fullRound ? []:["r"]
             case "offset","shell":a=["t"]
             case "mate":a=(p["mode"]==3 ? ["angle"]:(p["mode"]==4 || (p["mode"] ?? 0)==0 ? ["gap"]:[]))
             default:break

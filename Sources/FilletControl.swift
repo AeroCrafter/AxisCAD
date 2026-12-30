@@ -86,7 +86,7 @@ struct FilletPointEditor:View {
 }
 
 extension Studio {
-    var pickingBlendEdge:Bool{draft?.edgeTreatment==true && (editing==nil || sourceEdgeMode) && (draft?.p["edges"] ?? 0)==0}
+    var pickingBlendEdge:Bool{draft?.edgeTreatment==true && draft?.faceBlend != true && (editing==nil || sourceEdgeMode) && (draft?.p["edges"] ?? 0)==0}
     func pickBlendEdge(_ pick:Pick?) {
         guard var f=draft,let pick,pick.id==f.target,pick.edge>0 else{
             show("请单击同一实体的一条边。");return

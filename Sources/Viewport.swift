@@ -41,6 +41,7 @@ final class OrbitView:MouseViewport {
     var radiusInput:RadiusInput?
     var calloutClick=false
     let previewOutline=SCNNode()
+    var previewOffsets=[Int]()
     var faceOffsets=[String:[Int]]()
     var looks=[String:Look]()
     var moveStart:Params?
@@ -160,6 +161,7 @@ final class OrbitView:MouseViewport {
         guard let data=s.previewMesh else {preview.geometry=nil;previewOutline.geometry=nil;previewID = -1;return}
         guard previewID != s.previewID else {return}
         previewID=s.previewID
+        previewOffsets=[]
         previewOutline.geometry=nil
         preview.geometry=nil
         if let verts=data["verts"] as? Data,!verts.isEmpty,let normals=data["normals"] as? Data {
@@ -171,6 +173,10 @@ final class OrbitView:MouseViewport {
             if data["edgeSource"] as? Bool==true{
                 preview.opacity=1
                 preview.geometry?.firstMaterial?.diffuse.contents=rgb("A3BDCF")
+                if let f=s.draft,f.faceBlend,let base=preview.geometry,let ends=data["ends"] as? [Int]{
+                    let colors=Dictionary(uniqueKeysWithValues:f.blendSides.map{($0,f.blendIndex($0))})
+                    preview.geometry=coloredPickSource(base,ends:ends,roles:colors)
+                }
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
                     previewOutline.geometry=surface(lines,nil,rgb("24384C"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
@@ -178,6 +184,9 @@ final class OrbitView:MouseViewport {
             }else if let generated=data["newFaces"] as? [Int],let ends=data["ends"] as? [Int],
                !generated.isEmpty,let base=preview.geometry{
                 preview.geometry=highlightEdges(base,ends:ends,generated:Set(generated))
+                if s.edgePreviewMode==1,let part=preview.geometry?.firstMaterial{
+                    part.transparency=0.15;part.writesToDepthBuffer=false
+                }
                 preview.opacity=1
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
                     previewOutline.geometry=surface(lines,nil,rgb("354A5E"))
@@ -306,7 +315,7 @@ final class OrbitView:MouseViewport {
             lastShow=key + (draftFocus ?? "");lastExp=s.exploded
             arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
             secondaryFaces.forEach{$0.removeFromParentNode()};secondaryFaces=[]
-            if !painting && !s.sketching{
+            if !painting && !s.sketching && s.draft?.edgeTreatment != true{
                 for hit in [s.second].compactMap({$0})+s.morePicks where hit.face>=0{
                     let node=SCNNode()
                     node.castsShadow=false
@@ -326,18 +335,19 @@ final class OrbitView:MouseViewport {
                     if off.reduce(0,{$0+abs($1)})<0.001{off[2]+=radius*0.35}
                     n.position=SCNVector3(off.map{$0*s.exploded*1.4})
                 }else{n.position=SCNVector3()}
-                n.opacity=id==draftFocus ? 0.08:(s.ghost && !on && !other ? 0.24:1)
+                let edgePreview=id==draftFocus && s.draft?.edgeTreatment==true
+                n.opacity=id==draftFocus ? (edgePreview ? 1:0.08):(s.ghost && !on && !other ? 0.24:1)
                 let finish=s.look(p)
                 if looks[id] != finish{shade(id,n,p,finish)}
                 let selected=(on && s.focus?.face == -1) || (!painting && s.boxIDs.contains(id))
                 for m in n.geometry?.materials ?? []{
                     m.emission.contents=other ? rgb("A74B11"):selected ? rgb("09539D"):NSColor.black
-                    m.colorBufferWriteMask=s.wireframe ? []:.all
+                    m.colorBufferWriteMask=(s.wireframe || edgePreview) ? []:.all
                     m.writesToDepthBuffer = !s.wireframe && id != draftFocus
                 }
                 if on && s.focus?.edge==0 && s.focus?.vertex==0 && s.draft?.edgeTreatment != true {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {
-                    e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
+                    e.isHidden = edgePreview || (!s.wireframe && !s.drawEdges && n.geometry != nil)
                     e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"0C0D10")
                     e.opacity = 1
                 }

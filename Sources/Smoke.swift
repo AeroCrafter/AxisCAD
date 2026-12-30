@@ -300,7 +300,9 @@ func smoke(_ s:Studio,folder:String){
     let filletOnly=ProcessInfo.processInfo.environment["AXIS_FILLET_TEST"]==folder
     let referencesOnly=ProcessInfo.processInfo.environment["AXIS_LINKS_TEST"]==folder
     let edgeOnly=ProcessInfo.processInfo.environment["AXIS_EDGES_TEST"]==folder
-    var i = edgeOnly ? 173:(referencesOnly ? 164:(filletOnly ? 153:(rotationOnly ? 145:-24)))
+    let faceOnly=ProcessInfo.processInfo.environment["AXIS_FACES_TEST"]==folder
+    var i = faceOnly ? 186:(edgeOnly ? 173:(referencesOnly ? 164:(filletOnly ? 153:(rotationOnly ? 145:-24))))
+    if faceOnly{s.openSample(21)}
     if edgeOnly{s.openSample(20)}
     if referencesOnly{s.openSample(19)}
     if filletOnly{s.openSample(18)}
@@ -1640,6 +1642,78 @@ func smoke(_ s:Studio,folder:String){
                 precondition(s.previewMesh != nil)
                 s.cancel()
                 print("PASS three preselected edges enter a single fillet with command-click")
+                s.dirty=false;s.openSample(21)
+            case 186:
+                precondition(s.parts.count==1 && s.doc.fileRevision==17 && s.doc.features[1].fullRound)
+                let v=s.kernel.request(["action":"mass","keys":["ear"]])["volume"] as! Double
+                let expected=(80.0*24-(2-Double.pi/2)*144-Double.pi*25)*20
+                precondition(abs(v-expected)<1e-4)
+                record(dir,"lug")
+                s.url=dir.appendingPathComponent("Lug.axis");s.archive()
+                let e=s.kernel.request(["action":"export","format":"step","keys":["ear"],"file":dir.appendingPathComponent("Lug.step").path])
+                precondition(e["error"]==nil)
+                s.edit(s.doc.features[1])
+            case 187:
+                precondition((s.previewMesh?["newFaces"] as? [Int])?.count==1)
+                record(dir,"full-round")
+                s.selectBlendSide("middleFace",clear:true)
+            case 188:
+                precondition(s.sourceEdgeMode && s.blendFaceSlot=="middleFace" && s.draft?.missingSide=="middleFace")
+                let view=s.orbit!,w=view.window!
+                let click=view.projection.project(SIMD3(40,0,12))
+                precondition(view.hit(click)?.face==1)
+                record(dir,"full-selection")
+                for type:NSEvent.EventType in [.leftMouseDown,.leftMouseUp]{
+                    let event=NSEvent.mouseEvent(with:type,location:view.convert(click,to:nil),modifierFlags:[],timestamp:1,windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                    w.sendEvent(event)
+                }
+                precondition(!s.sourceEdgeMode && s.draft?.missingSide==nil)
+                s.previewEdges(1)
+            case 189:
+                precondition(s.previewMesh != nil && s.edgePreviewMode==1)
+                record(dir,"full-partial")
+                s.previewEdges(2)
+            case 190:
+                precondition(s.previewMesh==nil && s.edgePreviewMode==2)
+                s.cancel()
+                s.dirty=false;s.open(dir.appendingPathComponent("Lug.axis"))
+            case 191:
+                precondition(s.doc.fileRevision==17 && s.doc.features[1].shapeLinks?.count==3)
+                var p=s.doc;p.features[0].p["depth"]=30
+                s.rebuild(p)
+            case 192:
+                let v=s.kernel.request(["action":"mass","keys":["ear"]])["volume"] as! Double
+                let expected=(80.0*30-(2-Double.pi/2)*225-Double.pi*25)*20
+                precondition(abs(v-expected)<1e-4)
+                s.url=dir.appendingPathComponent("LugTall.axis");s.archive()
+                let e=s.kernel.request(["action":"export","format":"step","keys":["ear"],"file":dir.appendingPathComponent("LugTall.step").path])
+                precondition(e["error"]==nil)
+                s.edit(s.doc.features[1])
+                s.changeFilletMode(.faces)
+            case 193:
+                precondition(s.sourceEdgeMode && s.blendFaceSlot=="sideB")
+                s.select(Pick(id:"ear",face:5))
+                precondition(s.sourceEdgeMode && s.blendFaceSlot=="sideB")
+                s.select(Pick(id:"ear",face:3))
+                precondition(!s.sourceEdgeMode && s.draft?.filletMode == .faces)
+                s.draft?.p["r"]=4
+            case 194:
+                precondition(s.previewMesh != nil && s.edgeError==nil)
+                record(dir,"face-fillet")
+                s.apply()
+            case 195:
+                precondition(s.doc.features[1].faceBlend && !s.doc.features[1].fullRound)
+                let expected=20*(80.0*30-16*(1-Double.pi/4)-Double.pi*25)
+                let v=s.kernel.request(["action":"mass","keys":["ear"]])["volume"] as! Double
+                precondition(abs(v-expected)<1e-4)
+                s.url=dir.appendingPathComponent("LugFace.axis");s.archive()
+                let e=s.kernel.request(["action":"export","format":"step","keys":["ear"],"file":dir.appendingPathComponent("LugFace.step").path])
+                precondition(e["error"]==nil)
+                record(dir,"lug-face")
+                s.historyStep(false)
+            case 196:
+                precondition(s.doc.features[1].fullRound)
+                print("PASS full and adjacent face blends, window face groups, three preview modes, saved references and resize")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

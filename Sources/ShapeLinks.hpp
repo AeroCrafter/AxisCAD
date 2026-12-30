@@ -167,7 +167,10 @@ static D bind(const Model &m,D f){
         int n=int(val(input,name,type==Face ? -1:0));
         if(n>=(type==Face ? 0:1))p[name]=@(r.resolve(name,owner,type,n));
     };
-    if([kind isEqual:@"fillet"] || [kind isEqual:@"chamfer"]){
+    if([kind isEqual:@"fillet"] && val(input,@"blendStyle")){
+        param(@"sideA",target,Face);param(@"sideB",target,Face);
+        if(val(input,@"blendStyle")==2)param(@"middleFace",target,Face);
+    }else if([kind isEqual:@"fillet"] || [kind isEqual:@"chamfer"]){
         int selector=int(val(input,@"edges"));
         if(selector==0)param(@"edge",target,Edge);
         if([f[@"extraEdges"] count]){

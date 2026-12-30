@@ -439,6 +439,7 @@ static vector<P> samples(const TopoDS_Edge&e){
     return a;
 }
 #include "FilletControl.hpp"
+#include "FaceBlends.hpp"
 static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMutableArray *created=nil){
     D p=f[@"p"];string kind=str(what);Plane pl(f);
     if(kind=="push"||kind=="resize"){
@@ -491,6 +492,12 @@ static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMuta
     }
     if(kind=="section"){
         BRepAlgoAPI_Section tool(s,gp_Pln(pl.o,pl.n),false);tool.Approximation(true);tool.Build();need(tool.IsDone()&&countOf(tool.Shape(),TopAbs_EDGE)>0,"剖切面没有穿过模型");return tool.Shape();
+    }
+    if(kind=="fillet" && val(p,@"blendStyle")){
+        const double mode=val(p,@"blendStyle");
+        need((mode==1 || mode==2) && !val(p,@"variable") && ![f[@"extraEdges"] count],"请先选择一种圆角类型。");
+        if(mode==1)return faceBlend::join(s,p,created);
+        return faceBlend::full(s,p,created);
     }
     auto es=allEdges(s);vector<TopoDS_Edge> selected;int selector=val(p,@"edges");
     NSArray *extra=f[@"extraEdges"];

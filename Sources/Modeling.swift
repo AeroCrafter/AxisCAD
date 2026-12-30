@@ -164,10 +164,6 @@ struct EdgeTreatment:View {
     @Binding var f:Feature
     var body:some View{
         if f.kind=="fillet"{
-            Toggle("变半径",isOn:Binding(get:{f.p["variable"]==1},set:{v in
-                f.p["variable"]=v ? 1:0
-                if v{f.p["edges"]=0;f.p["r2"]=f.p["r2"] ?? 2}
-            })).toggleStyle(.checkbox).disabled(f.hasExtraEdges)
             if f.p["variable"]==1{
                 Scalar(title:"起点半径",value:Binding(get:{f.p["r"] ?? 1},set:{f.p["r"]=$0})).equationStatus(s.doc,f.id,"r")
                 Scalar(title:"终点半径",value:Binding(get:{f.p["r2"] ?? 2},set:{f.p["r2"]=$0})).equationStatus(s.doc,f.id,"r2")
