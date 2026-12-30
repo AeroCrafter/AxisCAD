@@ -61,6 +61,11 @@ def plan(w, folder, job):
     allow = (folder / w.SAMPLES["plate"][0]).is_file()
     circles = (folder / w.SAMPLES["drill"][0]).is_file()
     for i, item in enumerate(items):
+        if item.get("recipe"):
+            w.require(job.get("design") and item["kind"]=="profile")
+            continue
+        if item.get("rounds") and not item.get("program"):
+            raise ValueError("未能将曲边和圆角的源操作关联，请另存工程或选择分面。")
         if "program" in item:
             from SWProgram2025 import Program
             w.require(isinstance(item["program"], Program))
@@ -99,7 +104,7 @@ def plan(w, folder, job):
         )
         w.require(
             count == len(contacts),
-            f"{count} 条配合中有未支持的原生记录，未保存。目前支持直线轮廓拉伸件、矩形通孔板的水平端面重合、平行和距离。",
+            f"{count} 条配合中有未支持的原生记录，未保存。支持水平端面重合、平行及距离，矩形拉伸的侧面重合、平行及垂直，圆柱或圆管的同心配合。",
         )
     return items, contacts
 

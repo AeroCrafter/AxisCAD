@@ -56,6 +56,24 @@ static D native2025Shape(const Shape &s) {
 }
 
 #include <BRepBuilderAPI_Copy.hxx>
+#include <GeomLib_IsPlanarSurface.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BezierCurve.hxx>
+
+// Ruled sections often have exact planes and straight segments represented
+// as splines. Check the underlying surface and all poles, not the display.
+static bool nativeSegment(const BRepAdaptor_Curve &c){
+    if(c.GetType()==GeomAbs_Line)return true;
+    if(c.GetType()!=GeomAbs_BSplineCurve && c.GetType()!=GeomAbs_BezierCurve)return false;
+    P a=c.Value(c.FirstParameter()), b=c.Value(c.LastParameter());
+    if(a.Distance(b)<1e-7)return false;
+    gp_Lin line(a,gp_Dir(V(a,b)));
+    auto straight=[&](const auto &curve){
+        for(int i=1;i<=curve->NbPoles();++i)if(line.Distance(curve->Pole(i))>1.e-7)return false;
+        return true;
+    };
+    return c.GetType()==GeomAbs_BSplineCurve ? straight(c.BSpline()):straight(c.Bezier());
+}
 
 // Obtain a consistently oriented triangle soup in model units without ever
 // changing the active document's triangulation. SWBody2025 joins coplanar
@@ -69,18 +87,28 @@ static D nativeImportedShape(const Shape &shape,bool allowFacets){
          "导出对象含游离曲线或曲面。");
     auto bb=boxOf(solid);
     bool curves=false;
-    NSMutableArray *cylinders=[NSMutableArray array];
+    NSMutableArray *cylinders=[NSMutableArray array], *rounds=[NSMutableArray array];
     for(TopExp_Explorer it(solid,TopAbs_FACE);it.More();it.Next()){
         auto face=TopoDS::Face(it.Current());
         BRepAdaptor_Surface surf(face);
         if(surf.GetType()==GeomAbs_Plane)continue;
+        if((surf.GetType()==GeomAbs_BSplineSurface || surf.GetType()==GeomAbs_BezierSurface) &&
+           GeomLib_IsPlanarSurface(BRep_Tool::Surface(face),1.e-7).IsPlanar())continue;
         if(surf.GetType()==GeomAbs_Cylinder){
             auto cyl=surf.Cylinder();
-            vector<P> ends;
+            vector<P> ends,arcEnds;
             for(TopExp_Explorer ex(face,TopAbs_EDGE);ex.More();ex.Next()){
                 BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
                 if(c.GetType()==GeomAbs_Circle && abs(c.LastParameter()-c.FirstParameter()-2*M_PI)<1.e-8)
                     ends.push_back(c.Circle().Location());
+                else if(c.GetType()==GeomAbs_Circle && c.LastParameter()-c.FirstParameter()<M_PI &&
+                        abs(c.Circle().Radius()-cyl.Radius())<1.e-7 &&
+                        abs(cyl.Axis().Direction().Z())>1.-1.e-12)
+                    arcEnds.push_back(c.Circle().Location());
+            }
+            if(!allowFacets && arcEnds.size()==2 && arcEnds[0].Distance(arcEnds[1])>1.e-6){
+                [rounds addObject:@{@"start":vec(arcEnds[0]),@"end":vec(arcEnds[1]),@"radius":@(cyl.Radius())}];
+                continue;
             }
             if(ends.size()==2 && ends[0].Distance(ends[1])>1.e-6){
                 [cylinders addObject:@{@"start":vec(ends[0]),@"end":vec(ends[1]),@"radius":@(cyl.Radius())}];
@@ -91,7 +119,8 @@ static D nativeImportedShape(const Shape &shape,bool allowFacets){
     }
     for(TopExp_Explorer it(solid,TopAbs_EDGE);it.More();it.Next()){
         BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
-        if(curve.GetType()==GeomAbs_Line) continue;
+        if(nativeSegment(curve))continue;
+        if(rounds.count && curve.GetType()==GeomAbs_Circle && curve.LastParameter()-curve.FirstParameter()<M_PI)continue;
         if(curve.GetType()==GeomAbs_Circle && cylinders.count &&
            abs(curve.LastParameter()-curve.FirstParameter()-2*M_PI)<1.e-8)continue;
         curves=true;
@@ -120,7 +149,7 @@ static D nativeImportedShape(const Shape &shape,bool allowFacets){
     }
     need(!triangles.empty() && triangles.size()<9ull*250000,"实体分面过多，未写出低精度替代品。");
     NSData *bytes=[NSData dataWithBytes:triangles.data() length:triangles.size()*sizeof(double)];
-    return @{@"kind":@"polyhedron",@"volume":@(vol(solid)),@"inner":@0,@"faceted":@(curves),@"cylinders":cylinders,
+    return @{@"kind":@"polyhedron",@"volume":@(vol(solid)),@"inner":@0,@"faceted":@(curves),@"cylinders":cylinders,@"rounds":rounds,
              @"low":vec(bb.CornerMin()),@"high":vec(bb.CornerMax()),
              @"triangles":[bytes base64EncodedStringWithOptions:0]};
 }
@@ -164,6 +193,47 @@ static NSArray *nativeMateRecipes(const Model &m,NSArray *keys,NSArray *items,NS
     return out;
 }
 
+// Save solved contours in sketch order. Restrict straight-wire programs to
+// actual line entities. A sampled arc must never become a driving polygon.
+static NSArray *nativeWire(const TopoDS_Wire&wire){
+    if(!wire.Closed())return nil;
+    NSMutableArray *points=[NSMutableArray array];
+    for(BRepTools_WireExplorer it(wire);it.More();it.Next()){
+        if(BRepAdaptor_Curve(it.Current()).GetType()!=GeomAbs_Line)return nil;
+        [points addObject:vec(BRep_Tool::Pnt(it.CurrentVertex()))];
+    }
+    return points.count>=3 && points.count==countOf(wire,TopAbs_EDGE) ? points:nil;
+}
+static D nativeSections(D f){
+    D p=f[@"p"];Plane base(f);
+    NSMutableArray *paths=[NSMutableArray array];
+    if([f[@"kind"] isEqual:@"revolve"]){
+        if(f[@"revolveRefs"] || [f[@"contours"] count] || val(p,@"axisAngle") || val(p,@"secondDir"))return nil;
+        auto wire=profile(base,f);
+        auto points=nativeWire(wire);
+        if(!points || abs(base.v.Z()-1)>1e-9 || abs(base.u.X()-1)>1e-9)return nil;
+        P pivot=base.pt(val(p,@"pivot"),0);
+        return @{@"pivot":vec(pivot),@"meridian":points};
+    }
+    if(f[@"sections"]){
+        for(D section in f[@"sections"]){
+            auto points=nativeWire(profile(Plane(section),section));
+            if(!points)return nil;
+            [paths addObject:points];
+        }
+    }else{
+        for(NSArray *a in f[@"points"]){
+            if(a.count<6 || [a[5] intValue]!=0)return nil;
+            Plane frame=base;
+            frame.o=base.pt([a[1] doubleValue],[a[2] doubleValue],[a[0] doubleValue]);
+            auto points=nativeWire(profile(frame,@{@"p":@{@"w":a[3],@"h":a[4]}}));
+            if(!points)return nil;
+            [paths addObject:points];
+        }
+    }
+    return paths.count>=2 ? @{@"profiles":paths}:nil;
+}
+
 // Read the exact wires used by each operation, before its boolean changes
 // the contour. The kernel cache already includes solved dimensions and the
 // sketch frame. Do not approximate curves as segments or emit source paths.
@@ -173,8 +243,13 @@ static D operationSections(const vector<string> &records){
         if(entry.size()<2)continue;
         NSData *bytes=[NSData dataWithBytesNoCopy:(void *)(entry.data()+1) length:entry.size()-1 freeWhenDone:NO];
         D f=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
-        if(!f || [f[@"skip"] boolValue] || !f[@"id"] ||
-           (![f[@"kind"] isEqual:@"pad"] && ![f[@"kind"] isEqual:@"cut"]))continue;
+        if(!f || [f[@"skip"] boolValue] || !f[@"id"])continue;
+        if([f[@"kind"] isEqual:@"loft"] || [f[@"kind"] isEqual:@"revolve"]){
+            D result=nativeSections(f);
+            if(result)sections[f[@"id"]]=result;
+            continue;
+        }
+        if(![f[@"kind"] isEqual:@"pad"] && ![f[@"kind"] isEqual:@"cut"])continue;
         if(f[@"selectedRegions"] || f[@"supportID"])continue;
         NSMutableArray *rings=[NSMutableArray array];
         NSArray *others=f[@"contours"] ?: @[];
@@ -219,6 +294,11 @@ static D native2025Parts(const Model &m,NSArray *keys,bool assembly,bool allowFa
                      abs([lo[1] doubleValue]+[hi[1] doubleValue])>1.e-7)))result=nil;
             }
         }catch(const runtime_error &){ /* Non-primitive. Inspect the complete solid below. */ }
+        if(result && ([result[@"kind"] isEqual:@"tube"] || [result[@"kind"] isEqual:@"cylinder"])){
+            NSMutableDictionary *primitive=[result mutableCopy];
+            primitive[@"analyticBoundary"]=nativeImportedShape(s,false);
+            result=primitive;
+        }
         [solids addObject:result ?: nativeImportedShape(s,allowFacets)];
     }
     if(assembly && links.count){

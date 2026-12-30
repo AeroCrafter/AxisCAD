@@ -193,6 +193,11 @@ def solid(w, data, topology,owners=None):
     seed, tag, rest = w.read_partition(data)
     journal = Journal(owners)
     xt = topology.encode(seed, journal)
+    if not topology.point:
+        # Full circular trims have no endpoint vertices.
+        xt = bytearray(xt)
+        xt[644:646] = ptr(0)
+        xt[654:656] = ptr(0)
     return w.partition(xt, tag, journal.encode(w, rest))
 
 
@@ -326,7 +331,12 @@ def display(w, d, topology, box,owners=None):
         records = bytearray()
         for e in edges:
             a = topology.edges[e - edge - 1000][1]
-            records.extend(struct.pack("<I3d", e, *topology.vertices[a]))
+            if a<0:
+                center,axis,radius=topology.circles[a]
+                sample=tuple(t+v*radius for t,v in zip(center,body.perpendicular(axis)))
+            else:
+                sample=topology.vertices[a]
+            records.extend(struct.pack("<I3d", e, *sample))
         struct.pack_into("<I", tail, after + 2, len(edges))
         tail[after + 10 : after + 122] = records
         tail[296:332] = struct.pack("<I", len(edges)) + b"".join(struct.pack("<II", j, 47951) for j in edges)

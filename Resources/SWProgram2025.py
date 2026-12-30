@@ -70,6 +70,7 @@ class Step:
 @dataclass
 class Program:
     steps: list
+    post: object = None
 
     @classmethod
     def make(cls, ops, origin):
@@ -101,7 +102,7 @@ class Program:
         # Additional history atoms are stored before ResolvedFeatures in the
         # same archive. Shift only the known object and class references of
         # the unmodified, fingerprinted preamble, never scan user coordinates.
-        shift = len(self.steps) - 1
+        shift = len(self.steps) - 1 + int(bool(self.post))
         check(len(initial) == 11560 and archive.uint(initial, 0) == 105)
         put32(initial, 0, 105 + shift)
         for at in (
@@ -174,6 +175,7 @@ class Program:
         put16(base, 4, 18 + 2 * len(self.steps))
         stream = bytearray(base)
         cursor = 251 + inc + shift
+        feature = 198 + change + shift
         ice = None
         for i, step in enumerate(self.steps[1:], 1):
             chunk = prism.features(w, initial.copy(), step.bounds(w), step.rings, shift)
@@ -286,6 +288,9 @@ class Program:
                 put32(end, 12, int(step.depth < 0 if not step.cut else step.depth > 0))
             stream += end
             cursor += 36 + (0 if step.through else 6) - (0 if i == 1 else 2)
+        if self.post:
+            put16(stream,4,archive.word(stream,4)+1)
+            stream += self.post.encode(w,folder,feature,cursor,change,inc,shift)
         s[w.FEATURES] = stream
         self.metadata(w, s)
 
@@ -305,6 +310,8 @@ class Program:
             )
             if not step.cut:
                 el.set("Type", "Boss-Extrude")
+        if self.post:
+            self.post.xml(root)
         s[KEYWORDS] = (
             xml[:at] + b'<?xml version="1.0" encoding="UTF-8"?>\r\n' + ET.tostring(root, encoding="utf-8")
         )
@@ -316,37 +323,44 @@ class Program:
                     record = d[1628:1662]
                     put32(record, 12, 1298483671 + i)
                     rows += number(uid) + text(name) + record
-            put16(d, 229, 27 + 2 * (len(self.steps) - 1))
-            put16(d, 2430, 0x8000 + 73 + 4 * (len(self.steps) - 1))
+            added=2*(len(self.steps)-1)
+            if self.post:
+                record=d[1628:1662]
+                put32(record,12,1298483671+len(self.steps))
+                rows+=number(self.post.feature)+text(self.post.title)+record
+                added+=1
+            put16(d,229,27+added)
+            put16(d,2430,0x8000+73+2*added)
             d[1730:1730] = rows
 
         # History atoms are newest-first; the document history list follows
         # construction order. Both use the same persistent feature IDs.
         config = s[w.CONFIG]
-        extra = len(self.steps) - 1
+        records=self.steps+([self.post] if self.post else [])
+        extra = len(records) - 1
         check(len(config) == 25175 and archive.uint(config, 2828) == 1)
         for at in (21423, 22031, 22171, 22381, 22591, 22803, 23011, 23225, 23445, 23665, 24699, 24703):
             put16(config, at, archive.word(config, at) + extra)
         put32(config, 2824, 101 + extra)
-        put32(config, 2828, len(self.steps))
+        put32(config, 2828, len(records))
         entries = bytearray()
-        for i in reversed(range(len(self.steps))):
+        for i in reversed(range(len(records))):
             atom = config[2846:2932]
             put32(atom, 34, 101 + i)
             put32(atom, 38, int(i < extra))
             for at in (42, 46):
-                put32(atom, at, self.steps[i].feature)
+                put32(atom, at, records[i].feature)
             if i < extra:
                 entries += tag(57)
             entries += atom
         config[2846:2932] = entries
         mgr = s["Contents/CMgr"]
         check(archive.uint(mgr, 1989) == 1 and archive.uint(mgr, 1993) == 24)
-        put32(mgr, 1989, len(self.steps))
-        mgr[1993:2005] = b"".join(number(op.feature) + mgr[1997:2005] for op in self.steps)
+        put32(mgr, 1989, len(records))
+        mgr[1993:2005] = b"".join(number(op.feature) + mgr[1997:2005] for op in records)
         definition = s["Contents/Definition"]
-        put32(definition, 0, self.steps[-1].feature + 1)
-        put32(definition, 8, self.steps[-1].feature + 1)
+        put32(definition, 0, records[-1].feature + 1)
+        put32(definition, 8, records[-1].feature + 1)
 
 
 @dataclass(frozen=True)
@@ -529,14 +543,14 @@ def write(w, folder, item, filename):
         topology = body.Topology(vertices, faces)
     else:
         topology = body.Topology(*item["mesh"])
-    owners = face_owners(program, topology)
+    owners = program.post.owners(program,topology) if program.post else face_owners(program,topology)
     item["endOwners"] = owners[-2:]
     s[w.BODY] = prism.solid(w, s[w.BODY], topology, owners)
     s[w.DISPLAY] = prism.display(w, s[w.DISPLAY], topology, box, owners)
     program.encode(w, folder, s)
     # Body manager entries name the last producing feature.
     oldname = text("Boss-Extrude1")
-    title = text(program.steps[-1].feature_name())
+    title = text(program.post.title if program.post else program.steps[-1].feature_name())
     for key in (w.DISPLAY, w.MANAGER):
         s[key] = s[key].replace(oldname, title)
     w.part_name(s, filename)

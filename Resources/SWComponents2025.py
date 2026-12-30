@@ -304,13 +304,17 @@ def build(w, folder, items, parts, filename, pairs=()):
     w.model_bounds(s, overall)
     config(w, s, children, filename)
     donor = w.sample(folder, "contact")[1] if pairs else {}
+    coax = None
+    if any(p.kind==1 for p in pairs):
+        from SWOperations2025 import coax_layout
+        coax=w.read_document_bytes(coax_layout(folder/"op-coax.sldasm")).streams()[w.CONFIG+"-MatesList"]
     distance_source = (
         w.sample(folder, "distance")[1][CONFIG + "-MatesList"] if any(m.kind == 5 for m in pairs) else None
     )
     managers(w, s, children, filename, pairs)
     header(w, s, children, filename, pairs, donor)
     s[CONFIG + "-MatesList"] = (
-        mates.build(w, donor, items, parts, pairs, distance_source)
+        mates.build(w, donor, items, parts, pairs, distance_source,coax)
         if pairs
         else struct.pack("<IH", 177 + 4 * (len(parts) - 2), 0)
     )

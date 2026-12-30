@@ -105,6 +105,15 @@ def index_graph(graph, depth=0):
                 groups[owner].extend(next(iter(child.values())))
                 issues.extend(missing)
                 continue
+        if kind=="loft" and op.get("profiles"):
+            ids=op["profiles"]
+            if any(x not in sketches or x in consumed for x in ids):
+                issues.append(title+"（放样草图引用）")
+            else:
+                consumed.update(ids)
+                op=dict(op,titles=[sketches[x]["name"] for x in ids])
+                if any(sketches[x].get("networkRules") for x in ids):
+                    issues.append(title+"（放样截面约束）")
         source = op.get("sketch")
         sketch = sketches.get(source)
         if source:
@@ -142,7 +151,7 @@ class Plan:
                 raise ValueError("设计记录和导出文档类型不一致。")
             for group in groups.values():
                 for op, sketch in group:
-                    if op["kind"] not in ("pad", "hole", "cut"):
+                    if op["kind"] not in ("pad", "hole", "cut","loft","revolve","linear","radial") and not (op["kind"]=="fillet" and group[0][0].get("section")):
                         missing.append(op["name"])
                     for source in (op, sketch):
                         if not source:
@@ -176,7 +185,7 @@ class Plan:
             p = source.get("parameters", {})
             mode = p.get("mode", 0)
             gap = abs(p.get("gap", 0)) * 0.001 if mode == 0 else 0.0
-            kind = 3 if mode == 1 else 5 if gap > 1e-10 else 0
+            kind = 3 if mode == 1 else 2 if mode==2 else 1 if mate.radii else 5 if gap > 1e-10 else 0
             check(
                 mate.kind == kind and math.isclose(mate.gap, gap, abs_tol=1e-10),
                 source["name"] + " 的配合尺寸不一致。",
@@ -184,13 +193,20 @@ class Plan:
             named.append(replace(mate, caption=unique(source["name"], used)))
         return named
 
-    def publish(self, w, files, labels, model, folder, pairs):
+    def publish(self, w, files, labels, model, folder, pairs, items):
+        from SWOperations2025 import verify_generated
         if self.strict:
             check(len(labels) == len(self.groups))
         expected = {}
-        for name, ops in zip(labels, self.groups):
+        for name, ops,item in zip(labels, self.groups,items):
+            if item.get("generated"):
+                verify_generated(w,files[name],item)
+                continue
+            post=getattr(item.get("program"),"post",None)
+            if post:ops=ops[:-1]
             try:
                 files[name], expected[name] = bind(w, files[name], ops, folder)
+                if post:verify_generated(w,files[name],item)
             except ValueError:
                 if self.strict:
                     raise
@@ -274,6 +290,11 @@ def dimension_values(w, f, slot, end):
     values = {}
     # A user may name a feature "D1". The slot label is never a dimension.
     start = slot.offset + len(text(slot.original))
+    # A following edge feature or pattern has its own parameters. Its D1
+    # must not overwrite the preceding boss depth or make a through cut blind.
+    for name in (b"Fillet_c",b"moLPattern_c",b"moCirPattern_c"):
+        at=f.find(struct.pack("<HHH",65535,1,len(name))+name,start,end)
+        if at>=0:end=at
     for m in re.finditer(rb"\xff\xfe\xff([\x02-\x07])D\x00", f[start:end]):
         at = start + m.start() + 4
         stop = at + 2 * m[1][0]

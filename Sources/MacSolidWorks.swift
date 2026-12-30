@@ -128,6 +128,7 @@ extension Project {
             var node:Dict=["id":f.id,"kind":f.kind,"name":f.name,"target":f.target,
                            "other":f.other,"parameters":f.p,"suppressed":f.skip]
             node["section"]=sections[f.id]
+            if let sections=f.guides?.sections {node["profiles"]=sections}
             node["sketch"]=f.sketchID
             node["support"]=f.supportID
             node["plane"]=f.planeID
@@ -203,7 +204,7 @@ extension Studio {
         var candidates=[Dict]()
         if assembly {
             for mate in activeMates {
-                guard ((mate.p["mode"] ?? 0)==0 || mate.p["mode"]==1),
+                guard [0.0,1.0,2.0].contains(mate.p["mode"] ?? 0),
                       visible.contains(mate.target),visible.contains(mate.other),
                       (mate.p["face"] ?? -1)>=0,(mate.p["ref"] ?? -1)>=0 else {continue}
                 candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])
@@ -231,7 +232,7 @@ extension Studio {
                 // A merged sequence may finish as a plain box. Auto selection
                 // must not collapse it into the 2024 single-extrusion layout.
                 let multiStep = source.activeFeatures.contains {
-                    !$0.skip && ($0.kind=="cut" || ($0.kind=="pad" && $0.p["merge"]==1))
+                    !$0.skip && (["cut","loft","linear","radial","revolve","fillet"].contains($0.kind) || ($0.kind=="pad" && $0.p["merge"]==1))
                 }
                 let selected = targetVersion ?? (multiStep && MacSolidWorks.available ? 2025:nil)
                 let version = MacSolidWorks.outputVersion(request,assembly:assembly,selected:selected,previous:previous)

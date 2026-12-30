@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 import SWDesign2025
 import SWProgram2025
+import SWOperations2025
 import SWBody2025
 import SWComponents2025
 import SWFeatures2025
@@ -611,6 +612,8 @@ def check_target(version, assembly, item):
 
 def part(folder, item, assembly, filename, version=2025):
     check_target(version, assembly, item)
+    if item.get("recipe"):
+        return SWOperations2025.write(sys.modules[__name__],folder,item,filename)
     if isinstance(item.get("program"), SWProgram2025.Program):
         return SWProgram2025.write(sys.modules[__name__], folder, item, filename)
     if item["kind"] == "profile":
@@ -890,7 +893,7 @@ def install(folder, source):
         1: "routing/electrical",
         2: "api",
     }
-    pending = {}
+    pending = SWOperations2025.installation(source)
     for key, (name, _) in SAMPLES.items():
         base = source if (source / name).exists() else source / paths[key]
         if key == "distance" and not (base / name).exists() and source.name.lower() == "tutorial":
@@ -980,6 +983,7 @@ def write(folder, dest, filename, job):
     # Establish source identity and dependency order before resolving geometry.
     design = SWDesign2025.Plan.compile(job)
     if design:
+        job = SWOperations2025.plan_job(sys.modules[__name__],folder,job,design)
         job = SWProgram2025.prepare(job, design)
     items, contacts = SWFeatures2025.plan(sys.modules[__name__], folder, job)
     if design:
@@ -990,7 +994,7 @@ def write(folder, dest, filename, job):
     if is_set:
         files[filename] = assembly(folder, items, parts, filename, contacts)
     if design:
-        design.publish(sys.modules[__name__], files, labels, filename, folder, contacts)
+        design.publish(sys.modules[__name__], files, labels, filename, folder, contacts, items)
     if job.get("history"):
         embed(files, filename, job["history"], is_set)
     if job.get("links"):

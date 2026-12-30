@@ -206,7 +206,11 @@ def geometry(item, assembly):
             triangles.append(tuple(tri))
     check(len(triangles) >= 4)
     faces = planar_faces(vertices, triangles)
-    circles, extra = analytic_walls(item, offset, vertices, faces)
+    if item.get("rounds"):
+        from SWRolling2025 import trims
+        faces, circles, extra = trims(item, offset, vertices, faces)
+    else:
+        circles, extra = analytic_walls(item, offset, vertices, faces)
     if len(faces) >= 32767:
         raise ValueError("导入实体的平面数量超出短记录容量，请简化曲面。")
     ref = vertices[0]
@@ -468,8 +472,13 @@ class Topology:
             )
             prev, nxt = chain(line, i, ne)
             geom = nid(line + i) + refs(0, edge + i, nxt, prev, 0) + b"+"
-            if a < 0:
-                center, axis, radius = self.circles[a]
+            trimmed = self.circles.get(tuple(sorted((a, b))))
+            if a < 0 or trimmed:
+                if trimmed:
+                    center, radius = trimmed
+                    axis = unit(cross(sub(self.vertices[a],center), sub(self.vertices[b],center)))
+                else:
+                    center, axis, radius = self.circles[a]
                 node(
                     31,
                     line + i,

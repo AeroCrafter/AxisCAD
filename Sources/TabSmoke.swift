@@ -442,6 +442,17 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
         Feature("cut","定位槽",["w":16,"h":12,"depth":-3,"through":0,"z":15],"a","c"),
         Feature("cut","贯穿口",["profile":7,"sides":5,"d":8,"depth":-12,"through":1,"z":12],"a","d")
     ])
+    let foot=Feature("pad","底座",["w":90,"h":62,"depth":12],"","a")
+    let slot=Feature("cut","定位槽",["w":6,"h":5,"x":-20,"z":12,"depth":-12,"through":1],"a","c")
+    func pattern(_ kind:String)->Project{
+        var repeatCut=Feature(kind,"重复切除",["patternFeature":1,"count":4,"dx":12,"angle":360],"a","pattern")
+        repeatCut.other="c"
+        return Project(features:[foot,slot,repeatCut])
+    }
+    var transition=Feature("loft","变截面支架",["solid":1,"ruled":1],"","loft")
+    transition.points=[[0,0,0,50,34,0],[10,2,0,45,31,0],[20,4,0,38,28,0],[30,6,0,33,25,0]]
+    let collar=Feature("revolve","套筒旋转",["profile":0,"axis":1,"w":6,"h":20,"z":10,"x":13,"pivot":-13,"angle":360,"solid":1],"","spin")
+    let rolled=Project(features:[foot,Feature("fillet","棱边圆角",["r":4,"edges":1],"a","f")])
     let jobs:[(String,Project,Bool)]=[
         ("三层装配",layer,false),("定位轴装配",Project.fixture(),false),
         ("带孔底板",Project(features:[
@@ -450,7 +461,10 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
         ]),false),
         ("圆角安装板",Project.constrained(),true),("原生顶面重合",pair,false),
         ("七边形拉伸",prism,false),("混合配合",mixed,false),
-        ("两次拉伸",split,false),("连续成形",staged,false)
+        ("两次拉伸",split,false),("连续成形",staged,false),
+        ("原生圆角",rolled,false),("截面放样",Project(features:[transition]),false),
+        ("整周旋转",Project(features:[collar]),false),("线性阵列",pattern("linear"),false),
+        ("圆周阵列",pattern("radial"),false)
     ]
     var index=0
     func next(){

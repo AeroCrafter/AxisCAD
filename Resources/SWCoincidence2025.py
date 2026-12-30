@@ -1,4 +1,4 @@
-"""Direct SP5 plane mates between picked horizontal extrusion caps.
+"""Native SP5 plane and cylinder mates from the two selected faces.
 
 Component identities belong to the document, while class and object
 references are allocated in CArchive order. Renaming a component must
@@ -18,20 +18,36 @@ class PlaneMate:
     kind: int
     gap: float
     caption: str = ""
+    radii: tuple = ()
+    axes: tuple = ()
 
     @property
     def record(self):
-        return {0: "moMateCoincident", 3: "moMateParallel", 5: "moMateDistanceDim_c"}[self.kind]
+        return {
+            0: "moMateCoincident",
+            1: "moMateConcentric",
+            2: "moMatePerpendicular",
+            3: "moMateParallel",
+            5: "moMateDistanceDim_c",
+        }[self.kind]
 
     def title(self, i):
         if self.caption:
             return self.caption
-        return {0: "Coincident", 3: "Parallel", 5: "Distance"}[self.kind] + str(i + 1)
+        return {0: "Coincident", 1: "Concentric", 2: "Perpendicular", 3: "Parallel", 5: "Distance"}[
+            self.kind
+        ] + str(i + 1)
 
 
 def selected(items, link):
     kind = link.get("type")
     gap = link.get("distance", 0)
+    if kind == 1:
+        return coax_selected(items, link)
+    if kind in (0, 2, 3) and (
+        kind == 2 or any(abs(ref["axis"][2]) < 1e-9 for ref in (link["left"], link["right"]))
+    ):
+        return principal_planes(items, link)
     if kind not in (0, 3, 5) or not math.isfinite(gap) or (gap <= 0 if kind == 5 else gap != 0):
         return None
     pair = []
@@ -216,6 +232,22 @@ class Archive:
                     side = int(at == 3582)
                     records = bytearray()
                     n, later = sides[side]
+                    if n < 0:
+                        # A side touches two end caps and the preceding and
+                        # following lines, not every sketch segment.
+                        edge = -n
+                        pos = 3590 if side else 2770
+                        for j, number in enumerate((0, 1, edge % 4 + 1, (edge - 2) % 4 + 1)):
+                            if side or j:
+                                records += (
+                                    self.allocate(206, b"moEndFaceSurfIdRep_c")
+                                    if j < 2
+                                    else self.allocate(214, b"moFromSktEntSurfIdRep_c")
+                                )
+                                records += u16(0)
+                            records += self.reference(208) + u16(ext[side]) + raw[pos : pos + 8] + u32(number)
+                            if j < 2:
+                                records += u32(0)
                     for arc in range(n, 0, -1):
                         if side or arc != n:
                             if later:
@@ -233,11 +265,21 @@ class Archive:
                 # A subsequent extrusion uses a different face identifier
                 # and a three-integer segment reference. Either operand can
                 # be the first occurrence of its class in the archive.
-                later = sides[int(at == 3289)][1]
-                if at == 2735:
-                    key, spelling = ("side", b"moFromSktEnt3IntSurfIdRep_c") if later else (214, b"moFromSktEntSurfIdRep_c")
+                count, later = sides[int(at == 3289)]
+                if count < 0:
+                    key, spelling = (
+                        (206, b"moEndFaceSurfIdRep_c") if at == 2735 else (214, b"moFromSktEntSurfIdRep_c")
+                    )
+                elif at == 2735:
+                    key, spelling = (
+                        ("side", b"moFromSktEnt3IntSurfIdRep_c")
+                        if later
+                        else (214, b"moFromSktEntSurfIdRep_c")
+                    )
                 else:
-                    key, spelling = ("cap", b"moEndFace3IntSurfIdRep_c") if later else (206, b"moEndFaceSurfIdRep_c")
+                    key, spelling = (
+                        ("cap", b"moEndFace3IntSurfIdRep_c") if later else (206, b"moEndFaceSurfIdRep_c")
+                    )
                 length = 2 if at == 3289 else 6 + word(raw, at + 4)
                 edits.append((at, length, self.allocate(key, spelling)))
                 continue
@@ -282,7 +324,7 @@ class Archive:
         return row
 
 
-def build(w, doc, items, parts, pairs, distance_source=None):
+def build(w, doc, items, parts, pairs, distance_source=None, coax=None):
     n = len(items)
     extra = 4 * (n - 2)
     archive = Archive(extra)
@@ -290,6 +332,9 @@ def build(w, doc, items, parts, pairs, distance_source=None):
     seed = doc[w.CONFIG + "-MatesList"]
     check(len(seed) == 3976 and uint(seed, 0) == 177 and word(seed, 4) == 1)
     for i, (mate, identity) in enumerate(zip(pairs, identities(n, pairs))):
+        if mate.kind == 1:
+            data.extend(cylinder_record(w, archive, coax, items, parts, mate, i, identity))
+            continue
         pair = mate.faces
         points = []
         raw = seed[:]
@@ -322,13 +367,26 @@ def build(w, doc, items, parts, pairs, distance_source=None):
                 title = owner.label
                 step = next(step for step in item["program"].steps if step.feature == feature)
                 edge_count = sum(map(len, step.rings))
+            axis = mate.axes[side] if mate.axes else 2
+            center = [x, y, z]
+            center[axis] += box[axis + (3 if upper else 6)]
+            normal = [float(direction) if k == axis else 0.0 for k in range(3)]
+            if axis != 2:
+                # The face identifiers follow the persistent segment order
+                # of the native rectangular sketch (not the OCCT face order).
+                edge = ((4, 2), (3, 1))[axis][int(upper)]
+                title = f"moFromSktEntSurfIdRep_c,24,{edge}, \n"
+                display = original[w.DISPLAY]
+                token = label(title)
+                second = display.index(token, display.index(token) + len(token))
+                face_id = uint(display, second - 8)
+                edge_count = -edge
             sides.append((edge_count, feature != 24))
             frame = (515, 1490)[side]
             for at in (frame, 2881 + 820 * side, 2917 + 820 * side):
                 w.put(raw, at, x, y, z)
             for at in ((897, 1138), (1846, 2087))[side]:
-                w.put(raw, at, x, y, height)
-                w.put(raw, at + 40, float(direction))
+                w.put(raw, at, *center, *normal)
             for at in ((301, 340), (1301, 1321))[side]:
                 raw[at : at + 4] = u32(face_id)
             for at in ((297, 360, 2321, 2325), (1297, 1341, 3172, 3176))[side]:
@@ -342,16 +400,27 @@ def build(w, doc, items, parts, pairs, distance_source=None):
             for at, value in ((path, label0 + ".SLDPRT"), (stem, label0)):
                 edits.append((at, 4 + 2 * raw[at + 3], label(value)))
             at = (2719, 3566)[side]
-            edits.append((at, 16, u32(feature) + u32(creation) + u32(end) + u32(0) + (u32(0) if feature != 24 else b"")))
+            face_ref = (
+                u32(-edge_count) if edge_count < 0 else u32(end) + u32(0) + (u32(0) if feature != 24 else b"")
+            )
+            edits.append((at, 16, u32(feature) + u32(creation) + face_ref))
             pos = 3590 if side else 2770
             raw[pos : pos + 8] = u32(feature) + u32(creation)
             delta = 820 * side
             raw[2874 + delta : 2878 + delta] = u32(stamp)
             raw[2958 + delta : 2966 + delta] = struct.pack("<II", identity, 2 * i + side)
-            w.put(raw, 2994 + delta, x + box[3], x + box[6], y + box[4], y + box[7])
-            w.put(raw, 3026 + delta, x, y, height, 0.0, 0.0, float(direction))
-            w.put(raw, 3091 + delta, -direction * height)
-            w.put(raw, 3124 + delta, height)
+            u, v = [k for k in range(3) if k != axis]
+            w.put(
+                raw,
+                2994 + delta,
+                move[u] + box[3 + u],
+                move[u] + box[6 + u],
+                move[v] + box[3 + v],
+                move[v] + box[6 + v],
+            )
+            w.put(raw, 3026 + delta, *center, *normal)
+            w.put(raw, 3091 + delta, -direction * center[axis])
+            w.put(raw, 3124 + delta, center[axis])
         edits.extend(archive.record(raw, mate, sides))
         for at, length, repl in sorted(edits, reverse=True):
             raw[at : at + length] = repl
@@ -359,3 +428,194 @@ def build(w, doc, items, parts, pairs, distance_source=None):
         if mate.kind == 5:
             data.extend(archive.distance(w, distance_source, identity, mate.gap, points))
     return data
+
+
+def coax_selected(items, link):
+    faces = []
+    radii = []
+    centers = []
+    if link.get("distance", 0) != 0:
+        return None
+    for ref in [link["left"], link["right"]]:
+        i = ref["index"]
+        if type(i) != int or not 0 <= i < len(items):
+            return None
+        item = items[i]
+        if item["kind"] not in ("cylinder", "tube") or abs(abs(ref["axis"][2]) - 1) > 1e-8:
+            return None
+        r = ref["radius"]
+        outer = (item["high"][0] - item["low"][0]) * 0.0005
+        if r <= 0 or not math.isfinite(r) or math.hypot(*ref["point"][:2]) > 1e-7:
+            return None
+        inner = item["kind"] == "tube" and math.isclose(item["inner"] * 0.001, r, abs_tol=1e-9)
+        if not inner and not math.isclose(outer, r, abs_tol=1e-9):
+            return None
+        centers.append(tuple((a + b) * 0.0005 for a, b in zip(item["low"][:2], item["high"][:2])))
+        faces.append((i, not inner))
+        radii.append(r)
+    if faces[0][0] == faces[1][0] or math.dist(*centers) > 1e-8:
+        return None
+    return PlaneMate(tuple(faces), 1, 0.0, radii=tuple(radii))
+
+
+def cylinder_record(w, archive, coax, items, parts, mate, i, identity):
+    # Profile, face ID, reference chain and both cylinder placements are
+    # resolved against the generated component, before private history exists.
+    check(coax and len(coax) == 7196 and coax[12:28] == b"moMateConcentric")
+    raw = bytearray(coax[:3634])
+    edits = [(30, 26, label(mate.title(i)))]
+    raw[64:68] = u32(identity)
+    emitted = {}
+    decl = {
+        6: mate.record,
+        232: "cylinder",
+        253: "componentCylinder",
+        343: 184,
+        548: "refCylinder",
+        1928: 196,
+        1946: 198,
+        1972: 200,
+        1998: 202,
+        2125: 204,
+        2180: 214,
+        2211: 208,
+        2223: 210,
+        2462: 206,
+    }
+    tags = {
+        28: 6,
+        278: 58,
+        1078: "cylinder",
+        1080: "componentCylinder",
+        1082: 58,
+        1147: 184,
+        1413: "refCylinder",
+        1926: "cylinder",
+        2242: 13,
+        2490: 208,
+        2776: "cylinder",
+        2778: 196,
+        2780: 198,
+        2784: 200,
+        2788: 202,
+        2893: 204,
+        2933: 214,
+        2937: 208,
+        2939: 210,
+        2941: 13,
+        3039: 13,
+        3142: 206,
+        3146: 208,
+        3168: 206,
+        3172: 208,
+    }
+    for pos in sorted([*decl, *tags, 2332, 2417]):
+        if pos == 2332:
+            edits.append((pos, 2, archive.reference(13) + label("P%05d" % (mate.faces[0][0] + 1))))
+            continue
+        if pos == 2417:
+            # The original part also has a fillet. Use the two actual caps.
+            edits.append(
+                (
+                    pos,
+                    45,
+                    archive.allocate(206, b"moEndFaceSurfIdRep_c")
+                    + u16(0)
+                    + archive.reference(208)
+                    + u16(emitted[0])
+                    + raw[2405:2413]
+                    + u32(1)
+                    + u32(0),
+                )
+            )
+            continue
+        if pos in decl:
+            end = pos + 6 + word(raw, pos + 4)
+            edits.append((pos, end - pos, archive.allocate(decl[pos], bytes(raw[pos + 6 : end]))))
+        else:
+            k = tags[pos]
+            edits.append((pos, 2, archive.allocate(k, b"") if isinstance(k, str) else archive.reference(k)))
+        if pos in (2223, 2939):
+            emitted[int(pos == 2939)] = archive.slot - 1
+    for side, ((index, outer), radius) in enumerate(zip(mate.faces, mate.radii)):
+        name = "P%05d" % (index + 1)
+        doc, box, move, _, display = parts[index]
+        s = w.read_document_bytes(doc).streams()
+        tube = items[index]["kind"] == "tube"
+        feature = 16 if tube else 45
+        edge = 2 if tube and not outer else 1
+        header = s["Header2"]
+        at = header.index(u32(7 if tube else 39) + label("Sketch1"))
+        creation = uint(header, at + 4 + len(label("Sketch1")) + 12)
+        title = label(f"moFromSktEntSurfIdRep_c,{feature},{edge}, \n")
+        start = display.index(title)
+        face_id = uint(display, display.index(title, start + len(title)) - 8)
+        for pos in ((327, 366), (1131, 1151))[side]:
+            raw[pos : pos + 4] = u32(face_id)
+        for pos in ((386, 323, 2048, 2052), (1127, 1171, 2816, 2820))[side]:
+            raw[pos : pos + 4] = u32(101 if outer else 102)
+        edits.append(((398, 1183)[side], 66, title))
+        for pos, value in [((468, 1253)[side], name + "-1@AxisSet"), ((2244, 2943)[side], name + ".SLDPRT")]:
+            edits.append((pos, 4 + 2 * raw[pos + 3], label(value)))
+        if side:
+            edits.append((3041, 18, label(name)))
+        x, y, z = move
+        for pos in ((499, 2549, 2585), (1364, 3303, 3411))[side]:
+            w.put(raw, pos, x, y, z)
+        if side:
+            for pos in (1292, 3231, 3339):
+                w.put(raw, pos, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        for pos in ((868, 1016, 2694), (1714, 1862, 3520))[side]:
+            w.put(raw, pos, x, y, z + box[5], 0.0, 0.0, -1.0, radius)
+        pos = (2026, 2794)[side]
+        raw[pos : pos + 2] = u16(12 if index == 0 else 19 + 4 * (index - 1))
+        pos = (2405, 3130)[side]
+        raw[pos : pos + 12] = u32(feature) + u32(creation) + u32(edge)
+        for cap, ref in [(2490, 0)] if not side else [(3146, 1), (3172, 0)]:
+            raw[cap + 2 : cap + 20] = u16(emitted[side]) + u32(feature) + u32(creation) + u32(ref) + u32(0)
+        pos = (2626, 3452)[side]
+        raw[pos : pos + 12] = u32(identity) + u32(i * 2 + side) + u32(side)
+        pos = (2542, 3224)[side]
+        raw[pos : pos + 4] = u32(uint(s["ModelStamps"], 4))
+        w.put(raw, (2662, 3488)[side], box[8], box[5])
+        # Replace the complete first cap reference after reading the new ID.
+        if not side:
+            slot = next(j for j, (at, _, _) in enumerate(edits) if at == 2417)
+            at, n, token = edits[slot]
+            edits[slot] = (at, n, token[:-16] + u32(feature) + u32(creation) + u32(1) + u32(0))
+    for at, n, token in sorted(edits, reverse=True):
+        raw[at : at + n] = token
+    return raw[6:]
+
+
+def principal_planes(items, link):
+    kind = link["type"]
+    if link.get("distance", 0) != 0:
+        return None
+    pair = []
+    axes = []
+    levels = []
+    for pick in (link["left"], link["right"]):
+        i = pick["index"]
+        if type(i) != int or not 0 <= i < len(items):
+            return None
+        item = items[i]
+        if item["kind"] != "box" or item.get("program") or pick["radius"] != 0:
+            return None
+        n = pick["axis"]
+        axis = max(range(3), key=lambda j: abs(n[j]))
+        if abs(abs(n[axis]) - 1) > 1e-9 or not math.isclose(math.hypot(*n), 1, abs_tol=1e-9):
+            return None
+        size = (item["high"][axis] - item["low"][axis]) * 0.001
+        a = pick["point"][axis] + (0 if axis == 2 else 0.5 * size)
+        if min(abs(a), abs(a - size)) > 1e-8:
+            return None
+        upper = a > size * 0.5
+        levels.append(item["high" if upper else "low"][axis])
+        axes.append(axis)
+        pair.append((i, upper))
+    if pair[0][0] == pair[1][0] or (axes[0] != axes[1]) != (kind == 2):
+        return None
+    if kind == 0 and abs(levels[1] - levels[0]) > 1e-6:
+        return None
+    return PlaneMate(tuple(pair), kind, 0.0, axes=tuple(axes))
