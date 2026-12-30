@@ -21,7 +21,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 - **[Agent 建模](Docs/AGENT.md)**。点底部的 Agent，开启「允许本机控制」，复制 MCP 配置或 CLI 命令。在模型和设计树中逐步查看草图、拉伸、孔和阵列，点击右侧操作记录定位特征。
 - **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。
 - **[直接打开 SOLIDWORKS 原件](Docs/Native-SOLIDWORKS.md)**　按 ⌘O 选择 .SLDASM 或 .SLDPRT。用「三维」旋转查看保存的显示网格，点左侧零件可单独查看。「原图」显示内嵌预览。「属性」可修改已有文档属性并另存同格式副本。原生标签可另存同格式副本。可选择同名 STEP 在新标签导入实体。保留零件目录和文件名。需要本机 Python 3.11 或以上，可用 FreeCAD 自带解释器。
-- **[Mac 本机直写，实验版](Docs/Mac-Save.md)**　⌘S / Ctrl+S 按文档保存 .SLDPRT 或 .SLDASM 和引用零件。支持单壳实体、圆孔和多件装配，其他曲面可选分面。矩形多通孔板可直接写入两张草图、拉伸、独立驱动直径和一次贯穿切除。装配支持多条水平端面重合。窗口默认拒绝导入实体和漏写配合，完整历史可在 AxisCAD 恢复。需要个人的 2025 SP5 样件。原版中打开、编辑与重建尚未验证。
+- **[Mac 本机直写，实验版](Docs/Mac-Save.md)**　⌘S / Ctrl+S 按文档保存 .SLDPRT 或 .SLDASM 和引用零件。支持单壳实体、圆孔和多件装配，其他曲面可选分面。矩形多通孔板可直接写入两张草图、拉伸、独立驱动直径和一次贯穿切除。自定义直线轮廓可写为草图与拉伸。装配可混用水平端面重合、距离和平行配合。窗口默认拒绝导入实体和漏写配合，完整历史可在 AxisCAD 恢复。需要个人的 2025 SP5 样件。原版中打开、编辑与重建尚未验证。
 - **贡献**。欢迎用中文或英文提交最小复现、实测结果、翻译和代码。新手可从[三个可独立验证的小任务](Docs/WORKFLOWS.md#good-first-contributions)开始。
 
 ![Per-face appearance and metal finishes on the coupling sample](Docs/finishes.png)

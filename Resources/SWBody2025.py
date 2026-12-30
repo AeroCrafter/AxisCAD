@@ -327,12 +327,12 @@ class Topology:
             check(p == fins[0] and len(ring) == len(fins))
             self.next_at.update(zip(fins, fins[1:] + [None]))
 
-    def encode(self, seed):
+    def encode(self, seed, profile=None):
         # The seed supplies the modeller's schema descriptors and Imported1
         # body metadata. None of its surfaces, edges or vertices are retained.
-        check(len(seed) == 5386 and seed[90:92] == b"\x00\x0c")
+        check(profile or (len(seed) == 5386 and seed[90:92] == b"\x00\x0c"))
         nf, nl, ne, nv = len(self.faces), len(self.loops), len(self.edges), len(self.point)
-        face = 161
+        face = 200 if profile else 161
         plane = face + nf
         loop = plane + nf
         fin = loop + nl
@@ -343,33 +343,42 @@ class Topology:
         attr = point + nv
         field = attr + nf
         high = field + 2 * nf + 1000
-        out = bytearray(seed[:604])
-        struct.pack_into(">i", out, 374, high)
-        out[414:418] = refs(0, 0)
-        out[427:433] = refs(plane, line, point if nv else 0)
-        out[437:443] = refs(9, edge, vertex if nv else 0)
-        out[588:592] = integer(12)
-        # Retain the body's attribute chain and add one face-ID chain.
-        out.extend(seed[4059:4096] + integer(12) + integer(0) + ptr(0))
-        out.extend(refs(attr + nf - 1, *range(112, 121), 12, 2, *([0] * 8)))
-        out.extend(seed[4146:4422])
-        out.extend(seed[2837:2868] + seed[3214:3220] + ptr(0) + seed[3222:3259])
-        out.extend(seed[3303:3324])
-        attr_start = (4422, 4491, 4582, 4683, 4786, 4878, 4973, 5058, 5147, 5224, 5308)
-        meta = bytearray(seed[4422:5382])
-        for pos in attr_start:
-            meta[pos - 4422 + 8 : pos - 4422 + 10] = ptr(0)
-        # The first occurrence of a variable-size node has a schema token.
-        for pos in (4923, 4535):
-            meta[pos - 4422 + 2 : pos - 4422 + 2] = b"\xff"
-        out.extend(meta)
+        if profile:
+            out = profile.prefix(seed, plane, line, point, edge, vertex, attr, nf)
+            owner, void, solid, front = 2, 10, 40, 45
+            region_schema = seed[1930:1961]
+        else:
+            owner, void, solid, front = 1, 9, 16, 21
+            region_schema = seed[831:862]
+            out = bytearray(seed[:604])
+            struct.pack_into(">i", out, 374, high)
+            out[414:418] = refs(0, 0)
+            out[427:433] = refs(plane, line, point if nv else 0)
+            out[437:443] = refs(9, edge, vertex if nv else 0)
+            out[588:592] = integer(12)
+            # Retain the body's attribute chain and add one face-ID chain.
+            out.extend(seed[4059:4096] + integer(12) + integer(0) + ptr(0))
+            out.extend(refs(attr + nf - 1, *range(112, 121), 12, 2, *([0] * 8)))
+            out.extend(seed[4146:4422])
+            out.extend(seed[2837:2868] + seed[3214:3220] + ptr(0) + seed[3222:3259])
+            out.extend(seed[3303:3324])
+            attr_start = (4422, 4491, 4582, 4683, 4786, 4878, 4973, 5058, 5147, 5224, 5308)
+            meta = bytearray(seed[4422:5382])
+            for pos in attr_start:
+                meta[pos - 4422 + 8 : pos - 4422 + 10] = ptr(0)
+            # The first occurrence of a variable-size node has a schema token.
+            for pos in (4923, 4535):
+                meta[pos - 4422 + 2 : pos - 4422 + 2] = b"\xff"
+            out.extend(meta)
         virgin = {13, 14, 15, 16, 17, 18, 19, 29, 30, 31, 50, 51}
 
         def node(kind, index, data):
+            if profile:
+                profile.node(kind, index)
             out.extend(struct.pack(">H", kind))
             if kind in virgin:
                 virgin.remove(kind)
-                out.extend(seed[831:862] if kind == 19 else b"\xff")
+                out.extend(region_schema if kind == 19 else b"\xff")
             out.extend(ptr(index) + data)
 
         def chain(base, i, n):
@@ -378,10 +387,10 @@ class Topology:
         def nid(i):
             return integer(1000 + i)
 
-        node(13, 6, nid(6) + refs(0, 1, 0, face, 0, 0, 16, 0))
-        node(13, 21, nid(21) + refs(0, 0, 0, 0, 0, 0, 9, face))
-        node(19, 9, nid(9) + refs(0, 1, 16, 0, 21, 0) + b"V" + ptr(0))
-        node(19, 16, nid(16) + refs(0, 1, 0, 9, 6, 0) + b"S" + ptr(0))
+        node(13, 6, nid(6) + refs(0, owner, 0, face, 0, 0, solid, 0))
+        node(13, front, nid(front) + refs(0, 0, 0, 0, 0, 0, void, face))
+        node(19, void, nid(void) + refs(0, owner, solid, 0, front, 0) + b"V" + ptr(0))
+        node(19, solid, nid(solid) + refs(0, owner, 0, void, 6, 0) + b"S" + ptr(0))
         unknown = struct.pack(">d", NULL_REAL)
         for i, (normal, loops, _) in enumerate(self.faces):
             prev, nxt = chain(face, i, nf)
@@ -390,12 +399,12 @@ class Topology:
             node(
                 14,
                 face + i,
-                nid(face + i)
+                (profile.face_id(i, nf) if profile else nid(face + i))
                 + ptr(attr + i)
                 + unknown
                 + refs(nxt, prev, loop + self.first[i], 6, plane + i)
                 + sense
-                + refs(0, 0, nxt, prev, 21),
+                + refs(0, 0, nxt, prev, front),
             )
             prev, nxt = chain(plane, i, nf)
             surface = nid(plane + i) + refs(0, face + i, nxt, prev, 0) + b"+"
@@ -410,6 +419,9 @@ class Topology:
                 x = loops[0][0]
                 origin = self.vertices[x] if x >= 0 else self.circles[x][0]
                 node(50, plane + i, surface + vec(origin) + vec(normal) + vec(perpendicular(normal)))
+            if profile:
+                profile.attributes(out, seed, attr, face, nf, i)
+                continue
             # The FACE_ID_2001 values identify the imported feature and
             # the face within it. Use the same order in the display lists.
             prev, nxt = chain(attr, i, nf)
@@ -422,11 +434,13 @@ class Topology:
             )
             out.extend(b"\x00\x52" + integer(5) + ptr(field + 2 * i) + seed[3267:3283] + integer(i))
             out.extend(b"\x00\x52" + integer(2) + ptr(field + 2 * i + 1) + nid(face + i) + integer(1))
-        for i, (owner, start, more) in enumerate(self.loops):
+        for i, (face_index, start, more) in enumerate(self.loops):
             node(
-                15, loop + i, nid(loop + i) + refs(0, fin + start, face + owner, loop + i + 1 if more else 0)
+                15,
+                loop + i,
+                nid(loop + i) + refs(0, fin + start, face + face_index, loop + i + 1 if more else 0),
             )
-        for i, (owner, nxt, prev, end) in enumerate(self.fins):
+        for i, (loop_index, nxt, prev, end) in enumerate(self.fins):
             other = self.other[i]
             at = self.next_at.get(i)
             node(
@@ -434,7 +448,7 @@ class Topology:
                 fin + i,
                 refs(
                     0,
-                    loop + owner,
+                    loop + loop_index,
                     fin + nxt,
                     fin + prev,
                     vertex + self.point[end] if end >= 0 else 0,
@@ -450,7 +464,7 @@ class Topology:
             node(
                 16,
                 edge + i,
-                nid(edge + i) + ptr(0) + unknown + refs(fin + start, prev, nxt, line + i, 0, 0, 1),
+                nid(edge + i) + ptr(0) + unknown + refs(fin + start, prev, nxt, line + i, 0, 0, owner),
             )
             prev, nxt = chain(line, i, ne)
             geom = nid(line + i) + refs(0, edge + i, nxt, prev, 0) + b"+"
@@ -469,7 +483,10 @@ class Topology:
             node(
                 18,
                 vertex + i,
-                nid(vertex + i) + refs(0, fin + self.incoming[k][0], prev, nxt, point + i) + unknown + ptr(1),
+                nid(vertex + i)
+                + refs(0, fin + self.incoming[k][0], prev, nxt, point + i)
+                + unknown
+                + ptr(owner),
             )
             prev, nxt = chain(point, i, nv)
             node(29, point + i, nid(point + i) + refs(0, vertex + i, nxt, prev) + vec(self.vertices[k]))

@@ -62,7 +62,8 @@ class Limits(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    all((LOCAL / name).is_file() for name, _ in sw.SAMPLES.values()), "SP5 samples not installed"
+    all((LOCAL / name).is_file() for key, (name, _) in sw.SAMPLES.items() if key != "distance"),
+    "SP5 samples not installed",
 )
 class NativeFiles(unittest.TestCase):
     def setUp(self):
@@ -454,6 +455,113 @@ class NativeFiles(unittest.TestCase):
                 self.assertAlmostEqual(sw.doubles(m, pos + 84, 1)[0], 0.008 * (j + 1))
                 self.assertAlmostEqual(sw.doubles(m, pos + 108, 1)[0], -1 if not k else 1)
                 self.assertIn(f"P{j + 2 - k:05d}-1@AxisSet".encode("utf-16le"), m)
+
+    @staticmethod
+    def polygon(n, height=9.0, offset=0.0):
+        import base64
+
+        ring = []
+        for i in range(n):
+            angle = (2 * math.pi * i + 0.41) / n
+            radius = 28 if i % 2 == 0 or n < 6 else 15
+            ring.append((radius * math.cos(angle), radius * math.sin(angle)))
+        z = offset
+        pts = []
+        area = 0.0
+        for p, q in zip(ring, ring[1:] + ring[:1]):
+            area += (p[0] * q[1] - p[1] * q[0]) / 2
+            a, b, c, d = (*p, z), (*q, z), (*q, z + height), (*p, z + height)
+            pts.extend([(a, b, c), (a, c, d), ((0, 0, z), b, a), ((0, 0, z + height), d, c)])
+        payload = b"".join(struct.pack("<3d", *p) for t in pts for p in t)
+        return dict(
+            kind="polyhedron",
+            cylinders=[],
+            faceted=False,
+            inner=0,
+            low=[min(x) for x in zip(*ring)] + [z],
+            high=[max(x) for x in zip(*ring)] + [z + height],
+            volume=area * height,
+            triangles=base64.b64encode(payload).decode(),
+        )
+
+    def test_polygon_sketch_and_partition(self):
+        import SWArchive2025
+
+        for n in (3, 7, 12, 33):
+            with self.subTest(n=n):
+                d = self.output / str(n)
+                d.mkdir()
+                model = self.polygon(n)
+                sw.write(LOCAL, d, "profile.SLDPRT", dict(parts=[model], assembly=False, strict=True))
+                s = self.verify(d / "profile.SLDPRT")
+                f = s[sw.FEATURES]
+                self.assertNotIn(SWArchive2025.DESIGN, s)
+                self.assertIn(b"moExtrusion_c", f)
+                self.assertIn(b"sgLineHandle", f)
+                self.assertNotIn(b"moBaseBody_c", f)
+                self.assertEqual(struct.unpack_from("<H", f, 6214)[0], n)
+                self.assertEqual(struct.unpack_from("<H", f, f.index(b"moSketchChain_c") + 15)[0], n)
+                self.assertEqual(len(list(sw.iter_tables(s[sw.DISPLAY]))), n + 2)
+                self.assertAlmostEqual(sw.doubles(f, f.index("D1".encode("utf-16le")) + 26, 1)[0], 0.009)
+                xt, _, rest = sw.read_partition(s[sw.BODY])
+                self.assertIn(b"(partition)", xt[:100])
+                journal = zlib.decompress(rest[32:])
+                self.assertIn(b"(deltas)", journal[:100])
+                self.assertEqual(xt[-4:], bytes([0, 1, 0, 1]))
+        (self.root / "empty").mkdir()
+        with self.assertRaises(ValueError):
+            sw.write(
+                LOCAL,
+                self.root / "empty",
+                "tilted.SLDPRT",
+                dict(parts=[self.polygon(7, offset=4)], assembly=False, strict=True),
+            )
+
+    @unittest.skipUnless((LOCAL / sw.SAMPLES["distance"][0]).is_file(), "distance example not installed")
+    def test_mixed_mate_classes_and_dimensions(self):
+        import SWArchive2025
+        import SWCoincidence2025
+
+        items = []
+        contacts = []
+        for i, level in enumerate((0, 12, 21, 34.5, 55)):
+            items.append(self.polygon(7 + i, height=9, offset=level))
+            if not i:
+                continue
+            face = dict(index=i, axis=[0, 0, 1], radius=0, point=[0, 0, -0.0045])
+            contacts.append(
+                dict(
+                    type=[5, 0, 5, 3][i - 1],
+                    distance=[0.003, 0, 0.0045, 0][i - 1],
+                    left=face,
+                    right=dict(face, index=i - 1, point=[0, 0, 0.0045]),
+                )
+            )
+        job = dict(parts=items, assembly=True, strict=True, mateCount=4, nativeContacts=contacts)
+        with self.assertRaises(ValueError):
+            sw.write(
+                LOCAL,
+                self.output,
+                "bad.SLDASM",
+                job | dict(nativeContacts=[dict(contacts[0], distance=0.004)] + contacts[1:]),
+            )
+        self.assertFalse(list(self.output.iterdir()))
+        sw.write(LOCAL, self.output, "mixed.SLDASM", job)
+        s = self.verify(self.output / "mixed.SLDASM")
+        self.assertNotIn(SWArchive2025.DESIGN, s)
+        m = s[sw.CONFIG + "-MatesList"]
+        self.assertEqual(struct.unpack_from("<H", m, 4)[0], 4)
+        self.assertEqual(m.count(b"moMateDistanceDim_c"), 1)
+        self.assertIn(b"moMateParallel", m)
+        self.assertIn(b"moMateCoincident", m)
+        for title in ["Distance1", "Coincident2", "Distance3", "Parallel4"]:
+            for k in [sw.CONFIG + "-MatesList", "Header2", sw.MANAGER]:
+                self.assertIn(SWCoincidence2025.label(title), s[k])
+        offset = 0
+        for expected in (0.003, 0.0045):
+            offset = m.index(SWCoincidence2025.label("D1"), offset) + 30
+            self.assertAlmostEqual(sw.doubles(m, offset, 1)[0], expected)
+        self.assertEqual(len(list(self.output.iterdir())), 6)
 
     def test_replay_is_explicit_and_numeric(self):
         import SWMates2025

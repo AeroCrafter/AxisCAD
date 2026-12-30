@@ -23,6 +23,7 @@ sys.path.insert(1, str(Path(__file__).resolve().parent))
 import SWBody2025
 import SWComponents2025
 import SWFeatures2025
+import SWPrism2025
 from sldprt.assembly import read_assembly, read_directory
 from sldprt.blocks import read_blocks
 from sldprt.savedmesh import iter_tables, mesh_from_tables, read_saved_mesh
@@ -32,6 +33,7 @@ from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
 BOX_2024 = ("testpart100-2024.sldprt", "e056b605193cc95559ec2167c3a59cce1a82bab77881dca61d1ae1aee3fa84a7")
 SAMPLES = {
+    "distance": ("frequency_16.sldasm", "6864f0f4047fee3554b0dabadc5d178d7a3a5b77fac20a09e2adf325d2bfe12d"),
     "drill": ("simplehole.sldprt", "7fb72891478d0289cd3e05d10b36c2553d8d275a3e9d53fe5c17e23683a2eb4e"),
     "plate": ("holecube.sldprt", "6420ddbc510cf97d08c8f52161a7d951f8d4fa06c5c1c406a5f281d3d668dc16"),
     "contact": (
@@ -448,7 +450,7 @@ def verify_mesh(mesh, box, kind, inner):
         "显示数据超出实体范围。",
     )
     require(abs(min(p[2] for p in points) - lo[2]) < eps and abs(max(p[2] for p in points) - hi[2]) < eps)
-    if kind in ("polyhedron", "plate"):
+    if kind in ("polyhedron", "plate", "profile"):
         for axis in range(3):
             require(
                 abs(min(p[axis] for p in points) - lo[axis]) < eps
@@ -557,6 +559,8 @@ def check_target(version, assembly, item):
 
 def part(folder, item, assembly, filename, version=2025):
     check_target(version, assembly, item)
+    if item["kind"] == "profile":
+        return SWPrism2025.write(sys.modules[__name__], folder, item, filename)
     if item["kind"] == "plate":
         return SWFeatures2025.plate(sys.modules[__name__], folder, item, assembly, filename)
     if item["kind"] == "polyhedron":
@@ -760,7 +764,7 @@ def fixed_layout(folder, items, parts, filename):
                 display,
                 box,
                 items[i]["inner"] / 1000,
-                items[i]["kind"] in ("polyhedron", "plate"),
+                items[i]["kind"] in ("polyhedron", "plate", "profile"),
             )
         )
     s[key] = updated
@@ -780,7 +784,7 @@ def fixed_layout(folder, items, parts, filename):
     # The configuration stores the length of the variable reference table.
     # Shortening a Windows path or renaming a component changes this field.
     struct.pack_into("<I", s[CONFIG], 18, s[CONFIG].index(b"moRelMgr_c") - 58)
-    if any(item["kind"] in ("polyhedron", "plate") for item in items):
+    if any(item["kind"] in ("polyhedron", "plate", "profile") for item in items):
         data = SWComponents2025.pack(doc, s)
         return data, read_document_bytes(data).streams()
     return serialize(doc, s)
@@ -821,6 +825,7 @@ def assembly(folder, items, parts, filename, contacts=()):
 def install(folder, source):
     # Validate the set before publishing even the first sample.
     paths = {
+        "distance": "Simulation Examples/Verification",
         "drill": "api",
         "plate": "api",
         "contact": "api",
@@ -834,7 +839,9 @@ def install(folder, source):
     pending = {}
     for key, (name, _) in SAMPLES.items():
         base = source if (source / name).exists() else source / paths[key]
-        if key in ("plate", "contact", "drill") and not (base / name).exists():
+        if key == "distance" and not (base / name).exists() and source.name.lower() == "tutorial":
+            base = source.parent / paths[key]
+        if key in ("plate", "contact", "drill", "distance") and not (base / name).exists():
             continue
         doc, _ = sample(base, key)
         pending[name] = doc.reconstruct()

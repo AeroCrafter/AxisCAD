@@ -114,8 +114,8 @@ M 测量距离。预选两个实体可检查这对的干涉，不预选时检查
 空文档、草图和需要保留完整工程的模型默认使用 .axis。可直写的单个实体默认为 .SLDPRT，装配体写入含 .SLDASM 和引用零件的新文件夹。保留完整历史时可再次原位保存。发现磁盘文件变动或装配目录有其他内容时，保留原件，请另存为。STEP 和部分导出不会改变当前工程的保存位置。
 Mac 本机直写为 2025 SP5 实验功能。支持单壳实体、完整圆孔和多组件装配。复杂零件写为导入实体。其他曲面需主动勾选允许分面，近似结果不适用于加工。原版打开、编辑与重建尚未验证。
 全部可见时默认内嵌 AxisCAD 特征、配合、配置和引用资产。按 ⌘O 重开主文件，选「转换 → 恢复 AxisCAD 设计历史…」在新标签改尺寸。也可在装配体中按 ⌘I 直接插入内嵌设计历史的零件。对外分享时可取消内嵌。部分导出不会内嵌全部工程。请保留设计原件。
-窗口默认拒绝导入实体和未能写全配合的装配。支持基本拉伸和矩形板多个独立通孔，可保存多条长方体、通孔板之间的水平端面重合。孔组会合并为一次切除。保存无需宏。取消拒绝选项可保留其他几何，完整设计仍在 AxisCAD 恢复。原版求解未验证。
-旧版用户请重新选择 samples/tutorial，补齐 api/simplehole.sldprt、api/holecube.sldprt 和 api/testsmartassembly.sldasm。
+窗口默认拒绝导入实体和未能写全配合的装配。支持基本拉伸、带多边形开口的闭合直线轮廓拉伸和矩形板多个独立通孔。直线轮廓按一次拉伸重构。可混合保存水平端面之间的重合、距离和平行配合。孔组会合并为一次切除。保存无需宏。取消拒绝选项可保留其他几何，完整设计仍在 AxisCAD 恢复。原版求解未验证。
+旧版用户请重新选择 samples/tutorial，补齐 api/simplehole.sldprt、api/holecube.sldprt 和 api/testsmartassembly.sldasm。距离配合还需要同级目录 Simulation Examples/Verification 中的 frequency_16.sldasm。
 首次使用可在「文件 → SOLIDWORKS 写入设置」选择本机的 SOLIDWORKS 2025 SP5 样件文件夹 samples/tutorial。选择过的样件不再重复导入。导出时无须 Windows、网络或转换服务。详细限制见 https://github.com/AeroCrafter/AxisCAD/blob/main/Docs/Mac-Save.md
 复杂模型可在保存窗的「文件格式」中选择 STEP。Windows 写入端与转换包位于「文件 → SOLIDWORKS 写入设置 → 其他导出方式」。设置见 https://github.com/AeroCrafter/AxisCAD/tree/main/Bridge
 纯 Mac 可以在「输出」选择 STEP、装配 STEP、IGES、BREP 或 STL。要保留所有参数、外观和草图，请单独选择「文件 → 存储可编辑工程副本…」写入 .axis。

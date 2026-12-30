@@ -145,7 +145,7 @@ def header(w, s, children, filename, pairs, donor):
     check(word(h, 233) == 28 and word(h, 2261) == 2 and uint(h, 2234) == 29)
     set16(h, 233, 28 + n - 2 + len(pairs))
     set16(h, 2261, n)
-    set32(h, 2234, 29 + n - 2 + len(pairs))
+    set32(h, 2234, 29 + n - 2 + len(pairs) + sum(m.kind == 5 for m in pairs))
     set32(h, 3082, n)
     extra = 3 * (n - 2) + 2 * len(pairs)
     for i in [2469, 2546, 2548, 2720, 2807, 2809, 2975]:
@@ -286,7 +286,7 @@ def cache(w, s, parts, items, children, filename):
                 part[4],
                 part[1],
                 item["inner"] / 1000,
-                item["kind"] in ("polyhedron", "plate"),
+                item["kind"] in ("polyhedron", "plate", "profile"),
             )
         )
     s[key] = records
@@ -304,10 +304,13 @@ def build(w, folder, items, parts, filename, pairs=()):
     w.model_bounds(s, overall)
     config(w, s, children, filename)
     donor = w.sample(folder, "contact")[1] if pairs else {}
+    distance_source = (
+        w.sample(folder, "distance")[1][CONFIG + "-MatesList"] if any(m.kind == 5 for m in pairs) else None
+    )
     managers(w, s, children, filename, pairs)
     header(w, s, children, filename, pairs, donor)
     s[CONFIG + "-MatesList"] = (
-        mates.build(w, donor, items, parts, pairs)
+        mates.build(w, donor, items, parts, pairs, distance_source)
         if pairs
         else struct.pack("<IH", 177 + 4 * (len(parts) - 2), 0)
     )

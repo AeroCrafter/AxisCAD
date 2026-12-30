@@ -12,6 +12,7 @@ import SWArchive2025 as archive
 import SWBody2025 as body
 import SWCoincidence2025 as mates
 import SWDrill2025 as drill
+import SWPrism2025
 
 
 def drilled(item, assembly):
@@ -66,6 +67,8 @@ def plan(w, folder, job):
                 items[i] = drill.classify(item, job["assembly"]) or item
             if allow and items[i] is item:
                 items[i] = drilled(item, job["assembly"]) or item
+            if items[i] is item:
+                items[i] = SWPrism2025.identify(item, job["assembly"]) or item
     count = job.get("mateCount", 0)
     contacts = []
     if job["assembly"] and count and (folder / w.SAMPLES["contact"][0]).is_file():
@@ -73,6 +76,12 @@ def plan(w, folder, job):
         # reference, or publish half a constraint network as a solved design.
         for link in job.get("nativeContacts", []):
             pair = mates.selected(items, link)
+            if pair is not None and pair.kind == 5 and not (folder / w.SAMPLES["distance"][0]).is_file():
+                w.require(
+                    not job.get("strict"),
+                    "缺少 SP5 距离配合样件 frequency_16.sldasm。请重新选择 samples/tutorial。",
+                )
+                break
             if pair is None:
                 break
             contacts.append(pair)
@@ -86,7 +95,7 @@ def plan(w, folder, job):
         )
         w.require(
             count == len(contacts),
-            f"{count} 条配合中有未支持的原生记录，未保存。目前仅支持长方体、矩形通孔板的水平端面重合。",
+            f"{count} 条配合中有未支持的原生记录，未保存。目前支持直线轮廓拉伸件、矩形通孔板的水平端面重合、平行和距离。",
         )
     return items, contacts
 

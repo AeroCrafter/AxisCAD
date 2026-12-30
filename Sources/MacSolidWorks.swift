@@ -118,7 +118,7 @@ extension Studio {
         facets.state = .off
         let strict=NSButton(checkboxWithTitle:assembly ? "拒绝导入实体或缺少原生配合的导出":"拒绝将零件写成导入实体",target:nil,action:nil)
         strict.state = .on
-        strict.toolTip="支持基本拉伸、矩形板多通孔及多个水平端面重合。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
+        strict.toolTip="支持闭合直线轮廓拉伸、矩形板通孔及水平端面重合、平行和距离。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
         let options=NSStackView(views:[history,strict,facets])
         let version = !assembly && MacSolidWorks.has2024Box ? MacSolidWorks.versionMenu(previous:nativeTarget?.version) : nil
         if let version {
@@ -156,7 +156,7 @@ extension Studio {
         var candidates=[Dict]()
         if assembly {
             for mate in activeMates {
-                guard (mate.p["mode"] ?? 0)==0,abs(mate.p["gap"] ?? 0)<1e-8,
+                guard ((mate.p["mode"] ?? 0)==0 || mate.p["mode"]==1),
                       visible.contains(mate.target),visible.contains(mate.other),
                       (mate.p["face"] ?? -1)>=0,(mate.p["ref"] ?? -1)>=0 else {continue}
                 candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])

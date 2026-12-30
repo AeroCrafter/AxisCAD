@@ -413,13 +413,27 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
         Feature("hole","通孔",["d":10,"x":25,"through":1],"plate","bore"),
         flushMate
     ],assembly:true)
+    func relation(_ moving:String,_ fixed:String,_ mode:Double,_ gap:Double)->Feature {
+        var feature=Feature("mate","水平配合",["face":4,"ref":5,"mode":mode,"gap":gap],moving)
+        feature.other=fixed
+        return feature
+    }
+    let mixed=Project(features:[
+        Feature("pad","底座",["w":80,"h":48,"depth":8],"","base"),
+        Feature("pad","托座",["w":72,"h":44,"depth":8,"z":12.5],"","support"),
+        Feature("pad","压板",["w":66,"h":38,"depth":8,"z":20.5],"","plate"),
+        Feature("pad","盖板",["w":48,"h":30,"depth":8,"z":36],"","cap"),
+        relation("support","base",0,4.5),relation("plate","support",0,0),relation("cap","plate",1,0)
+    ],assembly:true)
+    let prism=Project(features:[Feature("pad","七边形拉伸",["profile":7,"sides":7,"d":48,"depth":15,"rotation":19],"","prism")])
     let jobs:[(String,Project,Bool)]=[
         ("三层装配",layer,false),("定位轴装配",Project.fixture(),false),
         ("带孔底板",Project(features:[
             Feature("pad","矩形拉伸",["w":80,"h":42,"depth":8],"","base"),
             Feature("hole","中心孔",["d":12,"through":1],"base","bore")
         ]),false),
-        ("圆角安装板",Project.constrained(),true),("原生顶面重合",pair,false)
+        ("圆角安装板",Project.constrained(),true),("原生顶面重合",pair,false),
+        ("七边形拉伸",prism,false),("混合配合",mixed,false)
     ]
     var index=0
     func next(){
@@ -437,7 +451,7 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
             }
             s.rebuild(model,mode:3,fit:true,failure:{fatalError($0)},success:{
                 let source=s.doc, total=s.parts.count
-                s.writeLocal2025(to:path,faceted:faceted,strict:index==2 || index==4){result in
+                s.writeLocal2025(to:path,faceted:faceted,strict:index==0 || index==2 || index>=4){result in
                     guard case .success(let output)=result else{fatalError("Failed to write \(name) \(result)")}
                     let saved=try! MacSolidWorks.restore(output)
                     precondition(saved.features==source.features && saved.fixed==source.fixed)

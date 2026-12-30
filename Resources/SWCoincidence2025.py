@@ -7,12 +7,29 @@ also update its operand path and the external feature reference.
 
 import math
 import struct
+from dataclasses import dataclass
 
 from SWArchive2025 import check, uint, word
 
 
+@dataclass(frozen=True)
+class PlaneMate:
+    faces: tuple
+    kind: int
+    gap: float
+
+    @property
+    def record(self):
+        return {0: "moMateCoincident", 3: "moMateParallel", 5: "moMateDistanceDim_c"}[self.kind]
+
+    def title(self, i):
+        return {0: "Coincident", 3: "Parallel", 5: "Distance"}[self.kind] + str(i + 1)
+
+
 def selected(items, link):
-    if link.get("type") != 0 or link.get("distance", 0) != 0:
+    kind = link.get("type")
+    gap = link.get("distance", 0)
+    if kind not in (0, 3, 5) or not math.isfinite(gap) or (gap <= 0 if kind == 5 else gap != 0):
         return None
     pair = []
     levels = []
@@ -22,7 +39,7 @@ def selected(items, link):
             return None
         item = items[index]
         if (
-            item["kind"] not in ("box", "plate")
+            item["kind"] not in ("box", "plate", "profile")
             or face["radius"] != 0
             or not math.isclose(abs(face["axis"][2]), 1, abs_tol=1e-10)
         ):
@@ -30,15 +47,17 @@ def selected(items, link):
         z = face["point"][2]
         height = (item["high"][2] - item["low"][2]) / 1000
         # The modeller reports the centre as the origin for general solids.
-        local = z + (height / 2 if item["kind"] == "plate" else 0)
+        local = z + (height / 2 if item["kind"] in ("plate", "profile") else 0)
         if min(abs(local), abs(local - height)) > 1e-9:
             return None
         upper = local > height / 2
         levels.append(item["high" if upper else "low"][2])
         pair.append((index, upper))
-    if pair[0][0] == pair[1][0] or not math.isclose(*levels, abs_tol=1e-7, rel_tol=0):
+    if pair[0][0] == pair[1][0]:
         return None
-    return tuple(pair)
+    if kind != 3 and not math.isclose(abs(levels[1] - levels[0]) / 1000, gap, abs_tol=1e-10, rel_tol=0):
+        return None
+    return PlaneMate(tuple(pair), kind, gap)
 
 
 def u16(x):
@@ -56,8 +75,13 @@ def label(name):
     return b"\xff\xfe\xff" + bytes([len(data) // 2]) + data
 
 
-def name(i):
-    return f"Coincident{i + 1}"
+def identities(n, pairs):
+    cursor = first_id(n)
+    for mate in pairs:
+        if mate.kind == 5:
+            cursor += 1
+        yield cursor
+        cursor += 1
 
 
 def first_id(n):
@@ -71,16 +95,12 @@ def manager(w, data, pairs, n):
     # class and one object per mate, so later class tags move as well.
     check(word(data, 593) == 0 and data[611:625] == b"moBCPartNode_c")
     rows = bytearray()
-    for i, ((left, _), (right, _)) in enumerate(pairs):
-        title = name(i)
+    for i, (mate, mid) in enumerate(zip(pairs, identities(n, pairs))):
+        (left, _), (right, _) = mate.faces
+        title = mate.title(i)
         rows.extend(u16(0x8009) if i else b"\xff\xff\x01\x00\x0a\x00moBCMate_c")
-        rows.extend(label("Default") + u32(0) + label(title) + u32(2) + u32(0) + label("moMateCoincident"))
-        rows.extend(
-            label(f"{title} (P{left + 1:05d}<1>,P{right + 1:05d}<1>)")
-            + u32(0)
-            + u32(first_id(n) + i)
-            + u32(0)
-        )
+        rows.extend(label("Default") + u32(0) + label(title) + u32(2) + u32(mate.kind) + label(mate.record))
+        rows.extend(label(f"{title} (P{left + 1:05d}<1>,P{right + 1:05d}<1>)") + u32(0) + u32(mid) + u32(0))
     for at in (951, 1243):
         data[at : at + 2] = u16(word(data, at) + len(pairs) + 1)
     data[593:595] = u16(len(pairs))
@@ -89,9 +109,9 @@ def manager(w, data, pairs, n):
 
 
 def logs(donor, pairs, n):
-    for i in range(len(pairs)):
+    for i, (mate, mid) in enumerate(zip(pairs, identities(n, pairs))):
         # creation log and stamp
-        yield donor["Header2"][1592:1626] + u32(first_id(n) + i) + label(name(i))
+        yield donor["Header2"][1592:1626] + u32(mid) + label(mate.title(i))
 
 
 # Classes declared by the first record and referenced by subsequent records.
@@ -153,48 +173,111 @@ TAGS = (
 )
 
 
-def archive_record(raw, seq, offset, slot):
-    # Allocate objects in stream order. Each object gets a slot even
-    # when its class was already declared by another component.
-    edits = []
-    ext = []
-    for at in sorted((*DECLARATIONS, *TAGS)):
-        if at in DECLARATIONS:
-            cls = DECLARATIONS[at] + offset
-            check(word(raw, at) == 65535)
-            if seq:
-                edits.append((at, 6 + word(raw, at + 4), u16(0x8000 + cls)))
-            else:
-                check(slot == cls)
-                slot += 1
+class Archive:
+    """The MFC archive interleaves class declarations and object slots.
+    A new mate type or dimension changes all subsequent class references.
+    """
+
+    def __init__(self, extra):
+        self.extra = extra
+        self.slot = 177 + extra
+        self.ids = {}
+
+    def allocate(self, key, spelling):
+        if key in self.ids:
+            token = u16(0x8000 + self.ids[key])
         else:
-            cls = word(raw, at) - 0x8000
-            check(0 < cls < slot)
-            if cls > 13:
-                edits.append((at, 2, u16(0x8000 + cls + offset)))
-        if at in (2493, 3295):
-            ext.append(slot)
-        slot += 1
-    if slot >= 32767:
-        raise ValueError("配合记录超过 SP5 短引用表容量。")
-    for obj, start in zip(ext, [2768, 3588]):
-        for j in range(4):
-            edits.append((start + 20 * j, 2, u16(obj)))
-    return edits, slot
+            self.ids[key] = self.slot
+            self.slot += 1
+            token = b"\xff\xff\x01\x00" + u16(len(spelling)) + spelling
+        self.slot += 1
+        if self.slot >= 32767:
+            raise ValueError("配合记录超过 SP5 短引用表容量。")
+        return token
+
+    def reference(self, key):
+        if key >= 177:
+            check(key in self.ids)
+            return self.allocate(key, b"")
+        self.slot += 1
+        return u16(0x8000 + key + (self.extra if key > 13 else 0))
+
+    def record(self, raw, mate, sides):
+        edits = []
+        ext = []
+        for at in sorted((*DECLARATIONS, *TAGS)):
+            # One ID reference per actual generating line. Each one
+            # allocates slots before the following operand is serialized.
+            if 2766 <= at < 2842 or 3582 <= at < 3662:
+                if at in (2766, 3582):
+                    side = int(at == 3582)
+                    records = bytearray()
+                    n = sides[side]
+                    for arc in range(n, 0, -1):
+                        if side or arc != n:
+                            records += self.reference(214) + u16(0)
+                        records += self.reference(208) + u16(ext[side])
+                        pos = 3590 if side else 2770
+                        records += raw[pos : pos + 8] + u32(arc)
+                    edits.append((at, 80 if side else 76, records))
+                continue
+            if at in DECLARATIONS:
+                check(word(raw, at) == 65535)
+                end = at + 6 + word(raw, at + 4)
+                key = mate.record if at == 6 else DECLARATIONS[at]
+                spelling = mate.record.encode("ascii") if at == 6 else raw[at + 6 : end]
+                edits.append((at, end - at, self.allocate(key, spelling)))
+            else:
+                edits.append((at, 2, self.reference(word(raw, at) - 0x8000)))
+            if at in (2493, 3295):
+                ext.append(self.slot - 1)
+        return edits
+
+    def distance(self, w, donor, mid, gap, points):
+        # The dimension follows both operands. Its numeric parameter, witness
+        # lines, cached linear extent and endpoints all use metres.
+        check(donor[3789:3811] == b"moDisplayDistanceDim_c" and donor[4563:4571] == label("D1"))
+        row = donor[3783:5665]
+        edits = []
+        for at in (3783, 4367, 4500, 4536, 4561, 5189):
+            pos = at - 3783
+            if at == 4561:
+                edits.append((pos, 2, self.reference(6)))
+            else:
+                check(word(row, pos) == 65535)
+                length = 6 + word(row, pos + 4)
+                typ = bytes(row[pos + 6 : pos + length])
+                edits.append((pos, length, self.allocate(typ, typ)))
+        row[4604 - 3783 : 4608 - 3783] = u32(mid - 1)
+        x, y, z = points[0]
+        other = points[1][2]
+        w.put(row, 4625 - 3783, x, y, z, x, y, other)
+        w.put(row, 4822 - 3783, z, -x, y)
+        for at in (4593, 5153, 5177):
+            w.put(row, at - 3783, gap)
+        for at in (4983, 5007):
+            w.put(row, at - 3783, z - other)
+        for pos, length, data in reversed(edits):
+            row[pos : pos + length] = data
+        return row
 
 
-def build(w, doc, items, parts, pairs):
+def build(w, doc, items, parts, pairs, distance_source=None):
     n = len(items)
     extra = 4 * (n - 2)
-    slot = 177 + extra
-    data = bytearray(struct.pack("<IH", slot, len(pairs)))
+    archive = Archive(extra)
+    data = bytearray(struct.pack("<IH", archive.slot, len(pairs)))
     seed = doc[w.CONFIG + "-MatesList"]
     check(len(seed) == 3976 and uint(seed, 0) == 177 and word(seed, 4) == 1)
-    for i, pair in enumerate(pairs):
+    for i, (mate, identity) in enumerate(zip(pairs, identities(n, pairs))):
+        pair = mate.faces
+        points = []
         raw = seed[:]
-        edits, slot = archive_record(raw, i, extra, slot)
-        identity = first_id(n) + i
-        edits.append((30, 26, label(name(i))))
+        edits = []
+        sides = []
+        if mate.kind == 3:
+            raw[167] = 4
+        edits.append((30, 26, label(mate.title(i))))
         raw[64:68] = u32(identity)
         raw[219:221] = u16(1 if pair[0][1] == pair[1][1] else 2)
         for side, (index, upper) in enumerate(pair):
@@ -203,10 +286,12 @@ def build(w, doc, items, parts, pairs):
             x, y, z = move
             height = z + box[5 if upper else 8]
             direction = 1 if upper else -1
+            points.append((x, y, height))
             label0 = f"P{index + 1:05d}"
             original = w.read_document_bytes(part).streams()
             stamp = uint(original["ModelStamps"], 4)
-            # Feature 24 in these exact layouts is the rectangular boss.
+            # Feature 24 is the parent boss for the selected plane.
+            sides.append(sum(map(len, item["contours"])) if "contours" in item else 4)
             creation = uint(original["Header2"], 1656 if "holes" in item else 1640)
             end = int(upper ^ (item["kind"] == "plate" and "holes" not in item))
             face_id = 1 if end else 43
@@ -231,8 +316,8 @@ def build(w, doc, items, parts, pairs):
             at = (2719, 3566)[side]
             raw[at + 4 : at + 8] = u32(creation)
             raw[at + 8 : at + 12] = u32(end)
-            for p in ([2770, 2790, 2810, 2830], [3590, 3610, 3630, 3650])[side]:
-                raw[p + 4 : p + 8] = u32(creation)
+            pos = 3590 if side else 2770
+            raw[pos + 4 : pos + 8] = u32(creation)
             delta = 820 * side
             raw[2874 + delta : 2878 + delta] = u32(stamp)
             raw[2958 + delta : 2966 + delta] = struct.pack("<II", identity, 2 * i + side)
@@ -240,7 +325,10 @@ def build(w, doc, items, parts, pairs):
             w.put(raw, 3026 + delta, x, y, height, 0.0, 0.0, float(direction))
             w.put(raw, 3091 + delta, -direction * height)
             w.put(raw, 3124 + delta, height)
+        edits.extend(archive.record(raw, mate, sides))
         for at, length, repl in sorted(edits, reverse=True):
             raw[at : at + length] = repl
         data.extend(raw[6:])
+        if mate.kind == 5:
+            data.extend(archive.distance(w, distance_source, identity, mate.gap, points))
     return data
