@@ -2,6 +2,16 @@
 
 **实验功能。** 可以在 Mac 上完成写入、读取和恢复 AxisCAD 的设计记录。SOLIDWORKS 2025 的打开、强制重建、特征编辑和另存仍待实机验证。请保留设计原件，勿将本次输出作为唯一生产文件。
 
+## 在 SOLIDWORKS 2024 上打开
+
+使用「文件 → SOLIDWORKS 写入设置 → 选择 2024 矩形拉伸样件…」，选取自己安装的 2024 教程文件 `samples/tutorial/api/testpart100.sldprt`。应用只接受经过校验的样件，与 2025 SP5 的同名样件分开存放。已配置的 Mac 可直接保存。
+
+- **新建矩形板**。在上视基准面（XY）画一个轴对齐矩形，例如 80 × 40 mm。退出草图，向上拉伸 10 mm。按 ⌘⇧S，选「SOLIDWORKS 零件」和「2024 · 仅矩形拉伸」。Windows 中可展开 Boss-Extrude1 查看 Sketch1，拉伸深度为 D1。矩形由四条线和水平、垂直关系构成，长宽没有独立的驱动尺寸。
+- **已有 AxisCAD 写出的 2025 矩形板**。打开文件，选「转换 → 恢复 AxisCAD 设计历史…」。在新标签编辑草图、重建，另存为 2024。没有有效内嵌历史的其他 2025 文件无法通过此方法通用降版。
+- **修改现有零件**。⌘O 打开可编辑的原生 SLDPRT，从特征树选草图或拉伸，修改识别到的驱动尺寸，用新文件名另存。该操作沿用源文件版本。已在 2024 SP0.1 实机打开并重建矩形板和一个较早版本的同心垫片。垫片经 Windows 重存、Mac 回读后，两个草图直径为 16 和 8 mm，拉伸为 3 mm。
+
+在配齐两种样件的 Mac 上，自动模式在新建单个矩形拉伸时优先使用 2024，其他模型使用 2025。需要保证旧版能打开时请明确选择 2024。显式选择 2024 或继续保存已绑定的 2024 文件时，超出范围会停止写入。一般 2025 装配体、带孔板和自由曲面不在此兼容范围内。
+
 ## 保存与继续设计
 
 1. 首次使用时，在建模标签中选择「文件 → SOLIDWORKS 写入设置 → 选择本机 2025 SP5 教程样件」，指定个人安装目录中的 `samples/tutorial`。如果缺少新版的 simplehole.sldprt，重新选择同一目录即可补齐样件。应用按文件摘要核对样件，仓库和发行包均不包含厂商文件。
@@ -53,5 +63,5 @@ Mac 保存窗口默认拒绝将零件降级为导入实体，也会阻止遗漏�
 
 - `Sources/NativeShapes.hpp` 用 Open CASCADE 检查实体和解析曲面。通用路径复制形状再离散化，保留可识别的精确圆柱参数。
 - `Resources/SWBody2025.py` 合并共面区域，构造面、环、边和顶点，检查有向边、闭合性和体积，再写入 Parasolid 实体。`SWComponents2025.py` 更新活动组件表、引用、位置和显示记录。`SWArchive2025.py` 重建变化后的目录偏移、长度和 CRC。
-- 在源码根目录运行 `python3 -B Tests/test_native2025.py`。没有样件时仅运行输入检查。运行 `bash build.sh test` 后可用 `AXIS_TEST_NATIVE_2025=1 python3 Tests/Agent.py .build/AxisCAD.app` 验证导出接口。在测试构建中设置 `AXIS_SMOKE` 为新的绝对输出目录，同时设置 `AXIS_TABS_TEST=1` 和 `AXIS_NATIVE_ROUNDTRIP=1`，可测试应用内保存、恢复和尺寸修改。单独设置 `AXIS_SMOKE` 为新目录及 `AXIS_SAVE_DIALOG_TEST=1` 可检查原生保存窗、格式切换、取消、保存、重开和插入装配体。测试在第二次弹出系统保存窗时等待点击「保存」。
+- 在源码根目录运行 `python3 -B Tests/test_native2024.py` 和 `python3 -B Tests/test_native2025.py`。已安装 2024 样件时，可在测试构建中设置 `AXIS_SMOKE` 为新的绝对输出目录、`AXIS_TABS_TEST=1` 和 `AXIS_PART_ROUNDTRIP=1`，验证画矩形、拉伸、保存、重开、恢复和跨版本重建。可选的 `AXIS_WASHER` 指向已支持的 12 × 8 × 2 mm 同心垫片原件，用于测试另存 16 × 8 × 3 mm 副本。没有样件时仅运行输入检查。运行 `bash build.sh test` 后可用 `AXIS_TEST_NATIVE_2025=1 python3 Tests/Agent.py .build/AxisCAD.app` 验证导出接口。在测试构建中设置 `AXIS_SMOKE` 为新的绝对输出目录，同时设置 `AXIS_TABS_TEST=1` 和 `AXIS_NATIVE_ROUNDTRIP=1`，可测试应用内保存、恢复和尺寸修改。单独设置 `AXIS_SMOKE` 为新目录及 `AXIS_SAVE_DIALOG_TEST=1` 可检查原生保存窗、格式切换、取消、保存、重开和插入装配体。测试在第二次弹出系统保存窗时等待点击「保存」。
 - 可使用 [solidworks-converters](https://github.com/blussyya/solidworks-converters) 的 `brep --volume` 独立核对拓扑、体积，并与 Open CASCADE 源实体比较。原软件验收时需要确认无修复打开、引用全部指向随附文件、修改尺寸及强制重建后形状正确、另存重开后配合仍可求解。

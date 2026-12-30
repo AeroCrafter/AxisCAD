@@ -153,15 +153,10 @@ extension NativeDocument {
     let assembly = kind == .assembly
     var dest = location
     if dest == nil {
-      let panel = NSSavePanel()
-      panel.directoryURL = source.deletingLastPathComponent()
-      let name = source.deletingPathExtension().lastPathComponent
-      panel.nameFieldStringValue = name + (assembly ? " 修改" : " 修改.SLDPRT")
+      let panel = NSSavePanel.nativeCopy(of:source, suffix:" 修改", folder:assembly)
       if assembly {
-        panel.nameFieldLabel = "新文件夹"
         panel.message = "另存完整装配与引用零件，并在新标签中打开。"
       } else {
-        panel.allowedContentTypes = [UTType(filenameExtension:"sldprt") ?? .data]
         panel.message = "保存修改后的原生零件，保留当前文件。"
       }
       guard panel.runModal() == .OK else { return }

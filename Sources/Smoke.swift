@@ -6,7 +6,7 @@ private func findView(_ v:NSView)->OrbitView? {
     for c in v.subviews{if let n=findView(c){return n}}
     return nil
 }
-private func findSketchInput(_ v:NSView)->SketchPointerView?{
+func findSketchInput(_ v:NSView)->SketchPointerView?{
     if let target=v as? SketchPointerView{return target}
     for child in v.subviews{if let found=findSketchInput(child){return found}}
     return nil

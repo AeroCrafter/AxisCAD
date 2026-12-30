@@ -1,4 +1,4 @@
-"""Local, experimental SOLIDWORKS 2025 SP5 writer for extrusions, imported solids and assemblies.
+"""Local SOLIDWORKS writer for 2024 rectangular extrusions and 2025 SP5 parts and assemblies.
 
 No vendor documents are bundled. Each layout is tied to the fingerprint of
 a document in the user's own tutorial set. Unknown layouts are never patched.
@@ -14,6 +14,7 @@ import struct
 import sys
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
@@ -29,6 +30,7 @@ from swformat.chunks.toc import _find_toc_record
 from swformat.io.reader import read_document_bytes
 from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
+BOX_2024 = ("testpart100-2024.sldprt", "e056b605193cc95559ec2167c3a59cce1a82bab77881dca61d1ae1aee3fa84a7")
 SAMPLES = {
     "drill": ("simplehole.sldprt", "7fb72891478d0289cd3e05d10b36c2553d8d275a3e9d53fe5c17e23683a2eb4e"),
     "plate": ("holecube.sldprt", "6420ddbc510cf97d08c8f52161a7d951f8d4fa06c5c1c406a5f281d3d668dc16"),
@@ -53,21 +55,38 @@ MANAGER = "SwDocContentMgr/SwDocContentMgrInfo"
 DIR = "FaceTessellations/Directory"
 
 
-def require(condition, message="2025 文件结构检查失败，未保存。"):
+def require(condition, message="SOLIDWORKS 文件结构检查失败，未保存。"):
     if not condition:
         raise ValueError(message)
 
 
-def sample(folder, kind):
-    name, digest = SAMPLES[kind]
-    file = folder / name
+def checked_sample(file, digest, release):
     require(
         file.is_file() and not file.is_symlink() and file.stat().st_size < 200000,
-        f"缺少本机 2025 SP5 样件 {name}。",
+        f"缺少本机 {release} 样件 {file.name}。",
     )
     data = file.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == digest, f"{name} 与已校验的 2025 SP5 版不符。")
-    doc = read_document_bytes(data)
+    require(hashlib.sha256(data).hexdigest() == digest, f"{file.name} 与已校验的 {release} 版不符。")
+    return data
+
+
+def install_box_2024(folder, source):
+    # This optional sample coexists with SP5. Never replace a different sample.
+    name, digest = BOX_2024
+    data = checked_sample(source, digest, "2024")
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    dest = folder / name
+    if dest.exists():
+        checked_sample(dest, digest, "2024")
+        return
+    with dest.open("xb") as output:
+        output.write(data)
+
+
+def sample(folder, kind):
+    compat = kind == "box2024"
+    name, digest = BOX_2024 if compat else SAMPLES[kind]
+    doc = read_document_bytes(checked_sample(folder / name, digest, "2024" if compat else "2025 SP5"))
     return doc, {k: bytearray(v) for k, v in doc.streams().items()}
 
 
@@ -81,7 +100,7 @@ def serialize(doc, streams):
     except SpanPreserveError as e:
         # Assembly directories have additional offset invariants. Do not
         # append or shift records to force a write into an undersized slot.
-        raise ValueError("新数据超出 2025 模板的原有记录空间，未写出文件。") from e
+        raise ValueError("新数据超出样件的原有记录空间，未写出文件。") from e
     # The property-oriented writer keeps the original CRC. A CAD reader
     # that follows the directory validates both copies against inflated data.
     raw = bytearray(data)
@@ -97,7 +116,7 @@ def serialize(doc, streams):
     data = bytes(raw)
     back = read_document_bytes(data)
     readback = back.streams()
-    require(readback == streams, "2025 文件回读数据不一致。")
+    require(readback == streams, "SOLIDWORKS 文件回读数据不一致。")
     for chunk in back.chunks:
         record = _find_toc_record(data, back, data[7], chunk.name)
         require(record is not None)
@@ -105,11 +124,11 @@ def serialize(doc, streams):
             require(
                 struct.unpack_from("<III", data, offset)
                 == (zlib.crc32(readback[chunk.name]), chunk.csz, len(readback[chunk.name])),
-                "2025 文件目录校验失败。",
+                "SOLIDWORKS 文件目录校验失败。",
             )
     require(
         [(c.name, c.offset, c.csz) for c in doc.chunks] == [(c.name, c.offset, c.csz) for c in back.chunks],
-        "2025 文件目录位置改变。",
+        "SOLIDWORKS 文件目录位置改变。",
     )
     return data, readback
 
@@ -176,6 +195,17 @@ def partition(xt, tag, rest):
     return struct.pack("<I16sII", len(raw) + 32, tag, len(xt), len(raw)) + raw + bytes(4) + rest
 
 
+# Each row is relative to the known SP5 layout. These are distinct serialization
+# regions. Both templates keep their own document version, kernel schema and IDs.
+class BoxOffsets(NamedTuple):
+    partition: int
+    sketch: int
+    feature: int
+    dimension: int
+
+
+BOX_OFFSETS = {2025: BoxOffsets(0, 0, 0, 0), 2024: BoxOffsets(-88, -1, -27, -28)}
+
 # In the SP5 box partition: 12 line origins, 8 point records and 6 planes.
 # Local coordinates are selected from the high/low corners per axis.
 VERTICES = (1904, 2112, 2152, 2192, 2260, 2328, 2549, 2589)
@@ -200,32 +230,38 @@ BOX_POINTS = (
 )
 
 
-def box_body(xt, features, old, box):
+def box_body(xt, features, old, box, offsets):
     for pos in BOX_POINTS:
+        pos += offsets.partition
         new = []
         for i, value in enumerate(doubles(xt, pos, 3, ">")):
             j = i + 3 if value == old[i + 3] else i + 6
             require(abs(value - old[j]) < 1.0e-12)
             new.append(box[j])
         put(xt, pos, *new, endian=">")
-    put(xt, 4930, box[5], endian=">")
+    put(xt, 4930 + offsets.partition, box[5], endian=">")
+    box_features(features, box, offsets)
+
+
+def box_features(features, box, offsets=BOX_OFFSETS[2025]):
     x, y, z = box[3:6]
     a, b, _ = box[6:9]
     for pos, px, py in [(6294, a, y), (6472, x, b), (6634, a, b), (6796, x, y)]:
-        put(features, pos, px, py)
+        put(features, pos + offsets.sketch, px, py)
     for pos in [9160, 9386]:
-        put(features, pos, *box[:3], box[9] * 2)
-    for pos in [10371, 10443, 10931, 10955]:
-        put(features, pos, z)
+        put(features, pos + offsets.feature, *box[:3], box[9] * 2)
+    put(features, 10371 + offsets.feature, z)
+    for pos in [10443, 10931, 10955]:
+        put(features, pos + offsets.dimension, z)
     for pos in [10403, 10427]:
-        put(features, pos, x, b)
+        put(features, pos + offsets.dimension, x, b)
     for pos in [10769, 10793]:
-        put(features, pos, -z)
+        put(features, pos + offsets.dimension, -z)
     offset = (x - a) * 0.1
-    put(features, 10013, x + offset, b + 0.0001, z / 2)
-    put(features, 10600, -x)
-    put(features, 10616, -b)
-    put(features, 10689, offset)
+    put(features, 10013 + offsets.feature, x + offset, b + 0.0001, z / 2)
+    put(features, 10600 + offsets.dimension, -x)
+    put(features, 10616 + offsets.dimension, -b)
+    put(features, 10689 + offsets.dimension, offset)
 
 
 def round_body(xt, features, box):
@@ -366,13 +402,23 @@ def local_bounds(item, assembly):
     return box, origin, inner
 
 
-def verify_part(contents, data, item, box, inner):
+def verify_part(contents, data, item, box, inner, version=2025):
     # Check the actual PS partition, then independently inflate the display
     # records through the reader also used by the macOS document viewer.
     xt, _, _ = read_partition(contents[BODY])
     kind = item["kind"]
     if kind == "box":
-        vertices = set(doubles(xt, p, 3, ">") for p in VERTICES)
+        offsets = BOX_OFFSETS[version]
+        marker = 17000 if version == 2024 else 18000
+        require(f"_MO_VERSION_{marker}/History" in contents)
+        require(ET.fromstring(contents["swXmlContents/Features"]).get("swVersion") == str(marker))
+        vertices = {doubles(xt, p + offsets.partition, 3, ">") for p in VERTICES}
+        features = contents[FEATURES]
+        corners = {doubles(features, p + offsets.sketch, 2) for p in (6294, 6472, 6634, 6796)}
+        require(corners == set(itertools.product(*zip(box[3:5], box[6:8]))))
+        # Renaming the part changes a variable-length path before the extrusion.
+        # The three depth records have the same distance to the end in both files.
+        require(all(doubles(features, len(features) - n, 1) == (box[5],) for n in (1117, 629, 605)))
         require(vertices == set(itertools.product(*zip(box[3:6], box[6:9]))))
         xyz = list(zip(*vertices))
         volume = math.prod(max(row) - min(row) for row in xyz)
@@ -385,7 +431,7 @@ def verify_part(contents, data, item, box, inner):
         volume = math.pi * (r * r - bore * bore) * h
     require(
         math.isclose(volume * 1.0e9, item["volume"], rel_tol=2.0e-8, abs_tol=1.0e-10),
-        "2025 实体体积与建模内核不一致。",
+        "零件体积与建模内核不一致。",
     )
     mesh = read_saved_mesh(read_blocks(data))
     require(mesh is not None and mesh.triangles, "零件显示数据不完整。")
@@ -503,18 +549,25 @@ def part_name(s, filename):
         text_records(s[key], {label: title})
 
 
-def part(folder, item, assembly, filename):
+def check_target(version, assembly, item):
+    require(type(version) is int and version in (2024, 2025), "不支持此 SOLIDWORKS 版本。")
+    if version == 2024:
+        require(not assembly and item["kind"] == "box", "2024 格式目前只支持单个矩形拉伸零件。请另存为其他格式。")
+
+
+def part(folder, item, assembly, filename, version=2025):
+    check_target(version, assembly, item)
     if item["kind"] == "plate":
         return SWFeatures2025.plate(sys.modules[__name__], folder, item, assembly, filename)
     if item["kind"] == "polyhedron":
         return SWBody2025.imported(sys.modules[__name__], folder, item, assembly, filename)
     kind = item["kind"]
-    doc, s = sample(folder, kind)
+    doc, s = sample(folder, "box2024" if version == 2024 else kind)
     box, placement, inner = local_bounds(item, assembly)
     old = model_bounds(s, box)
     xt, tag, rest = read_partition(s[BODY])
     if kind == "box":
-        box_body(xt, s[FEATURES], old, box)
+        box_body(xt, s[FEATURES], old, box, BOX_OFFSETS[version])
     elif kind == "cylinder":
         round_body(xt, s[FEATURES], box)
     else:
@@ -526,7 +579,7 @@ def part(folder, item, assembly, filename):
     d = bytes(s[DISPLAY])
     thumbnail(s, [(mesh_from_tables(d, list(iter_tables(d))), (0.0, 0.0, 0.0))])
     data, back = serialize(doc, s)
-    mesh = verify_part(back, data, item, box, inner)
+    mesh = verify_part(back, data, item, box, inner, version)
     return data, box, placement, mesh, back[DISPLAY]
 
 
@@ -861,9 +914,11 @@ def write(folder, dest, filename, job):
         and filename.lower().endswith(".sldasm" if is_set else ".sldprt"),
         "文件名含不兼容字符或扩展名不符。",
     )
+    version = job.get("targetVersion", 2025)
+    check_target(version, is_set, items[0])
     items, contacts = SWFeatures2025.plan(sys.modules[__name__], folder, job)
     labels = ["P%05d.SLDPRT" % (i + 1) for i in range(len(items))] if is_set else [filename]
-    parts = [part(folder, item, is_set, name) for item, name in zip(items, labels)]
+    parts = [part(folder, item, is_set, name, version) for item, name in zip(items, labels)]
     files = {name: part_info[0] for name, part_info in zip(labels, parts)}
     if is_set:
         files[filename] = assembly(folder, items, parts, filename, contacts)
@@ -886,10 +941,12 @@ if __name__ == "__main__":
         root = Path(sys.argv[1])
         if sys.argv[2] == "restore":
             restore(Path(sys.argv[3]), Path(sys.argv[4]))
+        elif sys.argv[2] == "install-box-2024":
+            install_box_2024(root, Path(sys.argv[3]))
         elif sys.argv[2] == "install":
             install(root, Path(sys.argv[3]))
         else:
             require(sys.argv[2] == "write")
             write(root, Path(sys.argv[3]), sys.argv[4], json.load(sys.stdin))
     except Exception as error:
-        sys.exit(str(error) or "2025 本机写入失败。")
+        sys.exit(str(error) or "SOLIDWORKS 本机写入失败。")

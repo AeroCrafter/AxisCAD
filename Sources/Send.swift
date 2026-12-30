@@ -121,7 +121,7 @@ extension Studio {
     func saveSolidWorks(asCopy:Bool) {
         guard waiting==nil else {saveProblem("正在等待上一次 SOLIDWORKS 写入，请稍后再试。");return}
         if !writerConnected { writer=nil }
-        if MacSolidWorks.available && (doc.assembly==true || showing.count==1) && parts.count==showing.count {
+        if MacSolidWorks.available(forAssembly:doc.assembly == true) && (doc.assembly==true || showing.count==1) && parts.count==showing.count {
             chooseLocal2025(asCopy:asCopy)
         } else {
             panel="send"
@@ -216,6 +216,19 @@ struct SendPanel:View {
     @ObservedObject var s:Studio
     @State private var error=""
     @State private var localReady=MacSolidWorks.available
+    @State private var ready2024=MacSolidWorks.has2024Box
+    private func importBox2024() {
+        let picker=NSOpenPanel()
+        picker.message="请选择 SOLIDWORKS 2024 的 samples/tutorial/api/testpart100.sldprt。"
+        picker.prompt="使用本机样件"
+        picker.allowedContentTypes=[UTType(filenameExtension:"sldprt") ?? .data]
+        guard picker.runModal() == .OK,let file=picker.url else{return}
+        do {
+            try MacSolidWorks.run(["install-box-2024",file.path])
+            ready2024=MacSolidWorks.has2024Box
+            error=""
+        } catch { self.error=error.localizedDescription }
+    }
     private func importSamples() {
         let picker=NSOpenPanel()
         picker.canChooseDirectories=true;picker.canChooseFiles=false
@@ -255,16 +268,23 @@ struct SendPanel:View {
                 Label("隐藏和隔离之外的 \(s.parts.count-s.showing.count) 个对象不会导出。",systemImage:"eye.slash").foregroundStyle(.orange)
             }
             Divider()
-            Label("在这台 Mac 上保存 · 2025 SP5 实验版",systemImage:"desktopcomputer").font(.headline)
+            Label("在这台 Mac 上保存",systemImage:"desktopcomputer").font(.headline)
             Text(assembly ? "按可见组件生成装配和引用零件。完整导出可内嵌设计历史和配合，由 AxisCAD 恢复。":"支持单壳实体。基本拉伸保留简单特征，其余形状写为导入实体。无法精确写入的曲面可在保存时选择分面。")
                 .fixedSize(horizontal:false,vertical:true)
+            if !assembly {
+                if ready2024 {
+                    Label("2024 · 支持上视基准面向上拉伸的矩形零件",systemImage:"checkmark.circle")
+                } else {
+                    Button("选择 2024 矩形拉伸样件…"){importBox2024()}
+                }
+            }
             if !localReady {
                 Button("选择本机 2025 SP5 教程样件…"){importSamples()}
             }
             if !assembly && s.showing.count > 1 {
                 Text("当前显示的对象数量超出本机支持范围。可隔离要导出的对象。").foregroundStyle(.orange)
             }
-            Text("SOLIDWORKS 无法直接编辑 AxisCAD 的设计记录。原厂打开和重建尚未验证。")
+            Text("内嵌的 AxisCAD 设计记录仅供本应用恢复。请在对应版本的 SOLIDWORKS 中复核。")
                 .font(.callout).foregroundStyle(.secondary)
             DisclosureGroup("其他导出方式") {
                 VStack(alignment:.leading,spacing:10) {
@@ -290,7 +310,7 @@ struct SendPanel:View {
                 Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
                 Button("本机保存 ."+s.doc.nativeExtension+"…"){closeAndRun{s.chooseLocal2025()}}
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!localReady || (!assembly && s.showing.count > 1))
+                    .disabled((!localReady && (assembly || !ready2024)) || (!assembly && s.showing.count > 1))
             }
         }.frame(width:536).padding(22).background(Color(nsColor:.windowBackgroundColor))
     }

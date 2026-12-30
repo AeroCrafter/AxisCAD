@@ -27,6 +27,10 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     let initial=book.current
     let env=ProcessInfo.processInfo.environment
+    if env["AXIS_PART_ROUNDTRIP"]=="1" {
+        partRoundTripSmoke(book,dir,washer:env["AXIS_WASHER"],capture:tabCapture)
+        return
+    }
     if env["AXIS_NATIVE_ROUNDTRIP"]=="1"{nativeRoundTrip(book,dir);return}
     let inputs=["AXIS_NATIVE_PART","AXIS_NATIVE_ASSEMBLY","AXIS_NATIVE_LARGE"].compactMap{env[$0]}.map{URL(fileURLWithPath:$0)}
     var work=[()->Void]()

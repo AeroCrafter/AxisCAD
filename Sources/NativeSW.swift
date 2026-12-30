@@ -470,11 +470,7 @@ final class NativeDocument: ObservableObject {
     if driveEdited { saveDrive(); return }
     if hasNativeEdits { saveParameters(); return }
     guard let display, !busy else { return }
-    let p = NSSavePanel()
-    p.nameFieldStringValue =
-      source.deletingPathExtension().lastPathComponent + " 副本." + source.pathExtension
-    p.directoryURL = source.deletingLastPathComponent()
-    p.allowedContentTypes=[UTType(filenameExtension:source.pathExtension) ?? .data]
+    let p = NSSavePanel.nativeCopy(of:source, suffix:" 副本")
     p.message = changes.isEmpty ? "保存原生文件的完整副本，引用文件仍需保持原有位置。":"仅写入修改的文件属性，保留原几何和引用。请使用新文件名。"
     guard p.runModal() == .OK, let destination = p.url else { return }
     guard !FileManager.default.fileExists(atPath: destination.path),

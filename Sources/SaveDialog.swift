@@ -1,6 +1,26 @@
 import AppKit
 import UniformTypeIdentifiers
 
+extension NSSavePanel {
+    // A type change can append its preferred lowercase extension to a name
+    // already ending in .SLDPRT. Set the full filename only after the type.
+    static func nativeCopy(of source: URL, suffix: String, folder: Bool = false) -> NSSavePanel {
+        let panel = NSSavePanel()
+        panel.directoryURL = source.deletingLastPathComponent()
+        let stem = source.deletingPathExtension().lastPathComponent + suffix
+        if folder {
+            panel.nameFieldLabel = "新文件夹"
+            panel.nameFieldStringValue = stem
+        } else {
+            let ext = source.pathExtension
+            panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+            panel.isExtensionHidden = false
+            panel.nameFieldStringValue = stem + "." + ext
+        }
+        return panel
+    }
+}
+
 /// The document determines the initial format. Keep the user's name when
 /// switching formats, including any dots that belong to the name itself.
 final class ModelSaveDialog: NSObject {
@@ -58,7 +78,7 @@ final class ModelSaveDialog: NSObject {
         default:
             panel.message = assembly
                 ? "在新文件夹中保存同名 .SLDASM 和引用零件。Mac 实验版，请在 SOLIDWORKS 中复核。"
-                : "Mac 本机保存 · 实验版。复杂零件写为导入实体，请在 SOLIDWORKS 中复核。"
+                : "保存可见实体。请在对应版本的 SOLIDWORKS 中复核草图和拉伸。"
         }
     }
 

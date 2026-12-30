@@ -5,11 +5,45 @@ enum MacSolidWorks {
         FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
             .appendingPathComponent("studio.aerocrafter.AxisCAD/Native2025/SP5",isDirectory:true)
     }
+    static var has2024Box: Bool {
+        FileManager.default.isReadableFile(atPath:samples.appendingPathComponent("testpart100-2024.sldprt").path)
+    }
+    static func available(forAssembly assembly: Bool) -> Bool {
+        available || (!assembly && has2024Box)
+    }
     static var available:Bool {
         let root=samples
         return ["testpart100.sldprt","valve_guide.sldprt","part1.sldprt","shaft washer.sldprt","top_assy.sldasm","assem20.sldasm"]
             .allSatisfy { FileManager.default.isReadableFile(atPath:root.appendingPathComponent($0).path) }
     }
+    // Automatic selection applies to new documents only. Keep a bound
+    // destination in its original format, even if the geometry changes.
+    static func outputVersion(_ request:Dict, assembly:Bool, selected:Int?, previous:NativeSaveTarget?) -> Int {
+        if let previous { return previous.version }
+        if let selected { return selected }
+        guard !assembly, has2024Box else { return 2025 }
+        let parts = request["parts"] as? [Dict]
+        return parts?.count == 1 && parts?.first?["kind"] as? String == "box" ? 2024 : 2025
+    }
+
+    static func versionMenu(previous:Int?) -> NSPopUpButton {
+        let version = NSPopUpButton()
+        version.setAccessibilityLabel("SOLIDWORKS 版本")
+        let sp5 = available
+        if sp5 {
+            version.addItem(withTitle:"自动（矩形拉伸用 2024，其余用 2025）")
+            version.lastItem?.tag = 0
+        }
+        version.addItem(withTitle:"2024 · 仅矩形拉伸")
+        version.lastItem?.tag = 2024
+        if sp5 {
+            version.addItem(withTitle:"2025")
+            version.lastItem?.tag = 2025
+        }
+        if let previous { version.selectItem(withTag:previous) }
+        return version
+    }
+
     static func run(_ args:[String],request:Dict=[:]) throws {
         let fm=FileManager.default
         guard let script=Bundle.main.url(forResource:"Native2025",withExtension:"py"),
@@ -86,6 +120,11 @@ extension Studio {
         strict.state = .on
         strict.toolTip="支持基本拉伸、矩形板多通孔及多个水平端面重合。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
         let options=NSStackView(views:[history,strict,facets])
+        let version = !assembly && MacSolidWorks.has2024Box ? MacSolidWorks.versionMenu(previous:nativeTarget?.version) : nil
+        if let version {
+            let row = NSStackView(views:[NSTextField(labelWithString:"保存版本"),version])
+            options.insertArrangedSubview(row, at:0)
+        }
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing=6
@@ -93,11 +132,13 @@ extension Studio {
         let dialog=ModelSaveDialog(assembly:assembly,name:suggested,options:options)
         dialog.panel.directoryURL=(nativeTarget?.destination ?? url ?? openedFrom)?.deletingLastPathComponent()
         dialog.present(in:self){[self] dest in
-            writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,strict:strict.state == .on)
+            let choice = version?.selectedItem?.tag ?? 2025
+            writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,
+                           strict:strict.state == .on,targetVersion:choice == 0 ? nil : choice)
         }
     }
 
-    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,previous:NativeSaveTarget?=nil,snapshot:Project?=nil,completion:((Result<URL,Error>)->Void)?=nil) {
+    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,targetVersion:Int?=nil,previous:NativeSaveTarget?=nil,snapshot:Project?=nil,completion:((Result<URL,Error>)->Void)?=nil) {
         let assembly=doc.assembly==true,keys=(previous==nil ? showing:parts).map(\.id),ext=doc.nativeExtension
         guard modeling,!busy,(!hasCommand || snapshot != nil),waiting==nil,!keys.isEmpty else{
             let message="请先完成操作并显示需要保存的实体。"
@@ -140,6 +181,8 @@ extension Studio {
                 request["nativeContacts"]=request.removeValue(forKey:"links")
                 request["mateCount"]=mateCount
                 request["strict"]=strict
+                let version = MacSolidWorks.outputVersion(request,assembly:assembly,selected:targetVersion,previous:previous)
+                request["targetVersion"] = version
                 if let model {
                     let bytes=try model.archiveData()
                     guard bytes.count<=24*1024*1024 else{throw StatusError("设计历史超过内嵌容量。请单独存储工程，另存时取消内嵌历史。")}
@@ -150,13 +193,15 @@ extension Studio {
                 let url=saved.main
                 DispatchQueue.main.async {
                     self.busy=false
-                    self.show("Mac 已保存 "+url.lastPathComponent+(approximate ? " · 包含近似曲面，请复核":" · 实验版，请复核"))
-                    if let completion{completion(.success(url));return}
-                    if let model{
-                        self.nativeTarget=saved;self.url=nil;self.archiveHash=nil
-                        self.noteSaved(model,file:url)
-                    }else{self.remember(url)}
-                    if approximate{self.show("已保存 "+url.lastPathComponent+" · 包含近似曲面，请复核")}
+                    if completion == nil {
+                        if let model {
+                            self.nativeTarget=saved;self.url=nil;self.archiveHash=nil
+                            self.noteSaved(model,file:url)
+                        } else {self.remember(url)}
+                    }
+                    self.show("已保存 "+url.lastPathComponent+" · SOLIDWORKS "+String(version)
+                              + (approximate ? " · 包含近似曲面，请复核" : " · 实验版，请复核"))
+                    completion?(.success(url))
                 }
             }catch{
                 let message="."+ext+" 未保存 · "+error.localizedDescription

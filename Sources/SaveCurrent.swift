@@ -7,6 +7,7 @@ struct NativeSaveTarget {
     let destination:URL
     let main:URL
     let faceted,strict:Bool
+    let version:Int
     let fingerprints:[String:String]
 
     static func canUpdate(_ file:URL)->Bool {
@@ -56,7 +57,7 @@ struct NativeSaveTarget {
             }
         }else{try fm.moveItem(at:staged,to:target)}
         return NativeSaveTarget(destination:target,main:assembly ? target.appendingPathComponent(main.lastPathComponent):target,
-                                faceted:faceted,strict:strict,fingerprints:hashes)
+                                faceted:faceted,strict:strict,version:request["targetVersion"] as? Int ?? 2025,fingerprints:hashes)
     }
 }
 
@@ -169,7 +170,7 @@ extension Studio {
                                previous:target,snapshot:project)
                 return
             }
-            if hasCommand || parts.isEmpty || parts.count != showing.count || !MacSolidWorks.available || (doc.assembly != true && parts.count>1){
+            if hasCommand || parts.isEmpty || parts.count != showing.count || !MacSolidWorks.available(forAssembly:doc.assembly == true) || (doc.assembly != true && parts.count>1){
                 chooseProject(try projectForSave(),asCopy:asCopy)
             }else{
                 chooseLocal2025(asCopy:asCopy)
