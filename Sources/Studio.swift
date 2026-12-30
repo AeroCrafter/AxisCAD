@@ -93,6 +93,7 @@ final class Studio:ObservableObject {
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
     @Published var edgeError:String?
+    @Published var shellEdit=ShellEdit()
     @Published var edgeSetSnapshot:Feature?
     @Published var blendFaceSlot:String?
     @Published var edgePreviewMode=0
@@ -283,7 +284,8 @@ final class Studio:ObservableObject {
         ("多半径导向板","fillet",Project.edgeGuide),
         ("半圆头耳板","fillet",Project.roundLug),
         ("导向凸台板","sketch",Project.guideBush),
-        ("带孔导向条","convertAll",Project.linkedStrip)
+        ("带孔导向条","convertAll",Project.linkedStrip),
+        ("多厚度壳体","shell",Project.shellCase)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -392,6 +394,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if draft?.kind=="shell"{pickShell(pick);return}
         if planeEdit != nil{pickSketchSupport(pick);return}
         if pickBodyReference(pick) || selectMachining(pick){return}
         if draft?.faceBlend==true{setBlendSide(pick);return}
@@ -448,7 +451,13 @@ final class Studio:ObservableObject {
         }
         guard f.kind != "import" else{notice("导入件可继续加孔、切除、圆角和移动。原始特征历史不在 STEP 中。");return}
         guard !hasCommand,!busy else{return}
-        cancel();sketching=f.kind=="sketch";draft=f;editing=f.id;manager=1;treeVisible=true
+        cancel()
+        var editable=f
+        if editable.kind=="shell"{
+            editable.startWallEdit()
+            shellEdit=ShellEdit(preview:true)
+        }
+        sketching=f.kind=="sketch";draft=editable;editing=f.id;manager=1;treeVisible=true
         if sketching {tab=6}
         status="编辑 \(f.name)"
     }
@@ -672,7 +681,9 @@ final class Studio:ObservableObject {
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])
         case "sheet":add(["w":68,"h":42,"t":1.5,"r":3,"leg":18,"angle":90,"k":0.40,"bends":2])
         case "hole":add(["d":4,"px":37,"py":17,"depth":5,"through":1,"head":0,"recess":2])
-        case "shell","offset":add(["t":1])
+        case "shell":
+            do{try prepareShell(&q)}catch{notice(error.localizedDescription);return}
+        case "offset":add(["t":1])
         case "delete":q.name="移除实体"
         default:break
         }

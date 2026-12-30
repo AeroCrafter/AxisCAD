@@ -165,7 +165,9 @@ struct BlendFaceChoices:View{
     }
 }
 func blendTint(_ key:String)->NSColor{
-    rgb(key=="sideA" ? "388BCF":key=="middleFace" ? "DA8457":"A55DB4")
+    if key.hasPrefix("open."){return rgb("388BCF")}
+    if key.hasPrefix("wall."){return rgb("DB9045")}
+    return rgb(key=="sideA" ? "388BCF":key=="middleFace" ? "DA8457":"A55DB4")
 }
 
 struct BlendPreviewOption:View{

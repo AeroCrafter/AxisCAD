@@ -92,7 +92,7 @@ extension OrbitView {
     func hit(_ point:CGPoint)->Pick?{
         if studio?.sectionView==true{return nil}
         let hits=hitTest(point,options:[.categoryBitMask:1,.backFaceCulling:false,.searchMode:SCNHitTestSearchMode.all.rawValue])
-        if let studio,studio.sourceEdgeMode{
+        if let studio,studio.sourceEdgeMode || studio.sourceWallMode{
             guard let mesh=studio.previewMesh,mesh["edgeSource"] as? Bool==true,
                   let ends=mesh["ends"] as? [Int],let id=studio.draft?.target,
                   let hit=hits.first(where:{$0.node===preview}) else{return nil}

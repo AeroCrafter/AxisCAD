@@ -154,6 +154,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=23 || features.contains(where:{$0.shellFaces != nil}) ||
+            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.shellFaces != nil})}){return 23}
         if revision>=22 || features.contains(where:{$0.usesBoundaryGeometry}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.usesBoundaryGeometry})}){return 22}
         func usesRegions(_ f:Feature)->Bool{f.selectedRegions != nil || f.extraSketchIDs != nil}

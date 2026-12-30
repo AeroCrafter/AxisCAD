@@ -2,7 +2,7 @@ import SwiftUI
 
 extension Feature {
     var bodyOperation:Bool { ["rib","dome","heal","split","thicken"].contains(kind) }
-    var previewsBody:Bool { edgeTreatment || kind == "draft" || (bodyOperation && kind != "rib") }
+    var previewsBody:Bool { edgeTreatment || kind=="shell" || kind == "draft" || (bodyOperation && kind != "rib") }
     var toolSummary:String {
         switch kind {
         case "rib":return fmt(p["thickness"] ?? 3)+" × "+fmt(p["height"] ?? 10)

@@ -57,6 +57,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var shapeLinks:[String:ShapeLink]?
     var blendPoints:[FilletStation]?
     var extraEdges:[ExtraEdge]?
+    var shellFaces:[ShellFace]?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -114,6 +115,7 @@ struct Feature: Codable, Identifiable, Equatable {
         out["draftFaces"]=draftFaces
         out["shapeLinks"]=try shapeLinkRecords()
         out["extraEdges"]=try selectionRecords()
+        if !skip{out["shellFaces"]=try checkedShellFaces()}
         if variableBlend,let points=blendPoints,!points.isEmpty{
             if let error=blendError{throw StatusError(error)}
             out["blendPoints"]=points.map{["percent":$0.percent,"radius":$0.radius]}
@@ -130,6 +132,10 @@ struct Feature: Codable, Identifiable, Equatable {
     var summary:String {
         if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if kind=="shell",shellFaces != nil{
+            let mode=shellOpenings.isEmpty ? "封闭":String(shellOpenings.count)+" 个开口"
+            return mode+" · "+fmt(p["t"] ?? 1)+" mm"+(p["outward"]==1 ? " 向外":"")
+        }
         if faceBlend{return fullRound ? "按侧面间距确定半径":"面圆角  R"+fmt(p["r"] ?? 1)}
         if hasExtraEdges{return String(edgeIndices.count)+" 条边  ·  "+(perEdgeRadii ? "多半径":fmt(p["r"] ?? 1)+" mm")}
         if variableBlend{return "R "+fmt(p["r"] ?? 1)+" → "+fmt(p["r2"] ?? 2)+"  ·  "+String(blendPoints?.count ?? 0)+" 个控制点"}

@@ -325,6 +325,7 @@ extension Studio {
         planeEdit=nil;peekPlanes=false;hideSketchSupport=false
         transformEdit=nil
         curves.clear()
+        shellEdit=ShellEdit()
         edgeSetSnapshot=nil;blendFaceSlot=nil;edgePreviewMode=0
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
         if zoomBox{toggleZoomBox()}
@@ -379,17 +380,19 @@ extension Studio {
     func refreshPreview() {
         previewJob?.cancel()
         if edgeError != nil{edgeError=nil}
-        guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
+        guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="shell" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
-        let choosingEdges=sourceEdgeMode,previewStyle=edgePreviewMode
+        let choosingEdges=sourceEdgeMode || sourceWallMode,previewStyle=edgePreviewMode
         if f.edgeTreatment && !choosingEdges && previewStyle==2{previewMesh=nil;return}
         let baseKernel = kernel
         let before = doc.features.firstIndex { $0.id == f.id } ?? doc.activeCount
         let job=DispatchWorkItem { [weak self] in
             let r:Dict
             if choosingEdges{
-                r=baseKernel.request(["action":"edgeSource","id":f.target,"indices":f.edgeIndices,"before":before])
+                r=baseKernel.request(["action":"edgeSource","id":f.target,"indices":f.kind=="shell" ? []:f.edgeIndices,"before":before])
+            }else if f.kind=="shell"{
+                r=baseKernel.request(["action":"shellPreview","feature":record,"before":before])
             }else if f.limited || f.hasRotationRefs{
                 r=baseKernel.request(["action":"endPreview","feature":record,"before":before])
             }else if f.edgeTreatment{
@@ -398,8 +401,8 @@ extension Studio {
                 r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
             }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
-                guard let self,self.draft==f,!self.sketching,self.planeEdit?.cleared != true,self.sourceEdgeMode==choosingEdges,self.edgePreviewMode==previewStyle else{return}
-                if f.edgeTreatment{self.edgeError=r["error"] as? String}
+                guard let self,self.draft==f,!self.sketching,self.planeEdit?.cleared != true,(self.sourceEdgeMode || self.sourceWallMode)==choosingEdges,self.edgePreviewMode==previewStyle else{return}
+                if f.edgeTreatment || f.kind=="shell"{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1
             }

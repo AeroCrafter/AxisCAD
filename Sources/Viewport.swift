@@ -217,12 +217,22 @@ final class OrbitView:MouseViewport {
             if data["edgeSource"] as? Bool==true{
                 preview.opacity=1
                 preview.geometry?.firstMaterial?.diffuse.contents=rgb("A3BDCF")
+                if let f=s.draft,f.kind=="shell",let base=preview.geometry,let ends=data["ends"] as? [Int]{
+                    preview.geometry=coloredPickSource(base,ends:ends,roles:f.shellTints)
+                }
                 if let f=s.draft,f.faceBlend,let base=preview.geometry,let ends=data["ends"] as? [Int]{
                     let colors=Dictionary(uniqueKeysWithValues:f.blendSides.map{($0,f.blendIndex($0))})
                     preview.geometry=coloredPickSource(base,ends:ends,roles:colors)
                 }
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
                     previewOutline.geometry=surface(lines,nil,rgb("24384C"))
+                    previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
+                }
+            }else if s.draft?.kind=="shell"{
+                preview.opacity=0.78
+                preview.geometry?.firstMaterial?.isDoubleSided=true
+                if let lines=data["lines"] as? Data,!lines.isEmpty{
+                    previewOutline.geometry=surface(lines,nil,rgb("6F5830"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
                 }
             }else if let generated=data["newFaces"] as? [Int],let ends=data["ends"] as? [Int],

@@ -224,6 +224,19 @@ static D bind(const Model &m,D f){
             }
             out[@"draftFaces"]=faces;
         }
+    }else if([kind isEqual:@"shell"] && f[@"shellFaces"]){
+        NSArray *rows=f[@"shellFaces"];
+        need(rows.count<=512,"抽壳参考面过多。");
+        NSMutableArray *bound=[NSMutableArray array];
+        for(D item in rows){
+            NSString *key=[@"wall." stringByAppendingString:item[@"id"] ?: @""];
+            double face=val(item,@"face",-1);
+            need(key.length>5 && !r.next[key] && face>=0 && face==floor(face),"抽壳面标识无效。");
+            NSMutableDictionary *entry=[item mutableCopy];
+            entry[@"face"]=@(r.resolve(key,target,Face,int(face)));
+            [bound addObject:entry];
+        }
+        out[@"shellFaces"]=bound;
     }else if([kind isEqual:@"shell"] || [kind isEqual:@"dome"] || [kind isEqual:@"push"] ||
              [kind isEqual:@"resize"] || [kind isEqual:@"heal"] ||
              ([kind isEqual:@"paint"] && val(input,@"faceOnly")))param(@"face",target,Face);

@@ -511,6 +511,7 @@ static vector<P> samples(const TopoDS_Edge&e){
 }
 #include "FilletControl.hpp"
 #include "FaceBlends.hpp"
+#include "WallShell.hpp"
 static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMutableArray *created=nil){
     D p=f[@"p"];string kind=str(what);Plane pl(f);
     if(kind=="push"||kind=="resize"){
@@ -557,6 +558,7 @@ static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMuta
         BRepOffsetAPI_MakeOffsetShape o;o.PerformByJoin(s,val(p,@"t",1.),1e-5);need(o.IsDone(),"曲面偏移失败");return o.Shape();
     }
     if(kind=="shell"){
+        if(f[@"shellFaces"])return wallShell::make(s,f);
         TopTools_ListOfShape list;list.Append(at(s,TopAbs_FACE,val(p,@"face",-1)));
         BRepOffsetAPI_MakeThickSolid tool;tool.MakeThickSolidByJoin(s,list,-pos(p,@"t"),1e-4);
         need(tool.IsDone(),"抽壳失败，请减小厚度");return tool.Shape();
@@ -1148,6 +1150,15 @@ struct BoundaryStage {
                 }
                 mesh[@"selectedEdges"]=stream(lines);
                 return @{@"mesh":mesh};
+            }
+            if([action isEqual:@"shellPreview"]){
+                D f=args[@"feature"];
+                const int before=int(val(args,@"before"));
+                need([f[@"kind"] isEqual:@"shell"] && before>0 && before<=int(_steps.size()),"请选择抽壳的实体。");
+                const auto &shape=get(_steps[before-1],str(f[@"target"])).s;
+                auto result=adjust(shape,@"shell",f);
+                need(valid(result),"抽壳预览失败，请检查壁厚。");
+                return @{@"mesh":tessellate(result),@"volume":@(vol(result))};
             }
             if([action isEqual:@"edgePreview"]){
                 D f=args[@"feature"];
