@@ -9,6 +9,7 @@ from pathlib import Path
 # IDs describe reference operations. A correspondence is not a claim of parity.
 REFERENCE = dict(
     sketch=45, smart=38, line=43, rect=79, centerRect=2794, circle=46, ellipse=87, arc=80,
+    corner3=2793, center3=2795, parallelogram=294,
     spline=47, slot=2864, centerSlot=2865, polygon=305, convert=57, convertAll=57,
     mirrorSketch=61, linearSketch=172, polarSketch=173, moveSketch=502, copySketch=559,
     rotateSketch=503, scaleSketch=504, repairSketch=380, rapidSketch=2835, instant2D=3188,
@@ -26,7 +27,7 @@ REFERENCE = dict(
     move=20, insert=13, fix=957, mate=90, explode=135, isolate=2726, bom=88,
 )
 GROUPS = [
-    ("草图", "sketch line rect centerRect circle ellipse arc spline slot centerSlot polygon convert convertAll sketchOffset sketchFillet construction relations solve smart snap autoRelations addRelation trim extend"),
+    ("草图", "sketch line rect centerRect corner3 center3 parallelogram circle ellipse arc spline slot centerSlot polygon convert convertAll sketchOffset sketchFillet construction relations solve smart snap autoRelations addRelation trim extend"),
     ("草图编辑", "mirrorSketch linearSketch polarSketch moveSketch copySketch rotateSketch scaleSketch repairSketch rapidSketch instant2D shadedSketch surfaceSketchOffset sketchPoint sketchText"),
     ("焊件", "member trimMember endCap cutList weldSymbol"),
     ("网格建模", "meshLines meshReport meshSlice"),
