@@ -203,7 +203,8 @@ final class Studio:ObservableObject {
         ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle),
         ("拔模安装板","draft",Project.moldPlate),
         ("加强筋支座","rib",Project.ribbedBracket),
-        ("方程式安装板","equations",Project.equationPlate)
+        ("方程式安装板","equations",Project.equationPlate),
+        ("斜顶板支座","pad",Project.inclinedSupport)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -390,7 +391,7 @@ final class Studio:ObservableObject {
         }
         if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
         if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
-        if f.limited && (f.other.isEmpty || f.p["endFace"]==nil){notice("请先选择终止平面。");return}
+        if f.limited && !f.hasEndReference{notice(f.endPrompt);return}
         if ["count","rows"].contains(where:{ if let d=f.p[$0]{return d.rounded() != d};return false}){notice("阵列数必须是整数。");return}
         var next=doc
         if f.kind=="move",isFixed(f.target),f.p["copy"] != 1 {notice("请先浮动该零部件。");return}

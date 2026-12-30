@@ -281,7 +281,8 @@ static pair<double,double> throughSpan(D f,P origin,V direction){
 }
 #include "Machining.hpp"
 #include "DirectFeatures.hpp"
-static Shape makeShape(NSString *kind,D f){
+#include "EndConditions.hpp"
+static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape()){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
     if(type=="rib")return direct::rib(f);
@@ -412,12 +413,12 @@ static Shape makeShape(NSString *kind,D f){
     Shape seed=type=="surface"?Shape(wire):Shape(face);
     double start=val(p,@"startOffset"),sign=depth<0 ? -1.:1.;
     if(val(p,@"limitPlane")){
-        need(p[@"endStation"]!=nil,"请选择终止平面。");
-        const double delta=val(p,@"endStation")-V(pl.o.XYZ()).Dot(pl.n)-start;
-        const double setback=val(p,@"limitPlane")==2?val(p,@"surfaceGap"):0;
-        need(abs(delta)>.0001 && setback>=0,"起始面与终止面重合或等距值无效。");
-        depth=delta-copysign(setback,delta)*(val(p,@"flipGap")?-1.:1.);
-        need(delta*depth>0 && abs(depth)>.0001,"等距值超过可拉伸的长度。");
+        if(abs(start)>1.e-10)seed=move(seed,start*pl.n);
+        if(val(p,@"limitPlane")>=4){
+            return termination::toBody(seed,pl.pt(0,0,start),sign*pl.n,limit,
+                                       val(p,@"limitPlane")==5,type=="surface");
+        }
+        return termination::toPlane(seed,pl,p,start,type=="surface");
     }
     else if(val(p,@"midplane"))start-=depth/2;
     else if(type=="cut" && val(p,@"through",1)){
@@ -622,21 +623,65 @@ static vector<Shape> patternTools(D f){
         "找不到阵列源孔或切除特征，请恢复源特征");
     return instances(f,makeShape(source[@"kind"],source));
 }
-// Resolve the selected upstream face against this rebuild's topology. Never
-// silently use the old distance if a reference has disappeared or tilted.
-static D endReference(const Model &m,D f){
+// Resolve against the stage just before the edited feature. A missing reference
+// must abort the rebuild. The dialog's last displayed distance is only a preview.
+static D endReference(const Model &model,D f){
     D p=f[@"p"];
-    if(!val(p,@"limitPlane"))return f;
-    auto s=get(m,str(f[@"other"])).s;
-    auto face=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"endFace",-1)));
-    BRepAdaptor_Surface adaptor(face);Plane plane(f);
-    need(adaptor.GetType()==GeomAbs_Plane,"终止面已改变，请重新选择平面。");
-    auto ref=adaptor.Plane();
-    V n(ref.Axis().Direction());if(face.Orientation()==TopAbs_REVERSED)n.Reverse();
-    need(n.IsParallel(plane.n,1e-6) && n.Dot(plane.n)*val(p,@"endSense",1)>0,"终止面方向已改变。");
+    const double mode=val(p,@"limitPlane");
+    if(!mode || mode>=4)return f;
+    auto s=get(model,str(f[@"other"])).s;
+    Plane plane(f);
     NSMutableDictionary *copy=[f mutableCopy],*settings=[p mutableCopy];
-    settings[@"endStation"]=@(V(ref.Location().XYZ()).Dot(plane.n));
-    copy[@"p"]=settings;return copy;
+    copy[@"p"]=settings;
+    [settings removeObjectsForKeys:@[@"endNX",@"endNY",@"endNZ"]];
+    if(mode==3){
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(s,TopAbs_VERTEX,vertices);
+        double v=val(p,@"endVertex");
+        need(v>0 && v==floor(v) && v<=vertices.Extent(),"终止顶点已不存在，请重新选择。");
+        const auto vertex=TopoDS::Vertex(vertices(int(v)));
+        if(p[@"endFace"] && val(p,@"endFace")>=0){
+            auto support=at(s,TopAbs_FACE,int(val(p,@"endFace")));
+            TopTools_IndexedMapOfShape ends;
+            TopExp::MapShapes(support,TopAbs_VERTEX,ends);
+            need(ends.Contains(vertex),"终止顶点已不在所选面上，请重新选择。");
+        }
+        auto q=BRep_Tool::Pnt(vertex);
+        settings[@"endStation"]=@(V(q.XYZ()).Dot(plane.n));
+        return copy;
+    }
+    auto face=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"endFace",-1)));
+    BRepAdaptor_Surface adaptor(face);
+    need(adaptor.GetType()==GeomAbs_Plane,"终止面已改变。曲面请使用「成形到实体」。");
+    const auto ref=adaptor.Plane();
+    V n(ref.Axis().Direction());if(face.Orientation()==TopAbs_REVERSED)n.Reverse();
+    const double axial=n.Dot(plane.n);
+    need(abs(axial)>1.e-7 && axial*val(p,@"endSense",1)>0,"终止面方向已改变或与拉伸方向平行。");
+    if(!val(p,@"followPlane")) {
+        // Pre-v13 references were explicitly parallel. Preserve that constraint.
+        need(n.IsParallel(plane.n,1e-6),"原平行终止面已改变，请重新选择。");
+        n=plane.n;
+    }
+    settings[@"endStation"]=@(V(ref.Location().XYZ()).Dot(n));
+    settings[@"endNX"]=@(n.X());settings[@"endNY"]=@(n.Y());settings[@"endNZ"]=@(n.Z());
+    return copy;
+}
+
+static Shape terminatedShape(const Model &model,D f){
+    D p=f[@"p"];
+    const double mode=val(p,@"limitPlane");
+    need(mode>=0 && mode<=5 && floor(mode)==mode,"无法识别拉伸终止条件。");
+    if(mode>=4){
+        NSString*style=f[@"kind"];
+        const bool next=mode==5;
+        need(!next || [style isEqual:@"cut"],"成形到下一面需要先选择切除实体。");
+        auto key=str(f[next?@"target":@"other"]);
+        need(next || key!=str(f[@"target"]) || (!val(p,@"merge") && ![style isEqual:@"cut"]),
+             "请另选一个终止实体，或用「成形到下一面」切除。");
+        auto shape=get(model,key).s;
+        return makeShape(style,f,shape);
+    }
+    return makeShape(f[@"kind"],endReference(model,f));
 }
 #include "PatternKernel.hpp"
 static Shape placed(const Shape&shape,NSArray*values){
@@ -729,7 +774,7 @@ static void build(Model&m,D f){
         out=adjust(source,f[@"kind"],f);
         replace=kind!="section"&&!(kind=="mirror"||val(p,@"copy"));
     }else{
-        out=makeShape(f[@"kind"],endReference(m,f));
+        out=terminatedShape(m,f);
         bool subtract=kind=="cut"||kind=="hole"||val(p,@"subtract");
         if(subtract||val(p,@"merge")){
             out=booleanOp(get(m,a).s,out,subtract?"cut":"union");replace=true;
@@ -1010,6 +1055,14 @@ static D flow(const Shape&body,D args){
             NSString* action=args[@"action"];
             if([action isEqual:@"trimCurve"])return trimcurve::query(args);
             if([action isEqual:@"sketch"])return solve::sketch(args);
+            if([action isEqual:@"endPreview"]){
+                D f=args[@"feature"];
+                const int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"请先选择上游终止参考。");
+                auto result=terminatedShape(_steps[before-1],f);
+                need(valid(result),"请检查终止条件。");
+                return @{@"mesh":tessellate(result)};
+            }
             if([action isEqual:@"draftPreview"] || [action isEqual:@"directPreview"]){
                 D f=args[@"feature"];
                 int before=[args[@"before"] intValue];

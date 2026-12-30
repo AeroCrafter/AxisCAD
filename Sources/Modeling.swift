@@ -33,28 +33,104 @@ extension Feature {
         solid.contours=[SketchContour(hole)]
         return try solid.request(file)
     }
+    var termination:Int {Int(exactly:p["limitPlane"] ?? 0) ?? 0}
+    var advancedEnd:Bool {extruded && (termination>=3 || p["followPlane"]==1)}
+    var hasEndReference:Bool{
+        switch termination {
+        case 1,2:return !other.isEmpty && (p["endFace"] ?? -1)>=0
+        case 3:return !other.isEmpty && (p["endVertex"] ?? 0)>0
+        case 4:return !other.isEmpty
+        case 5:return kind=="cut" && !target.isEmpty
+        default:return false
+        }
+    }
+    var endPrompt:String{
+        switch termination{
+        case 3:return "单击目标实体的顶点。"
+        case 4:return "选择要终止于的实体。"
+        case 5:return "请选择要切除的实体。"
+        default:return "请选择终止平面。"
+        }
+    }
+    var endLabel:String{
+        switch termination{
+        case 3:return "顶点<\(Int(p["endVertex"] ?? 0))>"
+        case 4:return "实体"
+        default:return "面<\(Int(p["endFace"] ?? -1)+1)>"
+        }
+    }
     mutating func clearEndReference(){
         other=""
-        for k in ["endFace","endStation","endSense"]{p[k]=nil}
+        for k in ["endFace","endStation","endSense","endVertex","endNX","endNY","endNZ","followPlane","translateGap"]{p[k]=nil}
     }
     mutating func setLimit(_ hit:Pick,_ basis:[Double])throws{
-        guard hit.face>=0,basis.count==9 else{throw StatusError("请选择平面。")}
+        if termination==3{
+            guard hit.vertex>0,hit.point.count==3 else{throw StatusError(endPrompt)}
+            clearEndReference()
+            other=hit.id
+            p["endFace"]=Double(hit.face);p["endVertex"]=Double(hit.vertex)
+            p["endStation"]=simd_dot(SIMD3(hit.point[0],hit.point[1],hit.point[2]),supportNormal)
+            return
+        }
+        if termination==4{
+            guard kind != "surface",!hit.id.isEmpty else{throw StatusError(endPrompt)}
+            guard hit.id != target || (kind != "cut" && p["merge"] != 1) else{
+                throw StatusError("请选择另一个终止实体。切除当前实体可选「成形到下一面」。")
+            }
+            clearEndReference();other=hit.id
+            return
+        }
+        guard hit.face>=0,basis.count==9 else{throw StatusError("请选择平面。曲面终止请用「成形到实体」。")}
         let u=SIMD3(basis[3],basis[4],basis[5]),v=SIMD3(basis[6],basis[7],basis[8])
-        let dir=simd_dot(simd_normalize(simd_cross(u,v)),supportNormal)
-        guard abs(dir)>1-1e-9 else{throw StatusError("终止面需与草图平面平行。")}
-        p["endStation"]=simd_dot(SIMD3(basis[0],basis[1],basis[2]),supportNormal)
-        p["endSense"]=dir>0 ? 1:-1
+        let normal=simd_normalize(simd_cross(u,v)),dir=simd_dot(normal,supportNormal)
+        guard abs(dir)>1e-7 else{throw StatusError("拉伸方向与目标平面平行，无法到达该面。")}
+        p["endStation"]=simd_dot(SIMD3(basis[0],basis[1],basis[2]),normal)
+        p["endSense"]=dir>0 ? 1:-1;p["followPlane"]=1
+        p["endNX"]=normal.x;p["endNY"]=normal.y;p["endNZ"]=normal.z
         other=hit.id;p["endFace"]=Double(hit.face)
     }
 }
 extension Studio{
     func chooseEndFace(_ pick:Pick?){
-        guard var f=draft,f.limited,let p=pick,p.face>=0 else{notice("请单击要终止的平面。");return}
-        let r=kernel.request(["action":"info","id":p.id,"face":p.face,"point":p.point])
+        guard var f=draft,f.limited else{return}
+        guard let hit=pick else{notice(f.endPrompt);return}
         do{
-            try f.setLimit(p,r["basis"] as? [Double] ?? [])
-            draft=f;pickingLimit=false;show("已选择终止面")
+            let basis:[Double]
+            if f.termination==4{
+                guard parts.contains(where:{$0.id==hit.id && ($0.surf["solids"] as? Int ?? 0)>0}) else{
+                    throw StatusError("请选择封闭实体。")
+                }
+                basis=[]
+            }else if f.termination==3{basis=[]}
+            else{
+                let r=kernel.request(["action":"info","id":hit.id,"face":hit.face,"point":hit.point])
+                basis=r["basis"] as? [Double] ?? []
+            }
+            try f.setLimit(hit,basis)
+            draft=f;pickingLimit=false;show("已选择终止"+f.endLabel)
         }catch{notice(error.localizedDescription)}
+    }
+}
+
+extension Project {
+    // Four posts meet the underside of a tilted plate. Changing the upper
+    // plate's Z dimension regenerates every contact, without four new lengths.
+    static func inclinedSupport()->Project{
+        var base=Feature("pad","基座",["w":122,"h":82,"depth":9],"","base")
+        base.color="889BA9"
+        let fillet=Feature("fillet","基座圆角",["edges":1,"r":8],"base","corner")
+        let drill=Feature("hole","底板安装孔",["d":6,"px":104,"py":64,"four":1,"through":1],"base","holes")
+        var roof=Feature("pad","斜顶板",["w":112,"h":66,"depth":7,"z":49],"","roof")
+        roof.basis=[0,0,0,0.96,0,0.28,0,1,0]
+        roof.color="547D9C"
+        var list=[base,fillet,drill,roof]
+        for (i,pair) in [(-40.0,-20.0),(40,-20),(-40,20),(40,20)].enumerated(){
+            var post=Feature("pad","支柱\(i+1)",["profile":1,"d":14,"x":pair.0,"y":pair.1,"z":9,"depth":1,"limitPlane":4],"","post\(i)")
+            post.other=roof.id
+            post.color="B38B55"
+            list.append(post)
+        }
+        return Project(features:list,revision:13,material:Material.examples[0])
     }
 }
 

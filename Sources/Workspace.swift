@@ -469,7 +469,7 @@ struct TaskRail:View{
                         ScrollView{
                             VStack(alignment:.leading,spacing:0){
                                 if s.taskPane=="设计库"{
-                                    ForEach([15,14,13,12,11,10,9,8,0,5,1,2,3,7,6],id:\.self){i in
+                                    ForEach([16,15,14,13,12,11,10,9,8,0,5,1,2,3,7,6],id:\.self){i in
                                         let e=Studio.samples[i]
                                         Button{s.openSample(i)}label:{
                                             HStack{CommandIcon(id:e.icon,size:20);Text(e.name);Spacer()}.padding(8)

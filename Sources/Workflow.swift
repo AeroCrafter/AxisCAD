@@ -318,7 +318,7 @@ extension Studio {
         if trimming{finishTrim(cancel:true);return}
         if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if sketching && !curves.picks.isEmpty{curves.picks=[];return}
-        if pickingLimit, draft?.p["endFace"] != nil{pickingLimit=false;return}
+        if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
             if sketchAnchor != nil || slotSizing {undoSketch(false)}
@@ -333,11 +333,14 @@ extension Studio {
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
         let baseKernel = kernel
-        let before = doc.features.firstIndex { $0.id == f.id } ?? 0
+        let before = doc.features.firstIndex { $0.id == f.id } ?? doc.activeCount
         let job=DispatchWorkItem { [weak self] in
-            let r = f.previewsBody
-                ? baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
-                : AxisKernel().request(["action":"preview","feature":record])
+            let r:Dict
+            if f.limited{
+                r=baseKernel.request(["action":"endPreview","feature":record,"before":before])
+            }else if f.previewsBody{
+                r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
+            }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
                 guard let self,self.draft==f,!self.sketching else{return}
                 self.previewMesh=r["mesh"] as? Dict

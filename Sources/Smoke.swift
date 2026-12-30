@@ -1165,6 +1165,57 @@ func smoke(_ s:Studio,folder:String){
                 precondition(!s.busy && s.problem.contains("方程式"))
                 s.cancel()
                 print("PASS equations panel, rejected cycle, actual rebuild, undo, redo, archive and protected driven dimensions")
+                s.dirty=false;s.openSample(16)
+            case 139:
+                precondition(s.doc.revision==13 && s.parts.count==6)
+                let first=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
+                let other=s.kernel.request(["action":"mass","keys":["post1"]])["volume"] as! Double
+                precondition(abs(first-Double.pi*49*(40-40*0.28/0.96))<0.001 && abs(other-Double.pi*49*(40+40*0.28/0.96))<0.001)
+                record(dir,"inclined-support")
+                s.url=dir.appendingPathComponent("Inclined.axis");s.archive()
+                let written=s.kernel.request(["action":"export","format":"step","keys":s.parts.map(\.id),"file":dir.appendingPathComponent("Inclined.step").path])
+                precondition(written["error"]==nil)
+                var next=s.doc;next.features[3].p["z"]=59
+                s.rebuild(next)
+            case 140:
+                let moved=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
+                precondition(abs(moved-Double.pi*49*(50-40*0.28/0.96))<0.001)
+                s.edit(s.doc.features[4])
+                s.draft?.clearEndReference()
+                s.draft?.p["limitPlane"]=2;s.draft?.p["surfaceGap"]=1.92
+                var chosen:Pick?
+                for i in 0..<6{
+                    let r=s.kernel.request(["action":"info","id":"roof","face":i,"point":[0,0,59]])
+                    if let b=r["basis"] as? [Double],abs(b[2]-59)<1e-5{
+                        chosen=Pick(id:"roof",face:i,point:[0,0,59]);break
+                    }
+                }
+                precondition(chosen != nil)
+                s.pickingLimit=true;s.select(chosen)
+                precondition(!s.pickingLimit && s.draft?.advancedEnd==true && s.draft?.other=="roof")
+            case 141:
+                precondition(s.previewMesh != nil)
+                record(dir,"inclined-edit")
+                s.apply()
+            case 142:
+                let short=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
+                precondition(abs(short-Double.pi*49*(48-40*0.28/0.96))<0.001)
+                s.edit(s.doc.features[4]);s.draft?.clearEndReference();s.draft?.p["limitPlane"]=3;s.pickingLimit=true
+                let approximate=Pick(id:"roof",face:4,point:[-53.76,-33,43.32])
+                let snap=s.filtered(approximate,tolerance:0.1)
+                precondition(snap?.vertex ?? 0 > 0)
+                s.select(snap);precondition(s.draft?.termination==3 && s.draft?.hasEndReference==true)
+                s.apply()
+            case 143:
+                let level=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
+                precondition(abs(level-Double.pi*49*(43.32-9))<0.001)
+                s.url=dir.appendingPathComponent("Vertex.axis")
+                s.archive();s.open(s.url)
+            case 144:
+                precondition(s.doc.revision==13 && s.doc.features[4].termination==3 && s.parts.count==6)
+                let level=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
+                precondition(abs(level-Double.pi*49*(43.32-9))<0.001)
+                print("PASS inclined body termination, reference edit, face offset, regenerated preview, vertex snap and archive")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

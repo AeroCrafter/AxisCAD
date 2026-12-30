@@ -53,7 +53,7 @@ struct ExtrudeDirections:View {
     @Binding var f:Feature
     var endCondition:Binding<Int>{
         Binding(get:{
-            if f.limited{return f.p["limitPlane"]==1 ? 4:5}
+            if f.limited{return f.termination+3}
             if f.p["through"]==1{return f.p["oneWay"]==1 ? 3:1}
             return f.p["midplane"]==1 ? 2:0
         },set:{v in
@@ -62,11 +62,14 @@ struct ExtrudeDirections:View {
             p["oneWay"]=v==3 ? 1:0
             p["midplane"]=v==2 ? 1:0
             if v != 0{p["secondDir"]=0}
-            p["limitPlane"]=v==4 ? 1:v==5 ? 2:0
+            let previous=f.termination
+            p["limitPlane"]=Double(max(0,v-3))
             f.p=p
-            if v<4{f.clearEndReference()}
-            s.pickingLimit=v>=4 && f.other.isEmpty
-            if s.pickingLimit{s.show("选择与草图平行的终止面。")}
+            let reusePlane=(previous==1 || previous==2) && (v==4 || v==5)
+            if !reusePlane{f.clearEndReference()}
+            s.pickingLimit=(4...7).contains(v) && !f.hasEndReference
+            if s.pickingLimit{s.show(f.endPrompt)}
+            else{s.show("编辑拉伸终止条件")}
         })
     }
     func field(_ key:String,_ title:String,_ fallback:Double=0)->some View{
@@ -79,22 +82,38 @@ struct ExtrudeDirections:View {
         HStack{
             Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{
                 Image(systemName:(f.p["depth"] ?? 10)<0 ? "arrow.down":"arrow.up")
-            }.help("反向").disabled(f.limited || [1,2].contains(endCondition.wrappedValue))
+            }.help("反向").disabled((f.limited && f.termination<4) || [1,2].contains(endCondition.wrappedValue))
             Picker("终止条件",selection:endCondition){
                 Text("给定深度").tag(0)
                 if f.kind=="cut"{Text("完全贯穿").tag(3);Text("完全贯穿 - 两者").tag(1)}
+                if f.kind=="cut"{Text("成形到下一面").tag(8)}
+                Text("成形到一顶点").tag(6)
                 Text("成形到一面").tag(4)
                 Text("到离指定面指定的距离").tag(5)
+                if f.kind != "surface"{Text("成形到实体").tag(7)}
                 Text("两侧对称").tag(2)
             }.labelsHidden()
         }
         if f.limited{
-            Button{s.pickingLimit=true;s.show("单击模型的平行平面。")}label:{
-                Text(f.other.isEmpty || s.pickingLimit ? "选择终止面":"面<"+String(Int(f.p["endFace"] ?? 0)+1)+">")
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(5).background(selectionBlue).border(blueInk)
-            }.buttonStyle(.plain)
+            if f.termination==5{
+                Text("切除到第一层材料的出口面。").font(.caption).foregroundStyle(infoGray)
+            }else{
+                let bodyName=s.parts.first{$0.id==f.other}?.name ?? ""
+                let label=f.endLabel+(bodyName.isEmpty ? "":"@"+bodyName)
+                Button{s.pickingLimit=true;s.show(f.endPrompt)}label:{
+                    HStack{
+                        CommandIcon(id:f.termination==3 ? "vertexFilter":f.termination==4 ? "body":"faceFilter",size:16)
+                        Text(f.hasEndReference && !s.pickingLimit ? label:f.endPrompt)
+                            .lineLimit(2).truncationMode(.middle)
+                        Spacer(minLength:1)
+                    }.padding(5).background(selectionBlue).border(blueInk)
+                }.buttonStyle(.plain).contextMenu{
+                    Button("清除选择"){f.clearEndReference();s.pickingLimit=true;s.show(f.endPrompt)}
+                }
+            }
             if f.p["limitPlane"]==2{
                 field("surfaceGap","等距距离")
+                Toggle("沿拉伸方向平移",isOn:Binding(get:{f.p["translateGap"]==1},set:{f.p["translateGap"]=$0 ? 1:0})).toggleStyle(.checkbox)
                 Toggle("反向等距",isOn:Binding(get:{f.p["flipGap"]==1},set:{f.p["flipGap"]=$0 ? 1:0})).toggleStyle(.checkbox)
             }
         }else if f.p["through"] != 1 {field("depth",f.p["midplane"]==1 ? "总深度":"深度",10)}
@@ -111,6 +130,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=13 || features.contains(where:{$0.advancedEnd}) ||
+           (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.advancedEnd})}) {return 13}
         if revision>=12 || equations?.isEmpty==false ||
            (configurations ?? [:]).values.contains(where:{$0.equations?.isEmpty==false}) {return 12}
         if revision>=11 || bodyMaterials?.isEmpty==false ||

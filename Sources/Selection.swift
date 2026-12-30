@@ -15,14 +15,16 @@ extension Studio{
         show(selectionFilter == .none ? "已清除选择过滤器":selectionFilter.label+"   ·   F6 关闭")
     }
     func filtered(_ p:Pick?,tolerance:Double)->Pick?{
-        guard var pick=p,!hasCommand,!busy else{return p}
-        switch selectionFilter{
+        let snapToVertex=pickingLimit && draft?.termination==3
+        guard var pick=p,!busy,(!hasCommand || snapToVertex) else{return p}
+        let filter:SelectionFilter=snapToVertex ? .vertex:selectionFilter
+        switch filter{
         case .none,.face:return pick
         case .body:return Pick(id:pick.id)
         case .edge,.vertex:
-            let r=kernel.request(["action":"nearest","id":pick.id,"face":pick.face,"point":pick.point,"vertex":selectionFilter == .vertex])
+            let r=kernel.request(["action":"nearest","id":pick.id,"face":pick.face,"point":pick.point,"vertex":filter == .vertex])
             guard let distance=r["distance"] as? Double,distance<=tolerance,let hit=r["point"] as? [Double],let index=r["index"] as? Int else{return nil}
-            if selectionFilter == .vertex{pick.vertex=index}else{pick.edge=index}
+            if filter == .vertex{pick.vertex=index}else{pick.edge=index}
             pick.point=hit
             return pick
         }
