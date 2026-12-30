@@ -129,6 +129,26 @@ struct SWFeatureList: View {
     }
   }
 
+  @ViewBuilder private func profileValues(_ row: SWFeatureRecord) -> some View {
+    let local = fields.filter { $0.feature == row.number && ($0.configuration == nil || $0.configuration == row.config) }
+    ForEach(local.filter { $0.measured == true }, id: \.key) { item in
+      HStack(spacing: 6) {
+        Text(item.title).lineLimit(1)
+        Spacer(minLength: 2)
+        TextField("毫米", text: fieldValue(item))
+          .textFieldStyle(.roundedBorder).monospacedDigit().multilineTextAlignment(.trailing)
+          .frame(width: 78).accessibilityLabel(row.name + " " + item.title)
+          .disabled(!selectable)
+          .foregroundStyle(model.treeInputs[item.key] == nil ? Color.primary : Color.accentColor)
+        Text("mm").font(.caption).foregroundStyle(.secondary)
+      }.padding(.leading, 28).padding(.vertical, 3)
+    }
+    if let note = local.compactMap(\.note).first {
+      Text(note).font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true).padding(.leading, 30).padding(.bottom, 5)
+    }
+  }
+
   @ViewBuilder private func feature(_ i: Int) -> some View {
     let row = history[i]
     let details = !row.dimensions.isEmpty || (row.curves ?? 0) > 0
@@ -175,6 +195,7 @@ struct SWFeatureList: View {
           }
         }
         ForEach(row.dimensions.indices, id: \.self) { j in dimension(row.dimensions[j], row: row) }
+        profileValues(row)
       }
     }
   }

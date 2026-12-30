@@ -9,6 +9,8 @@ struct NativeDepth: Decodable {
     let linked: [Linked]?
     let configuration: String?
     let coordinates: String?
+    let measured: Bool?
+    let note: String?
     let mm: Double
   }
   let fields: [Field]?

@@ -204,6 +204,22 @@ def candidates(s, history, source, *, verify=True):
 
 
 def extra_controls(s, history, source):
+    if any(q["type"] == "moMBimport_c" for q in history) and len(s[nd.BODY]) < 2048:
+        import NativeFreeSketch
+
+        try:
+            return NativeFreeSketch.edit(s, history, source)
+        except ValueError:
+            pass
+
+    if history[-1]["type"] == "Fillet_c" and history[-1]["state"]=="active":
+        import NativeRelief
+
+        try:
+            return NativeRelief.edit(s, history, source)
+        except ValueError:
+            pass
+
     if any(q["type"] == "moShell_c" and q["state"] == "active" for q in history):
         import NativeShell
 
@@ -265,6 +281,14 @@ def change(path, raw, fields, history):
         return NativeShank.change(raw, history, sources, fields)
     check(len(sources) == 1 and sources[0].index == 0)
     s = payload(raw)
+    if all(k.startswith("EQ") for k in fields):
+        import NativeFreeSketch
+
+        return NativeFreeSketch.change(s, raw, fields, history, sources[0])
+    if all(k.startswith("EF") for k in fields):
+        import NativeRelief
+
+        return NativeRelief.change(s, raw, fields, history, sources[0])
     if all(k.startswith("EV") for k in fields):
         import NativeOptics
 

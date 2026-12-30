@@ -834,7 +834,8 @@ def save(source, target, job):
     check(part in files, "此零件不属于当前装配。")
     from NativeLinks import linked_parts
 
-    links = linked_parts(files, part, shape, new, result) if assembly else {}
+    sketch_only = getattr(shape, "sketch_only", False)
+    links = linked_parts(files, part, shape, new, result) if assembly and not sketch_only else {}
     plan = Plan(files, part, shape, new)
     check(assembly or target.suffix.lower() == ".sldprt", "请选择 SLDPRT 文件。")
     with tempfile.TemporaryDirectory(prefix=".axiscad-", dir=target.parent) as tmp:
@@ -858,7 +859,7 @@ def save(source, target, job):
             before = original if path == source else path.read_bytes()
             after = (
                 edit_assembly(before, part, shape, new, path, plan)
-                if path.suffix.lower() == ".sldasm"
+                if path.suffix.lower() == ".sldasm" and not sketch_only
                 else before
             )
             if path in links:
@@ -875,7 +876,10 @@ def save(source, target, job):
         for member, (_, _, _, previous) in links.items():
             check(digest(member.read_bytes()) == previous, "保存期间镜像件已变化。")
         plan.verify(folder)
-        check(not assembly or source.name in touched, "未找到总装中的零件记录。")
+        if sketch_only:
+            check(not touched and not plan.active, "独立草图不应引起装配变化。")
+        else:
+            check(not assembly or source.name in touched, "未找到总装中的零件记录。")
         check(
             digest(part.read_bytes()) == job["partSHA"] and digest(source.read_bytes()) == job["sourceSHA"],
             "保存期间原件已改变，请重新打开。",
@@ -892,6 +896,7 @@ def save(source, target, job):
     return dict(
         files=len(files),
         updated=touched,
+        sketchOnly=sketch_only,
         solved=plan.report,
         gearChecks=plan.gears,
         mateInfo=plan.summary(),
