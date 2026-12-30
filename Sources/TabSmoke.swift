@@ -431,6 +431,16 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
         relation("support","base",0,4.5),relation("plate","support",0,0),relation("cap","plate",1,0)
     ],assembly:true)
     let prism=Project(features:[Feature("pad","七边形拉伸",["profile":7,"sides":7,"d":48,"depth":15,"rotation":19],"","prism")])
+    let split=Project(features:[
+        Feature("pad","首层",["w":80,"h":40,"depth":3],"","a"),
+        Feature("pad","同截面加厚",["w":80,"h":40,"z":3,"depth":5,"merge":1],"a","b")
+    ])
+    let staged=Project(features:[
+        Feature("pad","底座",["w":84,"h":52,"depth":6],"","a"),
+        Feature("pad","凸台",["profile":7,"sides":7,"d":43,"depth":9,"z":6,"merge":1],"a","b"),
+        Feature("cut","定位槽",["w":16,"h":12,"depth":-3,"through":0,"z":15],"a","c"),
+        Feature("cut","贯穿口",["profile":7,"sides":5,"d":8,"depth":-12,"through":1,"z":12],"a","d")
+    ])
     let jobs:[(String,Project,Bool)]=[
         ("三层装配",layer,false),("定位轴装配",Project.fixture(),false),
         ("带孔底板",Project(features:[
@@ -438,7 +448,8 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
             Feature("hole","中心孔",["d":12,"through":1],"base","bore")
         ]),false),
         ("圆角安装板",Project.constrained(),true),("原生顶面重合",pair,false),
-        ("七边形拉伸",prism,false),("混合配合",mixed,false)
+        ("七边形拉伸",prism,false),("混合配合",mixed,false),
+        ("两次拉伸",split,false),("连续成形",staged,false)
     ]
     var index=0
     func next(){

@@ -73,7 +73,7 @@ extension Project {
         if let why=exported["error"] as? String {throw StatusError(why)}
         let shape=try Data(contentsOf:brep)
         if ids.count==1,source.assembly != true,let design {
-            let recipe=try source.nativeDesign(keys:ids,complete:source.hidden.isEmpty)
+            let recipe=try source.nativeDesign(keys:ids,complete:source.hidden.isEmpty,kernel:kernel)
             design(try JSONSerialization.data(withJSONObject:recipe,options:[.sortedKeys]))
         }
         return shape

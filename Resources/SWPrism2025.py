@@ -33,7 +33,7 @@ def face_id(i, n):
     return integer(1 if i == n - 2 else 43 if i == n - 1 else 1200 + i)
 
 
-def attributes(out, seed, attr, face, n, i):
+def attributes(out, seed, attr, face, n, i, owners=None):
     # Lists contain a display attribute, a persistent face ID and the feature
     # stamp. Lateral faces refer to their generating sketch line.
     a = attr + i
@@ -56,6 +56,8 @@ def attributes(out, seed, attr, face, n, i):
     values(field, seed[5144:5148])
     cap = i >= n - 2
     key = [40, 24, 1298483671, 0, int(i == n - 2), 0] if cap else [74, 24, 1298483671, 0, i + 1]
+    if owners:
+        key = owners[i].key
     values(field + 1, b"".join(integer(num) for num in key))
     values(field + 2, integer(i - 19200 - n) + integer(0))
     values(field + 3, seed[5308:5332])
@@ -129,7 +131,8 @@ class Journal:
 
     face_id = staticmethod(face_id)
 
-    def __init__(self):
+    def __init__(self,owners=None):
+        self.owners=owners
         self.entries = {}
 
     def node(self, kind, index):
@@ -160,7 +163,7 @@ class Journal:
             self.node(81, attr + k * n + i)
         for k in range(4):
             self.node(82, attr + 3 * n + 4 * i + k)
-        attributes(out, seed, attr, face, n, i)
+        attributes(out, seed, attr, face, n, i, self.owners)
 
     def encode(self, w, rest):
         length, tag, size, count = struct.unpack_from("<I16sII", rest, 4)
@@ -186,14 +189,14 @@ class Journal:
         return rest[:4] + w.partition(delta[:148] + table + delta[740:], tag, rest[4 + length :])
 
 
-def solid(w, data, topology):
+def solid(w, data, topology,owners=None):
     seed, tag, rest = w.read_partition(data)
-    journal = Journal()
+    journal = Journal(owners)
     xt = topology.encode(seed, journal)
     return w.partition(xt, tag, journal.encode(w, rest))
 
 
-def features(w, f, box, contours):
+def features(w, f, box, contours, shift_slots=0):
     # Points use two line handles each. Lines carry two zero-based point
     # indices, a one-based sketch line index and a persistent entity ID.
     check(len(f) == 11560 and f[6320:6332] == b"sgLineHandle")
@@ -230,7 +233,7 @@ def features(w, f, box, contours):
     chains = bytearray()
     start = 1
     for i, loop in enumerate(contours):
-        chains.extend(f[7848:7869] if i == 0 else struct.pack("<H", 0x8000 + 179 + 1 + 2 * n + count))
+        chains.extend(f[7848:7869] if i == 0 else struct.pack("<H", 0x8000 + 179 + 1 + 2 * n + count + shift_slots))
         chains.extend(struct.pack("<H", len(loop)))
         for idx in range(start, start + len(loop)):
             chains.extend(struct.pack("<I", idx))
@@ -249,6 +252,9 @@ def features(w, f, box, contours):
     for at in (8718, 8864, 8866, 8962, 9002, 9006, 9008, 9228, 9232, 9304):
         shift(at, delta)
     shift(9380, delta + 4 * (n - 4))
+    # The feature itself and its FR object have ordinary short references.
+    for at in (8866, 9008, 9210, 9218, 9436):
+        shift(at, delta)
 
     def handle(i):
         row = f[8880:8900]
@@ -284,7 +290,7 @@ def features(w, f, box, contours):
     )
 
 
-def display(w, d, topology, box):
+def display(w, d, topology, box,owners=None):
     ts = list(w.iter_tables(d))
     check(len(ts) == 6 and len(d) == 12758)
     nf = len(topology.faces)
@@ -308,9 +314,11 @@ def display(w, d, topology, box):
         after = first + 4 + 2 * tail[first + 3]
         second = tail.index(b"\xff\xfe\xff", after)
         tail[second - 8 : second - 4] = face_id(i, nf)[::-1]
-        if not cap:
-            label = f"moFromSktEntSurfIdRep_c,24,{i + 1}, \n".encode("utf-16le")
-            tail[second + 3 : second + 66] = bytes([len(label) // 2]) + label
+        if owners or not cap:
+            title = owners[i].label if owners else f"moFromSktEntSurfIdRep_c,24,{i + 1}, \n"
+            label = title.encode("utf-16le")
+            stop = second + 4 + 2*tail[second+3]
+            tail[second + 3 : stop] = bytes([len(label) // 2]) + label
             tail[first + 3 : after] = bytes([len(label) // 2]) + label
             after = first + 4 + len(label)
         edges = by_face[i]

@@ -120,11 +120,14 @@ enum MacSolidWorks {
 extension Project {
     // This is the ordered input to the native writer even when private history
     // is disabled. Never pass the asset dictionary or paths into this graph.
-    func nativeDesign(keys:[String],complete:Bool)throws->Dict {
+    func nativeDesign(keys:[String],complete:Bool,kernel:AxisKernel)throws->Dict {
+        let sections=kernel.request(["action":"operationSections"])
+        if let message=sections["error"] as? String {throw StatusError(message)}
         var nodes=[Dict]()
         for f in activeFeatures {
             var node:Dict=["id":f.id,"kind":f.kind,"name":f.name,"target":f.target,
                            "other":f.other,"parameters":f.p,"suppressed":f.skip]
+            node["section"]=sections[f.id]
             node["sketch"]=f.sketchID
             node["support"]=f.supportID
             node["plane"]=f.planeID
@@ -225,10 +228,16 @@ extension Studio {
                 request["nativeContacts"]=request.removeValue(forKey:"links")
                 request["mateCount"]=mateCount
                 request["strict"]=strict
-                let version = MacSolidWorks.outputVersion(request,assembly:assembly,selected:targetVersion,previous:previous)
+                // A merged sequence may finish as a plain box. Auto selection
+                // must not collapse it into the 2024 single-extrusion layout.
+                let multiStep = source.activeFeatures.contains {
+                    !$0.skip && ($0.kind=="cut" || ($0.kind=="pad" && $0.p["merge"]==1))
+                }
+                let selected = targetVersion ?? (multiStep && MacSolidWorks.available ? 2025:nil)
+                let version = MacSolidWorks.outputVersion(request,assembly:assembly,selected:selected,previous:previous)
                 request["targetVersion"] = version
                 if version==2025 {
-                    request["design"]=try source.nativeDesign(keys:keys,complete:complete)
+                    request["design"]=try source.nativeDesign(keys:keys,complete:complete,kernel:exportKernel)
                 }
                 if let model {
                     let bytes=try model.archiveData()

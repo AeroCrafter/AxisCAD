@@ -61,6 +61,10 @@ def plan(w, folder, job):
     allow = (folder / w.SAMPLES["plate"][0]).is_file()
     circles = (folder / w.SAMPLES["drill"][0]).is_file()
     for i, item in enumerate(items):
+        if "program" in item:
+            from SWProgram2025 import Program
+            w.require(isinstance(item["program"], Program))
+            continue
         w.require(item["kind"] in ("box", "cylinder", "tube", "polyhedron"))
         if not job.get("links"):
             if circles:

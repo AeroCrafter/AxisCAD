@@ -215,14 +215,31 @@ class Archive:
                 if at in (2766, 3582):
                     side = int(at == 3582)
                     records = bytearray()
-                    n = sides[side]
+                    n, later = sides[side]
                     for arc in range(n, 0, -1):
                         if side or arc != n:
-                            records += self.reference(214) + u16(0)
+                            if later:
+                                records += self.allocate("side", b"moFromSktEnt3IntSurfIdRep_c") + u16(0)
+                            else:
+                                records += self.allocate(214, b"moFromSktEntSurfIdRep_c") + u16(0)
                         records += self.reference(208) + u16(ext[side])
                         pos = 3590 if side else 2770
                         records += raw[pos : pos + 8] + u32(arc)
+                        if later:
+                            records += u32(0xFFFFFFFF) + u32(0)
                     edits.append((at, 80 if side else 76, records))
+                continue
+            if at in (2453, 3289, 2735):
+                # A subsequent extrusion uses a different face identifier
+                # and a three-integer segment reference. Either operand can
+                # be the first occurrence of its class in the archive.
+                later = sides[int(at == 3289)][1]
+                if at == 2735:
+                    key, spelling = ("side", b"moFromSktEnt3IntSurfIdRep_c") if later else (214, b"moFromSktEntSurfIdRep_c")
+                else:
+                    key, spelling = ("cap", b"moEndFace3IntSurfIdRep_c") if later else (206, b"moEndFaceSurfIdRep_c")
+                length = 2 if at == 3289 else 6 + word(raw, at + 4)
+                edits.append((at, length, self.allocate(key, spelling)))
                 continue
             if at in DECLARATIONS:
                 check(word(raw, at) == 65535)
@@ -293,11 +310,19 @@ def build(w, doc, items, parts, pairs, distance_source=None):
             label0 = f"P{index + 1:05d}"
             original = w.read_document_bytes(part).streams()
             stamp = uint(original["ModelStamps"], 4)
-            # Feature 24 is the parent boss for the selected plane.
-            sides.append(sum(map(len, item["contours"])) if "contours" in item else 4)
+            feature = 24
+            edge_count = sum(map(len, item["contours"])) if "contours" in item else 4
             creation = uint(original["Header2"], 1656 if "holes" in item else 1640)
             end = int(upper ^ (item["kind"] == "plate" and "holes" not in item))
             face_id = 1 if end else 43
+            title = f"moEndFaceSurfIdRep_c,24,{end},0, \n"
+            if "endOwners" in item:
+                owner = item["endOwners"][0 if upper else 1]
+                _, feature, creation, _, end = owner.key[:5]
+                title = owner.label
+                step = next(step for step in item["program"].steps if step.feature == feature)
+                edge_count = sum(map(len, step.rings))
+            sides.append((edge_count, feature != 24))
             frame = (515, 1490)[side]
             for at in (frame, 2881 + 820 * side, 2917 + 820 * side):
                 w.put(raw, at, x, y, z)
@@ -308,7 +333,7 @@ def build(w, doc, items, parts, pairs, distance_source=None):
                 raw[at : at + 4] = u32(face_id)
             for at in ((297, 360, 2321, 2325), (1297, 1341, 3172, 3176))[side]:
                 raw[at : at + 4] = u32(101 if end else 102)
-            edits.append(((372, 1353)[side], 64, label(f"moEndFaceSurfIdRep_c,24,{end},0, \n")))
+            edits.append(((372, 1353)[side], 64, label(title)))
             edits.append(((440, 1421)[side], (66, 60)[side], label(label0 + "-1@AxisSet")))
             # Link to the actual moExtFeature in the main configuration.
             at = (2299, 3150)[side]
@@ -317,10 +342,9 @@ def build(w, doc, items, parts, pairs, distance_source=None):
             for at, value in ((path, label0 + ".SLDPRT"), (stem, label0)):
                 edits.append((at, 4 + 2 * raw[at + 3], label(value)))
             at = (2719, 3566)[side]
-            raw[at + 4 : at + 8] = u32(creation)
-            raw[at + 8 : at + 12] = u32(end)
+            edits.append((at, 16, u32(feature) + u32(creation) + u32(end) + u32(0) + (u32(0) if feature != 24 else b"")))
             pos = 3590 if side else 2770
-            raw[pos + 4 : pos + 8] = u32(creation)
+            raw[pos : pos + 8] = u32(feature) + u32(creation)
             delta = 820 * side
             raw[2874 + delta : 2878 + delta] = u32(stamp)
             raw[2958 + delta : 2966 + delta] = struct.pack("<II", identity, 2 * i + side)

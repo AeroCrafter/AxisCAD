@@ -21,6 +21,7 @@ from xml.sax.saxutils import escape
 sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 import SWDesign2025
+import SWProgram2025
 import SWBody2025
 import SWComponents2025
 import SWFeatures2025
@@ -610,6 +611,8 @@ def check_target(version, assembly, item):
 
 def part(folder, item, assembly, filename, version=2025):
     check_target(version, assembly, item)
+    if isinstance(item.get("program"), SWProgram2025.Program):
+        return SWProgram2025.write(sys.modules[__name__], folder, item, filename)
     if item["kind"] == "profile":
         return SWPrism2025.write(sys.modules[__name__], folder, item, filename)
     if item["kind"] == "plate":
@@ -976,6 +979,8 @@ def write(folder, dest, filename, job):
     check_target(version, is_set, items[0])
     # Establish source identity and dependency order before resolving geometry.
     design = SWDesign2025.Plan.compile(job)
+    if design:
+        job = SWProgram2025.prepare(job, design)
     items, contacts = SWFeatures2025.plan(sys.modules[__name__], folder, job)
     if design:
         contacts = design.connections(contacts)

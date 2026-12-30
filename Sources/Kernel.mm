@@ -1271,6 +1271,7 @@ struct BoundaryStage {
                 return @{@"shapeLinks":links,@"resolvedBases":frames,@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
             }
             need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
+            if([action isEqual:@"operationSections"])return operationSections(_keys);
             if([action isEqual:@"export"])return writeOut(m,args);
             if([action isEqual:@"clip"]){
                 int axis=val(args,@"axis",1);

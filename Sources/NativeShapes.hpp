@@ -164,6 +164,45 @@ static NSArray *nativeMateRecipes(const Model &m,NSArray *keys,NSArray *items,NS
     return out;
 }
 
+// Read the exact wires used by each operation, before its boolean changes
+// the contour. The kernel cache already includes solved dimensions and the
+// sketch frame. Do not approximate curves as segments or emit source paths.
+static D operationSections(const vector<string> &records){
+    NSMutableDictionary *sections=[NSMutableDictionary dictionary];
+    for(const auto &entry:records)@autoreleasepool{
+        if(entry.size()<2)continue;
+        NSData *bytes=[NSData dataWithBytesNoCopy:(void *)(entry.data()+1) length:entry.size()-1 freeWhenDone:NO];
+        D f=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
+        if(!f || [f[@"skip"] boolValue] || !f[@"id"] ||
+           (![f[@"kind"] isEqual:@"pad"] && ![f[@"kind"] isEqual:@"cut"]))continue;
+        if(f[@"selectedRegions"] || f[@"supportID"])continue;
+        NSMutableArray *rings=[NSMutableArray array];
+        NSArray *others=f[@"contours"] ?: @[];
+        bool exact=true;
+        double height=0;
+        for(D loop in [@[f] arrayByAddingObjectsFromArray:others]){
+            if([loop[@"construction"] boolValue])continue;
+            Plane frame(loop);
+            if(frame.n.Z()<1-1e-12 || (rings.count && abs(frame.o.Z()-height)>1e-7)){exact=false;break;}
+            height=frame.o.Z();
+            auto wire=profile(frame,loop);
+            if(!wire.Closed()){exact=false;break;}
+            NSMutableArray *points=[NSMutableArray array];
+            for(BRepTools_WireExplorer it(wire);it.More();it.Next()){
+                BRepAdaptor_Curve line(it.Current());
+                if(line.GetType()!=GeomAbs_Line){exact=false;break;}
+                auto point=BRep_Tool::Pnt(it.CurrentVertex());
+                if(abs(point.Z()-height)>1e-7){exact=false;break;}
+                [points addObject:@[@(point.X()),@(point.Y())]];
+            }
+            if(!exact || points.count<3 || points.count!=countOf(wire,TopAbs_EDGE)){exact=false;break;}
+            [rings addObject:points];
+        }
+        if(exact && rings.count)sections[f[@"id"]]=@{@"height":@(height),@"rings":rings};
+    }
+    return sections;
+}
+
 static D native2025Parts(const Model &m,NSArray *keys,bool assembly,bool allowFacets,NSArray *links) {
     need(keys.count>0 && (assembly || keys.count==1),"零件需要单个实体。请使用装配体分别保存多个实体。");
     NSMutableArray *solids=[NSMutableArray array];

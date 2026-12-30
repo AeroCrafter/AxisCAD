@@ -320,7 +320,7 @@ def bind(w, data, operations, folder):
         active = dims[i * 2 + 1]
         if op["kind"] == "pad":
             check(
-                i == 0 and feature.node.get("Type") == "Boss-Extrude" and "D1" in active,
+                feature.node.get("Type") == "Boss-Extrude" and "D1" in active and (not i or op.get("section")),
                 op["name"] + " 未匹配到独立的拉伸记录。",
             )
             check(
@@ -335,12 +335,14 @@ def bind(w, data, operations, folder):
         elif op["kind"] in ("hole", "cut"):
             check(
                 i > 0
-                and not active
                 and feature.node.get("Type") != "Boss-Extrude"
                 and b"moICE_c" in streams[w.FEATURES],
-                "未匹配到独立的贯穿切除。",
+                "未匹配到独立的切除。",
             )
-            check(p.get("through") == 1, op["name"] + " 的终止条件不能保留。")
+            if op["kind"] == "cut" and op.get("section") and not p.get("through", 1):
+                check("D1" in active and math.isclose(abs(p.get("depth", 5)), abs(active["D1"]) * 1000, abs_tol=1e-6), op["name"]+" 的切除深度与源设计不一致。")
+            else:
+                check(not active and p.get("through", 1) == 1, op["name"] + " 的终止条件不能保留。")
             if op["kind"] == "hole":
                 drive = list(dims[i * 2].values())
                 count = op.get("positionCount", 0) if p.get("positions") else 4 if p.get("four") else 1
