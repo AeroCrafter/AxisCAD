@@ -96,6 +96,7 @@ extension Studio {
             else{notice("请选择基准面或模型平面。")}
             return
         }
+        if draft?.arraySpec != nil{toggleArraySeed(feature);return}
         if mirrorPickedFeature(feature) {return}
         if selectGuide(feature) { return }
         if feature.kind=="reference" && !feature.skip && draft==nil{
@@ -114,6 +115,7 @@ extension Studio {
     }
     func choosePlane(_ plane:ReferencePlane) {
         if planeEdit != nil{setSupportDatum(plane);return}
+        if draft?.arraySpec != nil{arrayDatum(plane);return}
         if draft?.mirrorSpec != nil,case .plane(let i)=mirrorSelection{
             selectMirrorPlane(MirrorPlane(axis:plane.rawValue),at:i);return
         }
@@ -333,6 +335,7 @@ extension Studio {
         planeEdit=nil;peekPlanes=false;hideSketchSupport=false
         transformEdit=nil
         curves.clear()
+        arrayPick = .off;arrayStation=nil;showArrayPreview=true
         mirrorSelection = .plane(0);showMirrorPreview=true
         shellEdit=ShellEdit()
         edgeSetSnapshot=nil;blendFaceSlot=nil;edgePreviewMode=0
@@ -375,6 +378,7 @@ extension Studio {
         if trimming{finishTrim(cancel:true);return}
         if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if sketching && !curves.picks.isEmpty{clearSketchSelection();return}
+        if draft?.arraySpec != nil && arrayPick != .off{chooseArrayPick(.off);return}
         if sourceEdgeMode{finishSelectingEdges(cancel:true);return}
         if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
@@ -390,8 +394,9 @@ extension Studio {
     func refreshPreview() {
         previewJob?.cancel()
         if edgeError != nil{edgeError=nil}
+        if draft?.arraySpec != nil && !showArrayPreview{previewMesh=nil;return}
         if draft?.mirrorSpec != nil && !showMirrorPreview{previewMesh=nil;return}
-        guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.mirrorSpec != nil || f.kind=="shell" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
+        guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.arraySpec != nil || f.mirrorSpec != nil || f.kind=="shell" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{if previewMesh != nil{previewMesh=nil};return}
         let choosingEdges=sourceEdgeMode || sourceWallMode,previewStyle=edgePreviewMode
@@ -402,6 +407,8 @@ extension Studio {
             let r:Dict
             if choosingEdges{
                 r=baseKernel.request(["action":"edgeSource","id":f.target,"indices":f.kind=="shell" ? []:f.edgeIndices,"before":before])
+            }else if f.arraySpec != nil{
+                r=baseKernel.request(["action":"arrayPreview","feature":record,"before":before])
             }else if f.mirrorSpec != nil{
                 r=baseKernel.request(["action":"mirrorPreview","feature":record,"before":before])
             }else if f.kind=="shell"{
@@ -415,8 +422,9 @@ extension Studio {
             }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
                 guard let self,self.draft==f,!self.sketching,self.planeEdit?.cleared != true,(self.sourceEdgeMode || self.sourceWallMode)==choosingEdges,self.edgePreviewMode==previewStyle else{return}
+                if f.arraySpec != nil && !self.showArrayPreview{return}
                 if f.mirrorSpec != nil && !self.showMirrorPreview{return}
-                if f.edgeTreatment || f.kind=="shell" || f.mirrorSpec != nil{self.edgeError=r["error"] as? String}
+                if f.edgeTreatment || f.kind=="shell" || f.arraySpec != nil || f.mirrorSpec != nil{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1
             }

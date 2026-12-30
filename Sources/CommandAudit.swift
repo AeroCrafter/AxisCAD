@@ -170,7 +170,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             if key=="section"{s.draft?.p["z"]=10}
             if key=="move"{s.draft?.p["x"]=13}
             if key=="radial"{s.draft?.p["x"]=120}
-            if key=="linear"{s.draft?.p["dx"]=120}
+            if key=="linear"{s.draft?.p["spacing"]=120}
             if key=="paint"{s.draft?.finish=Finish.library[5];s.draft?.color=Finish.library[5].color}
             s.apply()
         },verify:{

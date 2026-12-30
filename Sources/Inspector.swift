@@ -65,6 +65,8 @@ struct Inspector:View{
                     LineManager(s:s)
                 }else if s.sketching && circleCommands.contains(s.sketchCommand){
                     CircleManager(s:s,f:$f)
+                }else if f.arraySpec != nil{
+                    VStack(alignment:.leading,spacing:7){ArrayPanel(s:s,f:$f)}.padding(9)
                 }else if f.mirrorSpec != nil{
                     VStack(alignment:.leading,spacing:7){MirrorPanel(s:s,f:$f)}.padding(9)
                 }else if f.kind=="shell"{

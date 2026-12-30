@@ -85,7 +85,7 @@ extension Feature{
     }
     var mirrorSeed:Bool{
         if skip || target.isEmpty{return false}
-        if cutter || usesCutter{return true}
+        if cutter || usesCutter || arrayReplaces || mirrorReplaces{return true}
         if ["pad","revolve","sweep","loft"].contains(kind){return p["merge"]==1 || p["subtract"]==1}
         return ["fillet","chamfer","shell","draft","dome","heal","rib","resize","push"].contains(kind)
     }
@@ -101,30 +101,37 @@ extension Feature{
         let planes=try spec.planes.enumerated().map{i,ref in
             try ref.record(in:prior,offset:p[i==0 ? "mirrorOffset":"mirrorOffset2"] ?? 0)
         }
-        var r:Dict=["planes":planes,"seedOnly":spec.seedOnly,"type":spec.group.rawValue]
-        switch spec.group{
+        var r=try repeatInputs(prior,group:spec.group,bodies:spec.bodies,features:spec.features,
+                               faces:spec.faces,geometry:spec.geometry,copyAppearance:spec.copyAppearance)
+        r["planes"]=planes;r["seedOnly"]=spec.seedOnly;r["merge"]=spec.merge
+        return r
+    }
+    func repeatInputs(_ prior:[Feature],group:MirrorGroup,bodies:[String],features:[String],faces:[MirrorFace],
+                      geometry:Bool,copyAppearance:Bool)throws->Dict {
+        var r:Dict=["type":group.rawValue]
+        switch group{
         case .bodies:
-            let keys=spec.bodies
+            let keys=bodies
             guard !keys.isEmpty,keys.count<=256,Set(keys).count==keys.count,!keys.contains(id) else{
                 throw StatusError("请选择一个或多个不同的源实体。")
             }
-            r["merge"]=spec.merge;r["copyAppearance"]=spec.copyAppearance;r["bodies"]=keys
+            r["copyAppearance"]=copyAppearance;r["bodies"]=keys
         case .features:
-            let keys=Set(spec.features)
+            let keys=Set(features)
             let selected=prior.enumerated().filter{keys.contains($0.element.id)}
-            guard !keys.isEmpty,keys.count<=128,keys.count==selected.count,keys.count==spec.features.count,
-                  selected.allSatisfy({$0.element.mirrorSeed}) else{throw StatusError("源特征丢失、被压缩或不能镜向。")}
-            if !spec.geometry && !selected.allSatisfy({$0.element.target==target && $0.element.mirrorCanReplay}){
-                throw StatusError("请勾选几何体阵列来镜向这些特征。")
+            guard !keys.isEmpty,keys.count<=128,keys.count==selected.count,keys.count==features.count,
+                  selected.allSatisfy({$0.element.mirrorSeed}) else{throw StatusError("源特征丢失、被压缩或不能复制。")}
+            if !geometry && !selected.allSatisfy({$0.element.target==target && $0.element.mirrorCanReplay}){
+                throw StatusError("请勾选几何体阵列来复制这些特征。")
             }
-            r["geometry"]=spec.geometry
+            r["geometry"]=geometry
             r["members"]=selected.map{["index":$0.offset,"id":$0.element.id] as Dict}
         case .faces:
-            guard !spec.faces.isEmpty,spec.faces.count<=256,
-                  Set(spec.faces.map(\.id)).count==spec.faces.count,
-                  Set(spec.faces.map(\.face)).count==spec.faces.count,
-                  spec.faces.allSatisfy({(0..<10_000_000).contains($0.face)}) else{throw StatusError("请选择要镜向的特征面。")}
-            r["faces"]=spec.faces.map{["id":$0.id.uuidString,"face":$0.face] as Dict}
+            guard !faces.isEmpty,faces.count<=256,
+                  Set(faces.map(\.id)).count==faces.count,
+                  Set(faces.map(\.face)).count==faces.count,
+                  faces.allSatisfy({(0..<10_000_000).contains($0.face)}) else{throw StatusError("请选择一组不同的特征面。")}
+            r["faces"]=faces.map{["id":$0.id.uuidString,"face":$0.face] as Dict}
         }
         return r
     }

@@ -60,6 +60,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var extraEdges:[ExtraEdge]?
     var shellFaces:[ShellFace]?
     var mirrorSpec:MirrorDefinition?
+    var arraySpec:InstancePattern?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -134,6 +135,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var summary:String {
         if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if arraySpec != nil{return String(arrayTotal)+" 个位置 · "+String(arraySpec?.changes.count ?? 0)+" 项修改"}
         if let spec=mirrorSpec{
             return spec.group.title+" "+String(spec.selectedCount)+" · "+String(spec.instances)+" 个镜向位置"
         }
@@ -169,8 +171,12 @@ struct Feature: Codable, Identifiable, Equatable {
             switch kind {
             case "hole":a=["d"];if p["four"]==1{a+=["px","py"]};if p["through"] != 1{a+=["depth"]};a+=["head"];if (p["head"] ?? 0)>0 && p["cone"] != 1{a+=["recess"]}
             case "move":a=["x","y","z","rx","ry","rz"]
-            case "linear":a=["count","dx","dy","dz","rows","pitch"]
-            case "radial":a=["count","angle"]
+            case "linear":
+                if let spec=arraySpec{a=["count","spacing"];if spec.second != nil{a+=["rows","pitch"]}}
+                else{a=["count","dx","dy","dz","rows","pitch"]}
+            case "radial":
+                a=["count","angle"]
+                if let spec=arraySpec,spec.second != nil,!spec.symmetric{a+=["rows","angle2"]}
             case "strip":a=["w","h","t","k"]
             case "sheet":a=["w","h","leg","t","r","angle","k"]
             case "sphere","resize":a=["d"]

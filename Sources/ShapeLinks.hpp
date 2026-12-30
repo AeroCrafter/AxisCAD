@@ -130,6 +130,22 @@ static int priorFace(const Shape &shown,const Shape &prior,int index){
     need(found>=0 && !ambiguous,"无法唯一确定上游特征面，请先回退再选取。");
     return found;
 }
+static int priorEdge(const Shape &shown,const Shape &prior,int index){
+    auto edge=edgeOf(shown,index);
+    auto edges=allEdges(prior);
+    if(int found=edges.FindIndex(edge))return found;
+    const Description selected(edge,Edge,Bounds(shown));
+    const Bounds bounds(prior);
+    int best=0,found=0;bool ambiguous=false;
+    for(int i=1;i<=edges.Extent();i++){
+        const auto &candidate=edges(i);
+        int score=selected.match(Description(candidate,Edge,bounds),candidate);
+        if(score>best){best=score;found=i;ambiguous=false;}
+        else if(score && score==best)ambiguous=true;
+    }
+    need(found>0 && !ambiguous,"阵列轴线无法唯一关联到上游边线。");
+    return found;
+}
 struct Resolver {
     const Model &model;
     D stored;
@@ -248,6 +264,28 @@ static D bind(const Model &m,D f){
             }
             out[@"draftFaces"]=faces;
         }
+    }else if(([kind isEqual:@"linear"] || [kind isEqual:@"radial"]) && f[@"arraySpec"]){
+        NSMutableDictionary *spec=[f[@"arraySpec"] mutableCopy];
+        for(NSString *slot in @[@"directions",@"faces"]){
+            NSArray *rows=spec[slot];
+            bool axis=[slot isEqual:@"directions"];
+            need(rows.count<=(axis?2:256),"阵列参考数量无效。");
+            NSMutableArray *result=[NSMutableArray array];
+            for(D ref in rows){
+                if(axis && !ref[@"body"]){[result addObject:ref];continue;}
+                NSString *name=axis && ref[@"edge"]?@"edge":@"face";
+                NSString *key=[(axis?@"arrayAxis.":@"arrayFace.") stringByAppendingString:ref[@"id"] ?: @""];
+                bool edge=[name isEqual:@"edge"];
+                double raw=val(ref,name,-1);
+                need([ref[@"id"] length] && !r.next[key] && raw>=int(edge) && floor(raw)==raw,"阵列参考已失效。");
+                NSMutableDictionary *item=[ref mutableCopy];
+                item[name]=@(r.resolve(key,axis?ref[@"body"]:target,edge?Edge:Face,int(raw)));
+                if(edge)item[@"linkReverse"]=r.next[key][@"reversed"];
+                [result addObject:item];
+            }
+            if(rows)spec[slot]=result;
+        }
+        out[@"arraySpec"]=spec;
     }else if([kind isEqual:@"mirror"] && f[@"mirrorSpec"]){
         NSMutableDictionary *spec=[f[@"mirrorSpec"] mutableCopy];
         for(NSString *slot in @[@"planes",@"faces"]){

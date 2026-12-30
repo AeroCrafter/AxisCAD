@@ -234,8 +234,8 @@ final class OrbitView:MouseViewport {
                     previewOutline.geometry=surface(lines,nil,rgb("24384C"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
                 }
-            }else if s.draft?.kind=="shell" || (s.draft?.mirrorSpec != nil && (data["newFaces"] as? [Int] ?? []).isEmpty){
-                preview.opacity=s.draft?.mirrorReplaces==true ? 1:0.78
+            }else if s.draft?.kind=="shell" || ((s.draft?.mirrorSpec != nil || s.draft?.arraySpec != nil) && (data["newFaces"] as? [Int] ?? []).isEmpty){
+                preview.opacity=(s.draft?.mirrorReplaces==true || s.draft?.arrayReplaces==true) ? 1:0.78
                 preview.geometry?.firstMaterial?.isDoubleSided = !replacing
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
                     previewOutline.geometry=surface(lines,nil,rgb("6F5830"))
@@ -414,6 +414,12 @@ final class OrbitView:MouseViewport {
                 for body in s.parts where body.id==edited || body.id.hasPrefix(edited+"_"){mirrorPreview.insert(body.id)}
             }
         }
+        if let op=s.draft,op.arraySpec != nil,preview.geometry != nil{
+            if op.arrayReplaces{mirrorPreview.insert(op.target)}
+            if let edited=s.editing{
+                for body in s.parts where body.id.hasPrefix(edited+"_"){mirrorPreview.insert(body.id)}
+            }
+        }
         let previewKey=key+(draftFocus ?? "")+mirrorPreview.sorted().joined(separator:"/")
         if previewKey != lastShow || changedDisplay || isNew || s.exploded != lastExp || painting {
             lastShow=previewKey;lastExp=s.exploded
@@ -505,7 +511,7 @@ final class OrbitView:MouseViewport {
         window?.makeFirstResponder(self)
         last=local(e);dragged=false;leftDown=true;pivot=nil;clearHover()
         if studio?.zoomBox==true{return}
-        calloutClick=editCallout(at:last)
+        calloutClick=toggleArrayMark(last) || editCallout(at:last)
         if calloutClick{return}
         blendDrag=filletHandle(at:last)
         if blendDrag != nil{return}

@@ -41,6 +41,7 @@ final class ViewGuides:NSView {
             model.drawFilletMarkers()
             model.drawEdgeSelection()
             for mark in model.edgeCallouts{mark.draw()}
+            for mark in model.arrayMarkers{mark.draw()}
             model.depthHandle?.draw()
         }
         (view as? NativeMouseView)?.drawNativeGuides()

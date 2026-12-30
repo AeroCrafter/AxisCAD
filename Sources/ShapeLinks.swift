@@ -35,7 +35,13 @@ extension Feature {
             if path.count==1{p[slot]=Double(mark.index);continue}
             guard path.count==2 else{continue}
             let side=path[0],field=path[1]
-            if side=="mirrorPlane",let i=mirrorSpec?.planes.firstIndex(where:{$0.id.uuidString==field}){
+            if side=="arrayAxis",arraySpec?.first.id.uuidString==field{
+                if arraySpec?.first.edge != nil{arraySpec?.first.edge=mark.index}else{arraySpec?.first.face=mark.index}
+            }else if side=="arrayAxis",arraySpec?.second?.id.uuidString==field{
+                if arraySpec?.second?.edge != nil{arraySpec?.second?.edge=mark.index}else{arraySpec?.second?.face=mark.index}
+            }else if side=="arrayFace",let i=arraySpec?.faces.firstIndex(where:{$0.id.uuidString==field}){
+                arraySpec?.faces[i].face=mark.index
+            }else if side=="mirrorPlane",let i=mirrorSpec?.planes.firstIndex(where:{$0.id.uuidString==field}){
                 mirrorSpec?.planes[i].face=mark.index
             }else if side=="mirrorFace",let i=mirrorSpec?.faces.firstIndex(where:{$0.id.uuidString==field}){
                 mirrorSpec?.faces[i].face=mark.index

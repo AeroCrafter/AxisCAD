@@ -13,9 +13,10 @@ extension Feature {
     func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
         var record=try modelingRecord(file)
         record["mirrorSpec"]=try mirrorRecord(project)
+        record["arraySpec"]=try arrayRecord(project)
         try mergeGuideInputs(&record,project:project)
         if let previewTarget,cutter{record["previewBounds"]=[previewTarget.lo,previewTarget.hi]}
-        if usesCutter {
+        if usesCutter && arraySpec==nil {
             guard let source=patternSources(in:project).first(where:{$0.id==other}) else{
                 throw StatusError("阵列引用的孔或切除特征缺失、已压缩或顺序错误。")
             }
@@ -155,6 +156,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=25 || features.contains(where:{$0.arraySpec != nil}) ||
+            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.arraySpec != nil})}){return 25}
         if revision>=24 || features.contains(where:{$0.mirrorSpec != nil}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.mirrorSpec != nil})}){return 24}
         if revision>=23 || features.contains(where:{$0.shellFaces != nil}) ||

@@ -83,7 +83,7 @@ static vector<Tool> featureChanges(NSArray *members,const vector<Model>&history,
     for(D input in members){
         const int index=int(val(input,@"index",-1));
         need(index>0 && index>previous && index<before && index<history.size() && index<records.count,
-             "镜向特征顺序无效，或源特征已回退。");
+             "特征顺序无效，或源特征已回退。");
         previous=index;
         D seed=records[index],p=seed[@"p"];
         need([seed[@"id"] isEqual:input[@"id"]] && ![seed[@"skip"] boolValue],"源特征缺失或已压缩。");
@@ -101,11 +101,12 @@ static vector<Tool> featureChanges(NSArray *members,const vector<Model>&history,
     }
     return result;
 }
-static Shape join(const Shape &base,const Shape &newBody){
+static Shape join(const Shape &base,const Shape &newBody,bool pattern=false){
     int count=countOf(base,TopAbs_SOLID);
     auto out=booleanOp(base,newBody,"union");
-    need(valid(out) && countOf(out,TopAbs_SOLID)<=count,"镜向体没有与原实体相连，取消合并实体后重试。");
-    need(vol(out)>vol(base)+1.e-8,"镜向结果与已有实体重合。");
+    need(valid(out) && countOf(out,TopAbs_SOLID)<=count,
+         pattern?"阵列凸台没有与目标实体相连，请调整间距或方向。":"镜向体没有与原实体相连，取消合并实体后重试。");
+    need(vol(out)>vol(base)+1.e-8,pattern?"阵列结果与已有实体重合。":"镜向结果与已有实体重合。");
     return out;
 }
 // A cut changes the boundary of the old support plane as well as adding

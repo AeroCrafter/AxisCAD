@@ -68,6 +68,7 @@ extension Project {
         for op in activeFeatures.reversed() where !op.skip{
             if op.kind=="paint" && op.target==owner{chain.append(op)}
             if let original=op.mirrorSpec?.sourceBody(of:owner,owner:op.id){owner=original}
+            if let original=op.arraySpec?.sourceBody(of:owner,owner:op.id){owner=original}
         }
         let base=features.first{$0.id==owner}?.color ?? piece.color
         var result=Look(baseColor:shading(base))

@@ -789,6 +789,7 @@ static Shape terminatedShape(const Model &model,D f){
 }
 #include "PatternKernel.hpp"
 #include "MirrorFeatures.hpp"
+#include "FeatureArray.hpp"
 static Shape placed(const Shape&shape,NSArray*values){
         if(!values.count)return shape;
         need(values.count==12,"固定位置数据不完整");
@@ -1150,6 +1151,8 @@ struct BoundaryStage {
                 const int before=int(val(args,@"before"));
                 need(before>0 && before<=int(_steps.size()),"当前特征之前没有可用的参考。");
                 auto id=str(args[@"id"]);
+                if([args[@"featureEdge"] boolValue])
+                    return @{@"edge":@(linkedShape::priorEdge(get(_current,id).s,get(_steps[before-1],id).s,int(val(args,@"edge",0))))};
                 if([args[@"featureFace"] boolValue])
                     return @{@"face":@(linkedShape::priorFace(get(_current,id).s,get(_steps[before-1],id).s,int(val(args,@"face",-1))))};
                 return referencePick(get(_current,id).s,get(_steps[before-1],id).s,args);
@@ -1181,6 +1184,28 @@ struct BoundaryStage {
                 }
                 mesh[@"selectedEdges"]=stream(lines);
                 return @{@"mesh":mesh};
+            }
+            if([action isEqual:@"arrayPreview"]){
+                const int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"阵列之前没有可用实体。");
+                Model trial=_steps[before-1];
+                D f=linkedShape::bind(trial,args[@"feature"]);
+                NSMutableArray *markers=[NSMutableArray array];
+                try{
+                    auto changed=featureArray::apply(trial,f,_steps,_records,before,markers);
+                    auto out=compound(changed);
+                    NSMutableDictionary *mesh=[tessellate(out) mutableCopy];
+                    mesh[@"instanceMarkers"]=markers;
+                    if(![f[@"arraySpec"][@"type"] isEqual:@"bodies"]){
+                        auto base=get(_steps[before-1],str(f[@"target"])).s;
+                        mesh[@"newFaces"]=mirrorFeature::previewFaces(base,out);
+                    }
+                    return @{@"mesh":mesh};
+                }catch(const exception &e){
+                    // Keep selectable stations even if a tool misses the
+                    // body, so the user can skip that station in the view.
+                    return @{@"mesh":@{@"instanceMarkers":markers},@"error":ns(e.what())};
+                }
             }
             if([action isEqual:@"mirrorPreview"]){
                 const int before=int(val(args,@"before"));
@@ -1279,7 +1304,8 @@ struct BoundaryStage {
                             }
                             if(f!=submitted)code=serialized(f);
                         }
-                        if(f[@"mirrorSpec"])mirrorFeature::apply(m,f,steps,resolved,i);
+                        if(f[@"arraySpec"])featureArray::apply(m,f,steps,resolved,i);
+                        else if(f[@"mirrorSpec"])mirrorFeature::apply(m,f,steps,resolved,i);
                         else if(![f[@"kind"] isEqual:@"mate"])build(m,f);
                         steps.push_back(std::move(m));
                     }

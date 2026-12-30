@@ -94,6 +94,9 @@ final class Studio:ObservableObject {
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
     @Published var edgeError:String?
+    @Published var arrayPick=ArraySelection.off
+    @Published var arrayStation:ArrayCell?
+    @Published var showArrayPreview=true
     @Published var mirrorSelection=MirrorSelection.plane(0)
     @Published var showMirrorPreview=true
     @Published var shellEdit=ShellEdit()
@@ -290,7 +293,8 @@ final class Studio:ObservableObject {
         ("导向凸台板","sketch",Project.guideBush),
         ("带孔导向条","convertAll",Project.linkedStrip),
         ("多厚度壳体","shell",Project.shellCase),
-        ("双向镜向安装板","mirror",Project.mirrorPlate)
+        ("双向镜向安装板","mirror",Project.mirrorPlate),
+        ("定位孔阵列板","linear",Project.patternPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -399,6 +403,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if draft?.arraySpec != nil{pickArrayReference(pick);return}
         if draft?.mirrorSpec != nil{pickMirror(pick);return}
         if draft?.kind=="shell"{pickShell(pick);return}
         if planeEdit != nil{pickSketchSupport(pick);return}
@@ -467,6 +472,7 @@ final class Studio:ObservableObject {
         cancel()
         var editable=f
         editable.migrateMirror()
+        editable.beginArray()
         if editable.kind=="shell"{
             editable.startWallEdit()
             shellEdit=ShellEdit(preview:true)
@@ -628,7 +634,7 @@ final class Studio:ObservableObject {
         case "drawing","step","assembly","stl","iges","brep","bom":export(k);return
         default:break
         }
-        let selected=focus?.id ?? (parts.count==1 ? parts[0].id:(k=="mirror" ? showing.first?.id ?? "":""))
+        let selected=focus?.id ?? (parts.count==1 ? parts[0].id:(["mirror","linear","radial"].contains(k) ? showing.first?.id ?? "":""))
         if k=="mate", (focus?.face ?? -1)<0 || (second?.face ?? -1)<0 || second?.id==selected {
             guard showing.count>1 else{notice("请先插入第二个零部件。");return}
             if (focus?.face ?? -1)<0 {clearSelection()}
@@ -665,6 +671,7 @@ final class Studio:ObservableObject {
         case "linear","radial":
             add(["count":4,"angle":360,"dx":35,"dy":0,"dz":0,"rows":1,"pitch":30])
             if let seed=activeFeature,seed.cutter,!seed.skip,seed.target==selected{q.selectSource(seed)}
+            prepareArray(&q)
         case "paint":
             if let piece=parts.first(where:{$0.id==selected}){
                 let surface=look(piece),face=focus?.face ?? -1
