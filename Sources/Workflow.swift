@@ -393,7 +393,7 @@ extension Studio {
         if draft?.mirrorSpec != nil && !showMirrorPreview{previewMesh=nil;return}
         guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.mirrorSpec != nil || f.kind=="shell" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
-        else{previewMesh=nil;return}
+        else{if previewMesh != nil{previewMesh=nil};return}
         let choosingEdges=sourceEdgeMode || sourceWallMode,previewStyle=edgePreviewMode
         if f.edgeTreatment && !choosingEdges && previewStyle==2{previewMesh=nil;return}
         let baseKernel = kernel

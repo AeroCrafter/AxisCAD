@@ -33,6 +33,15 @@ struct Scalar:View {
         }
     }
 }
+private struct SketchCursorLayer:View{
+    @ObservedObject var cursor:SketchCursor
+    let draw:(inout GraphicsContext,UV?)->Void
+    var body:some View{
+        let point=cursor.point
+        Canvas{ctx,_ in draw(&ctx,point)}.allowsHitTesting(false)
+    }
+}
+
 struct SketchView:View {
     @ObservedObject var s:Studio
     @ObservedObject var camera:SketchCamera
@@ -65,7 +74,7 @@ struct SketchView:View {
             let local=f.localXY(b[0]-f.sketchOffset.x,b[1]-f.sketchOffset.y)
             let radius=hypot(max(abs(local.x)-f.slotHalfLength,0),local.y)
             f.p["d"]=max(0.1,radius*2)
-            s.draft=f
+            if s.draft != f{s.draft=f}
             return
         }
         if f.isPointProfile{
@@ -73,7 +82,7 @@ struct SketchView:View {
             a[0]-=offset.x;a[1]-=offset.y;b[0]-=offset.x;b[1]-=offset.y
         }
         let centered=mode==1 || f.p["center"]==1
-        s.sketchBlank=false
+        if s.sketchBlank{s.sketchBlank=false}
         if f.isPointProfile {
             if pointDrag==nil {
                 pointDrag=f.points.firstIndex(where:{hypot($0[0]-a[0],$0[1]-a[1])*scale<10}) ?? f.points.count
@@ -94,7 +103,8 @@ struct SketchView:View {
             }else if mode==1 {f.p["d"]=max(0.1,hypot(b[0]-a[0],b[1]-a[1])*2)}
             else{f.p["w"]=max(0.1,abs(b[0]-a[0])*(centered ? 2:1));f.p["h"]=max(0.1,abs(b[1]-a[1])*(centered ? 2:1))}
         }
-        s.draft=f;s.sketchFreedom=nil
+        if s.draft != f{s.draft=f}
+        if s.sketchFreedom != nil{s.sketchFreedom=nil}
         if end && !(f.relations ?? []).isEmpty{s.solveDraft()}
     }
     func sheet(_ g:inout GraphicsContext,_ size:CGSize,_ f:Feature,scale:Double,mid:CGPoint,inactive:Bool=false){
@@ -350,6 +360,9 @@ struct SketchView:View {
                 .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;contourDrag=nil;started=false}
                 .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
                 .allowsHitTesting(false)
+                if (s.drawingCurve && !s.curves.placing.isEmpty) || (s.sketchTool=="perimeterCircle" && s.sketchAnchor != nil){
+                    SketchCursorLayer(cursor:s.curves.pointer,draw:drawCursor).id(camera.frameNumber)
+                }
                 SketchPointer(s:s,point:inputEvent,hover:{point in
                     let scale=projection.scale
                     let q=CGPoint(x:point.x*scale,y:-point.y*scale)

@@ -2,13 +2,24 @@ import AppKit
 import SwiftUI
 import simd
 
+// Pointer motion belongs to the temporary overlay, not to the document,
+// its menus, feature tree, inspector or 3D scene.
+final class SketchCursor:ObservableObject {
+    @Published private(set) var point:UV?
+    func move(_ next:UV?){if next != point{point=next}}
+}
+
 struct CurveEditing {
     var trim=TrimChoice()
     var line=LineSettings()
     var perimeterPoint:UV?
     var picks=[SketchPick]()
     var placing=[UV]()
-    var cursor:UV?
+    let pointer=SketchCursor()
+    var cursor:UV?{
+        get{pointer.point}
+        nonmutating set{pointer.move(newValue)}
+    }
     var dragStart:SketchNetwork?
     var dragPick:SketchPick?
     var automatic=true
@@ -182,8 +193,18 @@ extension Studio {
         let grid=sketchStep
         var q=UV((p.x/grid).rounded(),(p.y/grid).rounded())*grid
         guard curves.inferRelations else{return q}
-        let vertices=Set(g.edges.flatMap{$0.circle ? [$0.center!]:$0.indices})
-        if let near=vertices.sorted().map({g.nodes[$0]}).min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
+        // Preserve the lowest-index tie break without sorting or allocating
+        // a set of vertices on every pointer sample.
+        var closest=Int.max,distance=Double.infinity
+        func consider(_ index:Int){
+            let d=simd_length_squared(g.nodes[index]-p)
+            if d<distance || (d==distance && index<closest){closest=index;distance=d}
+        }
+        for edge in g.edges{
+            if !edge.circle{consider(edge.a);consider(edge.b)}
+            if let center=edge.center{consider(center)}
+        }
+        if closest != Int.max && sqrt(distance)*curveScale<8{return g.nodes[closest]}
         if p.mag*curveScale<7{return .zero}
         if let start,drawingLine && !curves.line.tangent{
             if abs(q.x-start.x)*curveScale<5{q.x=start.x}

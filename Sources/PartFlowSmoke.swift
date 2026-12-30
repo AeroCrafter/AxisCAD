@@ -103,12 +103,23 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
                 press("tool.rect")
             case 6:
                 precondition(s.sketchTool=="rect" && abs(width-stage!.bounds.width)<0.01)
-                point(-40,-20);point(40,20)
+                point(-40,-20)
+                let view=findSketchInput(root)!
+                for x in 1...32{
+                    mouse(view,.mouseMoved,s.sketchCamera.projection.screen(CGPoint(x:x,y:16)))
+                }
+                precondition(s.sketchBlank)
             case 7:
+                precondition(s.draft?.p["w"]==72 && s.draft?.p["h"]==36)
+                let view=findSketchInput(root)!
+                mouse(view,.mouseMoved,s.sketchCamera.projection.screen(CGPoint(x:3,y:4)))
+                point(40,20)
                 precondition(s.draft?.p["w"]==80 && s.draft?.p["h"]==40)
                 press("left.ok")
             case 8:
                 precondition(s.sketching && !s.editingEntity)
+                precondition(s.draft?.p["w"]==80 && s.draft?.p["h"]==40)
+                print("PASS coalesced rectangle preview and exact final click")
                 press("tool.smart")
             case 9:precondition(s.smartDimension);point(0,20)
             case 10:try! controls.enter("90")
@@ -177,6 +188,14 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
             case 31:
                 let view=findSketchInput(root)!
                 mouse(view,.mouseMoved,s.sketchCamera.projection.screen(CGPoint(x:10,y:10)))
+                var changes=0
+                let observer=s.objectWillChange.sink{changes+=1}
+                for x in 10...109{
+                    mouse(view,.mouseMoved,s.sketchCamera.projection.screen(CGPoint(x:Double(x)/10,y:10)))
+                }
+                observer.cancel()
+                precondition(changes==0 && abs((s.curves.cursor?.x ?? 0)-10.9)<0.001)
+                print("PASS 100 pointer samples without document notifications")
                 capture(dir,"08-tangent")
                 point(10,10)
                 precondition(s.draft?.net?.edges.count==2 && s.draft?.net?.edges.last?.center != nil,"A broke line chain")

@@ -35,7 +35,41 @@ final class SketchPointerView:NSView {
         let suppress=controlClick || e.modifierFlags.cadModifier
         if studio?.curves.suppressRelations != suppress{studio?.curves.suppressRelations=suppress}
     }
+    // Coalesce only absolute preview positions. Clicks, release coordinates,
+    // power trim strokes and tangent gestures must consume the full input.
+    private var frameLink:CADisplayLink?
+    private var pending:((CGPoint)->Void)?
+    private var pendingPoint=CGPoint.zero
+    private func preview(_ position:CGPoint,_ action:@escaping (CGPoint)->Void){
+        guard let studio,window != nil else{action(position);return}
+        if frameLink==nil{
+            let link=displayLink(target:self,selector:#selector(presentPreview))
+            link.add(to:.main,forMode:.common)
+            frameLink=link
+        }
+        let tool=studio.sketchTool,id=studio.draft?.id,origin=studio.sketchAnchor
+        pendingPoint=position
+        pending={ [weak studio] p in
+            guard let studio,studio.sketching,!studio.busy,studio.sketchTool==tool,
+                  studio.draft?.id==id,studio.sketchAnchor==origin else{return}
+            action(p)
+        }
+        frameLink?.isPaused=false
+    }
+    @objc private func presentPreview(){
+        let action=pending
+        pending=nil;frameLink?.isPaused=true
+        action?(pendingPoint)
+    }
+    private func discardPreview(){
+        pending=nil;frameLink?.isPaused=true
+    }
+    override func viewDidMoveToWindow(){
+        super.viewDidMoveToWindow()
+        if window==nil{discardPreview();frameLink?.invalidate();frameLink=nil}
+    }
     override func mouseDown(with e:NSEvent){
+        discardPreview()
         window?.makeFirstResponder(self)
         guard !middleDown,let studio,!studio.busy,let camera else{return}
         if studio.transformEdit != nil{return}
@@ -84,11 +118,13 @@ final class SketchPointerView:NSView {
             if first{studio.repeatSketchTool="";studio.clearSketchSelection();point?(anchor,anchor,false)}
         }
         modifiers(e)
-        point?(anchor,q,false)
+        if studio.trimming || studio.drawingCurve || first{point?(anchor,q,false)}
+        else{preview(q){[weak self] p in self?.point?(anchor,p,false)}}
     }
     override func mouseUp(with e:NSEvent){
+        discardPreview()
         guard let start,let studio,let camera else{return}
-        defer{self.start=nil;anchor=nil;studio.curves.suppressRelations=false}
+        defer{self.start=nil;anchor=nil;if studio.curves.suppressRelations{studio.curves.suppressRelations=false}}
         if mode == .zoom{if studio.zoomBox{camera.finishZoomBox()};return}
         let adding=controlClick || e.modifierFlags.cadModifier
         if mode == .box || (mode == .select && !moving){
@@ -109,13 +145,18 @@ final class SketchPointerView:NSView {
         point?(anchor,pointOnSheet(e) ?? anchor,true)
     }
     override func mouseMoved(with e:NSEvent){
-        if start==nil,!middleDown,let p=pointOnSheet(e){modifiers(e);hover?(p)}
+        guard start==nil,!middleDown,let studio,let p=pointOnSheet(e) else{return}
+        modifiers(e)
+        if studio.drawingCurve{hover?(p)}
+        else if studio.slotSizing || studio.sketchAnchor != nil{
+            preview(p){[weak self] p in self?.hover?(p)}
+        }
     }
     override func magnify(with e:NSEvent){camera?.magnify(with:e)}
     override func scrollWheel(with e:NSEvent){camera?.scrollWheel(with:e)}
     override func otherMouseDown(with e:NSEvent){
         guard e.buttonNumber==2,start==nil else{return}
-        middleDown=true;camera?.otherMouseDown(with:e)
+        discardPreview();middleDown=true;camera?.otherMouseDown(with:e)
     }
     override func otherMouseDragged(with e:NSEvent){
         if middleDown{camera?.otherMouseDragged(with:e)}

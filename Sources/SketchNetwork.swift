@@ -208,8 +208,12 @@ struct SketchNetwork:Equatable,Codable {
         return result
     }
     func nearestEdge(_ p:UV,ignoring:Set<Int>=[],skipGuides:Bool=false)->Int?{
-        edges.indices.filter{!ignoring.contains($0) && (!skipGuides || !edges[$0].guide)}
-            .min{curve(edges[$0]).distance(p)<curve(edges[$1]).distance(p)}
+        var best:Int?,distance=Double.infinity
+        for i in edges.indices where !ignoring.contains(i) && (!skipGuides || !edges[i].guide){
+            let d=curve(edges[i]).distance(p)
+            if d<distance{distance=d;best=i}
+        }
+        return best
     }
     var bounds:CGRect {
         var box=CGRect.null

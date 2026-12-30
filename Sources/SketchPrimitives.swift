@@ -53,7 +53,7 @@ extension Studio {
         guard let a=curves.placing.first else{return}
         if drawingLine && curves.inferRelations{
             let dx=(a-p).mag*curveScale
-            if dx>16{curves.line.away=true}
+            if dx>16 && !curves.line.away{curves.line.away=true}
             if dx<4 && curves.line.away{curves.line.away=false;toggleTangent()}
         }
         curves.cursor=p
@@ -93,7 +93,9 @@ extension Studio {
         }
         let axes=f.sketchParameterKeys
         f.p[axes.0]=c.x;f.p[axes.1]=c.y;f.p["d"]=2*arc.radius
-        draft=f;sketchBlank=false;sketchFreedom=nil
+        if draft != f{draft=f}
+        if sketchBlank{sketchBlank=false}
+        if sketchFreedom != nil{sketchFreedom=nil}
         if commit{curves.perimeterPoint=nil;curves.cursor=nil;sketchAnchor=nil;completedPrimitive()}
     }
     func changeLastLineLength(_ length:Double){

@@ -162,12 +162,11 @@ extension SketchView {
             }
         }
     }
-    func overlayCurves(_ ctx:inout GraphicsContext){
-        drawSelectedCurves(&ctx)
+    func drawCursor(_ ctx:inout GraphicsContext,_ cursor:UV?){
         if s.sketchTool=="perimeterCircle",let first=s.sketchAnchor{
             var line=Path()
             line.move(to:projection.screen(first))
-            if let q=s.curves.perimeterPoint ?? s.curves.cursor{line.addLine(to:projection.screen(q.cg))}
+            if let q=s.curves.perimeterPoint ?? cursor{line.addLine(to:projection.screen(q.cg))}
             ctx.stroke(line,with:.color(blueInk),style:StrokeStyle(lineWidth:1,dash:[5,3]))
             for p in [first,s.curves.perimeterPoint?.cg].compactMap({$0}){
                 let q=projection.screen(p)
@@ -176,7 +175,7 @@ extension SketchView {
         }
         let points=s.curves.placing
         if s.drawingCurve,let a=points.first{
-            if let hover=s.curves.cursor {
+            if let hover=cursor {
                 let q=s.drawPoint(hover,in:s.drawingNetwork,from:a)
                 let path=(try? s.nextSegment(a,q,in:s.draft?.net ?? SketchNetwork())).map(netPath) ?? Path()
                 ctx.stroke(path,with:.color(blueInk),style:StrokeStyle(lineWidth:1.4,dash:[6,3]))
@@ -186,6 +185,9 @@ extension SketchView {
                 ctx.fill(Path(ellipseIn:CGRect(x:q.x-3,y:q.y-3,width:6,height:6)),with:.color(.orange))
             }
         }
+    }
+    func overlayCurves(_ ctx:inout GraphicsContext){
+        drawSelectedCurves(&ctx)
         if s.trimming && s.curves.trim.mode == .power{
             var path=Path()
             path.addLines(s.curves.trim.stroke.map{projection.screen($0.cg)})
