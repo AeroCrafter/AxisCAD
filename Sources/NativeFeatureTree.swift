@@ -7,6 +7,7 @@ struct SWRebuildResult: Decodable {
     let shiftMM: [Double]
   }
   let solved: [Solution]
+  let mirrored: [String]?
   static func message(_ data: Data, assembly: Bool) -> String {
     guard assembly else { return "已保存原生零件并回读特征尺寸" }
     guard let result = try? JSONDecoder().decode(Self.self, from: data) else {
@@ -14,6 +15,9 @@ struct SWRebuildResult: Decodable {
     }
     let checks = result.solved.reduce(0) { $0 + $1.mates.count }
     let offsets = result.solved.map { sqrt($0.shiftMM.reduce(0) { $0 + $1*$1 }) }.filter { $0 > 1e-6 }
+    if let paired = result.mirrored, !paired.isEmpty {
+      return "已保存装配 · 同步更新 " + paired.joined(separator:"、") + " · 保留原配合位置"
+    }
     if checks == 0 { return "已保存装配 · 未移动实例，保留原配合记录" }
     var text = "已保存装配 · 已复算 \(checks) 条关联配合"
     if let maximum = offsets.max() {
@@ -39,6 +43,20 @@ struct SWFeatureList: View {
     if let i = instance, let file = model.display?.file, file.items.indices.contains(i) { return file.items[i].title }
     return model.source.lastPathComponent
   }
+  private var key: String {
+    if let i = instance, let file=model.display?.file, file.items.indices.contains(i) {
+      return file.items[i].component ?? ""
+    }
+    return model.source.lastPathComponent.lowercased()
+  }
+
+  private var mirrors: [String] {
+    guard instance != nil, let lineage=model.display?.file.lineage else { return [] }
+    return lineage.compactMap { member, info in
+      info.kind == "镜像派生件" && info.path == model.treePart?.path ? (member as NSString).deletingPathExtension : nil
+    }.sorted()
+  }
+
   private var selectable: Bool { !model.busy && !model.hasNativeEdits && model.changes.isEmpty }
   private var visible: [Int] {
     history.indices.filter { i in
@@ -160,15 +178,40 @@ struct SWFeatureList: View {
       Divider()
       VStack(alignment:.leading, spacing:7) {
         if fields.isEmpty {
-          if !history.contains(where: { ($0.curves ?? 0) > 0 }) {
+          if let info=model.display?.file.lineage?[key] {
+            Text(info.kind).fontWeight(.semibold)
+            Text(info.profiles || info.curves ? "检测到草图数据，当前无法完整解析。" : "已核对原文件的特征记录，未发现独立建模草图。")
+              .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if let path=info.path, let source=info.source {
+              Button {
+                if instance != nil, let file=model.display?.file,
+                   let target=file.items.firstIndex(where: { $0.part==path }),
+                   let component=file.items[target].component, file.catalog?[component] != nil {
+                  model.inspectTree(target)
+                } else {
+                  model.owner?.book?.open([URL(fileURLWithPath:path)])
+                }
+              } label: {
+                Label("查看源件 · " + (source as NSString).deletingPathExtension,systemImage:"arrow.turn.up.left")
+                  .lineLimit(1).truncationMode(.middle)
+              }.buttonStyle(.link).disabled(!selectable).help(source)
+            } else if let source=info.source {
+              Text("未匹配源文件 " + source).foregroundStyle(.secondary)
+                .fixedSize(horizontal:false,vertical:true)
+            }
+          } else if !history.contains(where: { ($0.curves ?? 0) > 0 }) {
             Text("未读到可驱动的原始草图。").foregroundStyle(.secondary)
           } else {
             Text("此特征组合目前只能查看。").foregroundStyle(.secondary)
           }
-          if instance == nil && !model.hasNativeEdits {
+          if instance == nil && model.display?.file.lineage?[key] == nil && !model.hasNativeEdits {
             Button("检查原生矩形槽…") { model.selectParameter() }.controlSize(.small)
           }
         } else {
+          if !mirrors.isEmpty {
+            Text("同步镜像件 · " + mirrors.joined(separator:"、")).font(.caption).foregroundStyle(teal)
+              .lineLimit(2)
+          }
           if instance != nil {
             let count = model.display?.file.items.filter { $0.part == model.treePart?.path }.count ?? 0
             Text("修改影响 \(count) 个实例 · 保存时复算可识别的关联配合")

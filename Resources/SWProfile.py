@@ -49,7 +49,7 @@ def walk_numbers(b, x):
             yield at
 
 
-def analytic(data):
+def analytic(data, *, multiple=False):
     import sldprt2xt.parasolid as para
     from sldprt2xt.builtin import base_schema
     from sldprt2xt.xt.binary import parse_nodes
@@ -68,7 +68,8 @@ def analytic(data):
     nodes, _ = parse_nodes(
         t.data, t.body_offset, base_schema(), current=None, header={}
     )
-    require(sum(n.name == "BODY" for n in nodes) == 1, "仅能修改单实体拉伸。")
+    count = sum(n.name == "BODY" for n in nodes)
+    require(1 <= count <= (32 if multiple else 1), "实体数量超出可验证范围。")
     return xt, nodes, tag, data[span:]
 
 

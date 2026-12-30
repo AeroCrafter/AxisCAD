@@ -229,20 +229,30 @@ def plate_mesh(data, old, new):
     return bytes(out)
 
 
-def solid(data):
+def solid(data, *, multiple=False):
     # Native B-rep to Open CASCADE in memory. Never construct an exchange file.
     sys.path.insert(0, str(nd.TOOLS / "sld2step"))
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
     from sld2step import convert_bodies
 
-    _, nodes, _, _ = analytic(data)
+    _, nodes, _, _ = analytic(data, multiple=multiple)
     shapes, report = convert_bodies(nodes)
-    check(len(shapes) == 1 and len(report.bodies) == 1 and not report.errors)
-    body = report.bodies[0]
-    check(body["valid"] and body["solids"] == 1 and not body["face_errors"], "实体检查失败。")
+    count = sum(n.name == "BODY" for n in nodes)
+    check(len(shapes) == len(report.bodies) == count and not report.errors)
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shapes[0], props)
+    for shape, part in zip(shapes, report.bodies, strict=True):
+        check(part["valid"] and part["solids"] == 1 and not part["face_errors"], "实体检查失败。")
+        local = GProp_GProps()
+        BRepGProp.VolumeProperties_s(shape, local)
+        check(local.Mass() > 0)
+        props.Add(local)
+    body = report.bodies[0]
+    if count > 1:
+        body = {
+            key: sum(q[key] for q in report.bodies) for key in ("volume_mm3", "area_mm2", "faces", "edges")
+        }
+        body["topology"] = [(q["faces"], q["edges"]) for q in report.bodies]
     return body, props
 
 
@@ -331,6 +341,13 @@ def discover(raw, history):
     try:
         shape = nd.profile(raw)
         fields = controls(shape, history)
+        if shape.holes:
+            import NativeBores as bores
+
+            try:
+                fields.extend(c.param for c in bores.find(raw, history).cuts)
+            except (ValueError, struct.error):
+                pass
         return {**shape.summary(raw), "fields": fields}
     except (ValueError, struct.error):
         if len(raw) < 256 * 1024 and any(row["type"] == "Fillet_c" for row in history):
@@ -494,7 +511,8 @@ def change(path, raw, fields):
     )
     changed = {k: v for k, v in fields.items() if abs(v - before[k]) > 1e-8}
     check(changed, "未修改尺寸。")
-    if all(key.startswith("C") for key in before):
+    if any(key.startswith("C") for key in changed):
+        check(all(key.startswith("C") for key in changed), "请先保存孔径修改，再在新标签页中修改拉伸。")
         import NativeBores as bores
 
         old = bores.find(raw, history)

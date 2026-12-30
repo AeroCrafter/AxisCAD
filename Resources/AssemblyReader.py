@@ -293,6 +293,8 @@ def inspect(source, output, library):
         raise ValueError("装配体没有可读的缓存，请指定引用零件目录。")
     if relay["sha"](source.read_bytes()) != info["sourceSHA256"]:
         raise ValueError("读取期间装配文件已改变，请重新打开。")
+    from NativeMateGraph import overview
+    overview(source, raw, info)
     catalog(source, info, embedded)
     annotate(source, info)
     (output / "result.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")

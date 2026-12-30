@@ -1,10 +1,9 @@
-"""Solve active, identifiable plane and cylinder mates for a changed native leaf.
+"""Rebuild native assembly positions after a change to a part or its linked features.
 
-The existing bases are held fixed. Directions form a small linear system for
-translation in the owning assembly. Do not suppress constraints to hide a conflict.
+The existing bases are held fixed. Solve children before their parents.
+Only modify identified transforms, affected faces and their selection points.
 """
 
-import itertools
 import math
 import re
 import struct
@@ -92,25 +91,6 @@ def local_change(old, new, pose, point, axis, kind):
     return rotate(pose, changes)
 
 
-def constraints(m, rec, pose, old, new, stored_distance=None):
-    point, axis, fixed, poses, anchors = mate_pair(m, rec, pose)
-    change = local_change(old, new, pose, point, axis, rec.kind)
-    offset = vector(fixed, point)
-    if rec.kind == "concentric":
-        rows = [vector(e, scale(axis, dot(axis, e))) for e in UNIT]
-    elif rec.kind == "distance":
-        check(stored_distance is not None and math.isfinite(stored_distance))
-        separation = dot(offset, axis)
-        check(abs(abs(separation) - abs(stored_distance)) < 1e-8, "距离配合的原始值和端面位置不一致。")
-        offset = vector(offset, scale(axis, math.copysign(abs(stored_distance), separation)))
-        rows = [axis]
-    else:
-        check(rec.kind == "coincident", f"尚不能验证「{rec.name}」的定位条件。")
-        rows = [axis]
-    check(all(abs(dot(d, offset)) < 1e-8 for d in rows), f"原配合「{rec.name}」已存在偏差。")
-    return [(d, dot(d, vector(offset, change)), rec.name) for d in rows], poses, anchors, change
-
-
 @dataclass
 class Solution:
     pose: tuple
@@ -118,45 +98,6 @@ class Solution:
     labels: list
     positions: list
     witnesses: list
-
-
-def solve_leaf(s, refs, rows, label, old, new):
-    pose = mo.transform(refs[label])
-    connected = [r for r in rows if any(name.rstrip("/").split("/")[0] == label for name in r[5:])]
-    if not connected:
-        return Solution(pose, ZERO, [], [], [])
-    check(
-        all(
-            r[4] == "active" and len(r) == 7 and r[2] in ("coincident", "concentric", "distance")
-            for r in connected
-        ),
-        f"「{label}」包含压缩或未识别配合，无法安全重求解。",
-    )
-    m = s[mo.MATES]
-    recs = []
-    for cells in rows:
-        try:
-            recs.extend(mo.records(m, [cells]))
-        except ValueError:
-            check(cells not in connected, "未找到唯一的配合记录。")
-    recs.sort(key=lambda item: item.at)
-    for a, b in itertools.pairwise(recs):
-        a.end = b.at
-    relevant = [r for r in recs if label in r.components]
-    check(len(relevant) == len(connected))
-    equations, positions, witnesses = [], [], []
-    for rec in relevant:
-        distance = None
-        if rec.kind == "distance":
-            distance = float(next(c[3] for c in connected if int(c[0]) == rec.number))
-        eq, poses, points, delta = constraints(m, rec, pose, old, new, distance)
-        equations.extend(eq)
-        positions.extend(poses)
-        witnesses.extend((i, delta) for i in points)
-    shift = translation(equations)
-    if shift != ZERO:
-        check(sorted(positions) == mo.occurrences(m, pose), "存在未识别的配合位置，不能安全移动实例。")
-    return Solution(pose, shift, [r.name for r in relevant], positions, witnesses)
 
 
 def pose_key(owner, ref):
@@ -176,45 +117,103 @@ class Plan:
             new, "centers", None
         )
 
-    def solve(self, key):
-        if key in self.solutions:
-            return self.solutions[key]
+        self.groups = {}
+        self.checked_poses = set()
+        self.parent_changes = {}
+        self.transmitted = {}
+        self.prepare()
+
+    def prepare(self):
+        from NativeMateGraph import inherited, network, read_joints
+
+        owners = {}
         from NativeParameters import table
 
-        owner, num, label = key
-        path = self.paths.get(owner)
-        check(path is not None, "无法找到保存配合的子装配原件。")
-        if owner not in self.checks:
+        for owner, path in self.paths.items():
+            if path.suffix.casefold() != ".sldasm":
+                continue
             raw = path.read_bytes()
             blocks = read_blocks(raw)
-            s = {nd.TREE: nd.tree_bytes(blocks)}
-            b = find_block(blocks, mo.MATES)
+            block = find_block(blocks, mo.MATES)
+            if not block and not self.active:
+                continue
+            if not find_block(blocks, nd.TREE):
+                continue
+            tree = nd.tree_bytes(blocks)
+            s = {nd.TREE: tree}
             rows = []
-            if b:
-                s[mo.MATES] = nd.unpack(b, 64 * 1024**2)
-                rows = table(path, True)
-                check(rows, "无法解析全部配合记录。")
-            self.checks[owner] = nd.digest(raw), s, mo.references(s[nd.TREE]), rows
-        _, s, refs, rows = self.checks[owner]
-        check(
-            label in refs and refs[label].get("swID") == num and refs[label].get("swFlexible") == "NO",
-            "装配实例标识与子装配不一致。",
-        )
-        solution = solve_leaf(s, refs, rows, label, self.old, self.new)
-        self.solutions[key] = solution
-        self.report.append(
-            {
-                "owner": path.name,
-                "name": label,
-                "mates": solution.labels,
-                "shiftMM": [round(v * 1000, 9) for v in solution.shift],
+            if block:
+                m = nd.unpack(block, 64 * 1024**2)
+                if len(m) == 6 and m[4:] == bytes(2):
+                    self.groups[owner] = []
+                else:
+                    s[mo.MATES] = m
+                    rows = table(path, True)
+                    check(rows, "无法读取配合记录，未修改装配。")
+                    self.groups[owner] = read_joints(m, rows)
+            root = ET.fromstring(tree)
+            files = nd.tree_files(root)
+            key = self.part.name.casefold()
+            if not self.active or key not in files.values():
+                self.checks[owner] = nd.digest(raw), s, {}, rows
+                continue
+            refs = mo.references(tree)
+            self.checks[owner] = nd.digest(raw), s, refs, rows
+            models = {
+                i.get("id"): files.get(i.get("swFileRef"))
+                for i in root.findall("./{*}swModelList/{*}swModel")
             }
-        )
-        return solution
+            direct = {
+                k: r for k, r in refs.items() if models.get(r.get("swModelRef"), "").endswith(".sldprt")
+            }
+            drivers = {k for k, r in direct.items() if models.get(r.get("swModelRef")) == key}
+            owners[owner] = (root, direct, drivers)
+        # Solve child assemblies before every parent that instantiates them.
+        ordered = []
+        while owners:
+            ready = [
+                key
+                for key, (tree, _, _) in owners.items()
+                if not (set(nd.tree_files(tree).values()) - {key}).intersection(owners)
+            ]
+            check(ready, "子装配引用形成环。")
+            for key in ready:
+                ordered.append((key, *owners.pop(key)))
+        for owner, root, direct, drivers in ordered:
+            path = self.paths[owner]
+            _, s, refs, _ = self.checks[owner]
+            joints = self.groups.get(owner, [])
+            data = s.get(mo.MATES, b"")
+            deltas, updates = inherited(root, data, joints, self.solutions, self.part.name.casefold())
+            if not drivers and not deltas:
+                continue
+            if deltas:
+                self.transmitted[owner] = deltas
+                self.parent_changes[owner] = updates
+            solved = network(data, direct, joints, drivers, self.old, self.new, deltas)
+            reported = set()
+            for label, sol in sorted(solved.items()):
+                self.solutions[pose_key(owner, refs[label])] = sol
+                self.report.append(
+                    {
+                        "owner": path.name,
+                        "name": label,
+                        "mates": [x for x in sol.labels if x not in reported],
+                        "shiftMM": [round(v * 1000, 9) for v in sol.shift],
+                    }
+                )
+                reported.update(sol.labels)
+
+    def summary(self):
+        from NativeMateGraph import digest_report
+
+        return digest_report(self.groups)
 
     def apply(self, path, raw, tree, target, display, changes):
         if not self.active:
             return
+        from NativeMateGraph import position_offsets
+
         models = {m.get("id"): m for m in tree.findall("./{*}swModelList/{*}swModel")}
         files = nd.tree_files(tree)
         configs = tree.findall("./{*}swConfigurationList/{*}swConfiguration")
@@ -224,6 +223,11 @@ class Plan:
         blocks = read_blocks(raw)
         updated = {}
         ancestors = set()
+        if local in self.parent_changes:
+            data = bytearray(self.checks[local][1][mo.MATES])
+            for at, delta in self.parent_changes[local].items():
+                put(data, at, *add(doubles(data, at, 3), delta))
+            changes[mo.MATES] = data
         visited = 0
 
         def walk(mid, parent, stack):
@@ -236,17 +240,29 @@ class Plan:
                 visited += 1
                 check(visited <= 30000)
                 child = ref.get("swModelRef")
-                if child != target and (child not in models or not models[child].findall("{*}swReference")):
+                key = pose_key(files[model.get("swFileRef")], ref)
+                affected = key in self.solutions
+                if (
+                    child != target
+                    and not affected
+                    and (child not in models or not models[child].findall("{*}swReference"))
+                ):
                     continue
                 mat, _ = rigid_transform(ref.get("swTransform"))
                 world = compose(mat, parent)
-                if child != target:
+                if child != target and not affected:
                     walk(child, world, stack | {mid})
                     continue
-                key = pose_key(files[model.get("swFileRef")], ref)
+                check(affected and ref.get("swFlexible") == "NO", "引用标识不一致或子装配为柔性，未写出。")
                 if mid != root:
                     ancestors.add(key[2])
-                solution = self.solve(key)
+                solution = self.solutions[key]
+                if mid == root:
+                    self.checked_poses.add(key)
+                    if solution.witnesses:
+                        m = changes.setdefault(mo.MATES, bytearray(self.checks[local][1][mo.MATES]))
+                        for at, delta in solution.witnesses:
+                            put(m, at, *add(doubles(m, at, 3), add(delta, solution.shift)))
                 if solution.shift == ZERO:
                     continue
                 check(close(solution.pose, mo.transform(ref)), "父子装配的原始变换不符。")
@@ -254,9 +270,9 @@ class Plan:
                 vals[12:15] = add(vals[12:15], solution.shift)
                 future = compose(vals, parent)
                 matching = tuple(world[:3] + world[4:7] + world[8:11] + world[12:16])
-                indexes = mo.occurrences(display, matching)
+                indexes = position_offsets(display, matching, nd.DISPLAY)
                 check(len(indexes) == 1, "不能唯一定位实例的显示变换。")
-                put(changes[nd.DISPLAY], indexes[0] + 72, *future[12:15])
+                put(changes[nd.DISPLAY], indexes[0], *future[12:15])
                 ident = ref.get("id")
                 updated[ident] = " ".join(format(q, ".17g") for q in vals)
                 if mid == root:
@@ -265,24 +281,22 @@ class Plan:
                     config = changes.setdefault(
                         nd.CONFIG, bytearray(nd.unpack(find_block(blocks, nd.CONFIG), 64 * 1024**2))
                     )
-                    inds = mo.occurrences(config, solution.pose)
+                    inds = position_offsets(config, solution.pose, nd.CONFIG)
                     check(len(inds) == 1, "不能定位唯一的配置变换。")
-                    put(config, inds[0] + 72, *vals[12:15])
+                    put(config, inds[0], *vals[12:15])
                     m = changes.setdefault(mo.MATES, bytearray(s[mo.MATES]))
                     for at in solution.positions:
-                        put(m, at + 72, *vals[12:15])
-                    for at, delta in solution.witnesses:
-                        put(m, at, *add(doubles(m, at, 3), add(delta, solution.shift)))
+                        put(m, at, *vals[12:15])
 
         walk(root, IDENTITY, set())
         if ancestors and find_block(blocks, mo.MATES):
-            from NativeParameters import table
-
             # A mate in this parent can also constrain the nested leaf.
             # Its equations are outside the owning assembly's coordinate system.
-            for row in table(path, True):
+            for row in self.checks[local][3]:
                 for operand in row[5:]:
                     chain = operand.rstrip("/").split("/")
+                    if row[4] == "suppressed" or operand.rstrip("/") in self.transmitted.get(local, {}):
+                        continue
                     check(
                         not ancestors.intersection(chain[1:]),
                         f"上层装配的配合「{row[1]}」也引用了此零件，无法单独求解。",
@@ -305,23 +319,39 @@ class Plan:
         xml = re.sub(rb"<swReference\s[^>]*>", replace, changes[nd.TREE])
         check(ET.tostring(ET.fromstring(xml)) == ET.tostring(tree), "装配实例回读失败。")
         changes[nd.TREE] = xml
-        if mo.MATES in changes:
-            # Reconstruct equations against the new operand and its fixed
-            # counterpart. Re-solving must return zero translation.
-            _, _, _, rows = self.checks[local]
-            refs = mo.references(xml)
-            for key, sol in self.solutions.items():
-                if key[0] == local and sol.shift != ZERO:
-                    check(
-                        solve_leaf(changes, refs, rows, key[2], self.new, self.new).shift == ZERO,
-                        "配合复算未收敛。",
-                    )
 
     def verify(self, folder):
+        from NativeMateGraph import read_joints
         from NativeParameters import table
 
-        for key, (sha, _, _, rows) in self.checks.items():
+        check(set(self.solutions) == self.checked_poses, "部分需联动的实例没有保存。")
+        for key, (sha, original, _, rows) in self.checks.items():
             source = self.paths[key]
             check(nd.digest(source.read_bytes()) == sha, "保存期间装配原件已变化。")
             if rows:
+                result = (folder / source.name).read_bytes()
+                if nd.digest(result) == sha:
+                    continue
+                back = read_blocks(result)
+                block = find_block(back, mo.MATES)
+                data = nd.unpack(block, 64 * 1024**2)
+                if data == original[mo.MATES]:
+                    continue
+                actual = mo.references(nd.tree_bytes(back))
+                for ident, sol in self.solutions.items():
+                    if ident[0] != key or sol.shift == ZERO:
+                        continue
+                    target = add(sol.pose[9:12], sol.shift)
+                    check(
+                        close(mo.transform(actual[ident[2]])[9:12], target),
+                        "联动后的配合位置与实例位置不一致。",
+                    )
+                    check(all(close(doubles(data, i, 3), target) for i in sol.positions), "配合位置未同步。")
                 check(table(folder / source.name, True) == rows, "配合标识或状态变化。")
+                after = read_joints(data, rows)
+                for a, b in zip(self.groups[key], after, strict=True):
+                    check(a.row == b.row and a.status == b.status, f"回读时配合「{a.name}」发生偏差。")
+                    if a.status != "verified":
+                        check(
+                            original[mo.MATES][a.start : a.end] == data[b.start : b.end], "只读配合发生变化。"
+                        )

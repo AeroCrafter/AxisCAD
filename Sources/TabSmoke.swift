@@ -130,6 +130,26 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             let dimCount=f.catalog!.values.flatMap{$0}.flatMap{$0.dimensions}.filter{$0.role != nil}.count
             print("NATIVE catalog",f.catalog!.count,dimCount,"sketch dimensions",f.editable?.count ?? 0,"editable parts")
             tabCapture(book.current,dir,"assembly-tree")
+            precondition(f.lineage?.count == 43 && f.lineage?.values.filter { $0.path != nil }.count == 3)
+            precondition(f.mateRows?.count == 899 && f.mateInfo?.documents == 21)
+            precondition(f.mateInfo?.suppressed == 53 && f.mateInfo!.verified >= 805)
+            n.pane=1
+        }
+        work.append {
+            let n=book.current.native!
+            let f=n.display!.file
+            tabCapture(book.current,dir,"all-mates")
+            let mirror=f.items.indices.first { i in
+                guard let key=f.items[i].component, let original=f.lineage?[key]?.path else {return false}
+                return f.editable?[original] != nil
+            }
+            precondition(mirror != nil)
+            n.inspectTree(mirror!)
+        }
+        work.append {
+            let n=book.current.native!
+            let f=n.display!.file
+            tabCapture(book.current,dir,"linked-source")
             let matches=f.items.indices.filter { f.items[$0].part==member.path }
             precondition(matches.count==2)
             poses=matches.map{f.items[$0].placement!}

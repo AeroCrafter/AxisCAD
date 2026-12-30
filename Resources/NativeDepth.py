@@ -567,7 +567,9 @@ def edit_assembly(raw, part, shape, new, path, plan):
     else:
         check(len(original) == 6, "装配没有保存可核验的零件边界，无法更新引用。")
         expected = shape.box(shape.height)
-        check(similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。")
+        check(
+            similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。"
+        )
         # Keep all literal XML including namespaces, unrelated attributes and order.
         # Change this part's envelope and only the instances selected by the solver.
         box = new.box(new.height)
@@ -680,6 +682,9 @@ def save(source, target, job):
         new = profile(result)
     files = project_files(source, original) if assembly else [part]
     check(part in files, "此零件不属于当前装配。")
+    from NativeLinks import linked_parts
+
+    links = linked_parts(files, part, shape, new, result) if assembly else {}
     plan = Plan(files, part, shape, new)
     check(assembly or target.suffix.lower() == ".sldprt", "请选择 SLDPRT 文件。")
     with tempfile.TemporaryDirectory(prefix=".axiscad-", dir=target.parent) as tmp:
@@ -706,11 +711,19 @@ def save(source, target, job):
                 if path.suffix.lower() == ".sldasm"
                 else before
             )
+            if path in links:
+                _, _, after, previous = links[path]
+                check(digest(before) == previous, "镜像件已变化，请重新打开。")
+            elif path.suffix.lower() == ".sldasm":
+                for child, (start, end, _, _) in links.items():
+                    after = edit_assembly(after, child, start, end, path, plan)
             if after != before:
                 touched.append(path.name)
             dest = folder / path.name
             dest.write_bytes(after)
             check(digest(dest.read_bytes()) == digest(after))
+        for member, (_, _, _, previous) in links.items():
+            check(digest(member.read_bytes()) == previous, "保存期间镜像件已变化。")
         plan.verify(folder)
         check(not assembly or source.name in touched, "未找到总装中的零件记录。")
         check(
@@ -726,7 +739,14 @@ def save(source, target, job):
     summary = new.summary(result) if isinstance(new, Round) else {"sha": digest(result)}
     if hasattr(new, "volume"):
         summary["volume"] = new.volume() * 1e9
-    return dict(files=len(files), updated=touched, solved=plan.report, **summary)
+    return dict(
+        files=len(files),
+        updated=touched,
+        solved=plan.report,
+        mateInfo=plan.summary(),
+        mirrored=[p.name for p in links],
+        **summary,
+    )
 
 
 if __name__ == "__main__":

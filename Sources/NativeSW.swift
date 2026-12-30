@@ -25,6 +25,9 @@ struct NativeSWFile: Decodable {
   var history: [SWFeatureRecord]? = nil
   var structure: [SWTreeRow]? = nil
   var catalog: [String:[SWFeatureRecord]]? = nil
+  var lineage: [String:SWFeatureSource]? = nil
+  var mateInfo: SWMateSummary? = nil
+  var mateRows: [[String]]? = nil
   var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
@@ -574,6 +577,9 @@ private struct SWInspector: View {
             NativeParameterEditor(model:model)
           } else if model.pane == 1, let history = display.file.history, !history.isEmpty {
             SWFeatureList(model:model, history:history)
+          } else if model.pane == 1, isAssembly, let summary=display.file.mateInfo,
+                    let rows=display.file.mateRows, !rows.isEmpty {
+            SWAssemblyMates(model:model, file:display.file, summary:summary, rows:rows)
           } else if model.pane == 1 {
             SWRecords(file:display.file,assembly:isAssembly, onEdit:{ model.selectParameter($0) })
           } else if model.pane == 2 {

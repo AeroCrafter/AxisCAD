@@ -82,11 +82,7 @@ def feature_start(data, item):
     return matches[0]
 
 
-def hole_at(plane, xy, radius, nodes, xt, data, start, limit, boxes):
-    origin, u, v = plane
-    axis = next((j for j in range(3) if near(u[j], 0) and near(v[j], 0)), None)
-    check(axis is not None)
-    center = tuple(a + b * xy[0] + c * xy[1] for a, b, c in zip(origin, u, v))
+def wall_records(nodes, xt, axis, center, radius):
     ends = []
     offsets = []
     for node in nodes:
@@ -116,6 +112,15 @@ def hole_at(plane, xy, radius, nodes, xt, data, start, limit, boxes):
         offsets.append(pos)
     check(len(offsets) == 3 and len(ends) == 2 and not near(*ends))
     check(any(near(z, center[axis]) for z in ends))
+    return tuple(offsets), sorted(ends)
+
+
+def hole_at(plane, xy, radius, nodes, xt, data, start, limit, boxes):
+    origin, u, v = plane
+    axis = next((j for j in range(3) if near(u[j], 0) and near(v[j], 0)), None)
+    check(axis is not None)
+    center = tuple(a + b * xy[0] + c * xy[1] for a, b, c in zip(origin, u, v))
+    offsets, ends = wall_records(nodes, xt, axis, center, radius)
     # The circle handle is stored on the rim, distinct from its centre.
     rim = []
     for i in range(start, limit - 16):
@@ -174,7 +179,7 @@ def find(raw, history):
             not sk.get("circles")
             or not sk.get("plane")
             or sk["state"] != "active"
-            or history[i + 1]["type"] != "moICE_c"
+            or history[i + 1]["type"] not in ("moICE_c", "moCut_c", "moExtrusion_c")
             or history[i + 1]["state"] != "active"
         ):
             continue
@@ -184,7 +189,7 @@ def find(raw, history):
     check(candidates)
     s = geometry(raw)
     f = s[FEATURES]
-    xt, nodes, _, _ = analytic(s[BODY])
+    xt, nodes, _, _ = analytic(s[BODY], multiple=True)
     boxes = [doubles(s[DISPLAY], t.end + 12, 10) for t in nd.iter_tables(s[DISPLAY])]
     check(len(boxes) == sum(n.name == "FACE" for n in nodes))
     cuts = []
@@ -211,6 +216,10 @@ def find(raw, history):
         except (ValueError, IndexError, struct.error, OverflowError):
             continue
     check(cuts)
+    if sum(n.name == "BODY" for n in nodes) > 1:
+        # A through circle on a shell or a surface body must never be
+        # offered as an editable solid. Check all bodies together.
+        solid(s[BODY], multiple=True)
     return Perforated(cuts, doubles(s[LW], 4, 10), signature(boxes))
 
 
@@ -324,10 +333,11 @@ def edit(raw, old, new):
                     break
     check(changed)
     updated = nd.partition(xt, tag, rest)
-    b0, _ = solid(s[BODY])
-    b1, props = solid(updated)
+    b0, _ = solid(s[BODY], multiple=True)
+    b1, props = solid(updated, multiple=True)
     check(
-        b0["edges"] == b1["edges"]
+        b0.get("topology") == b1.get("topology")
+        and b0["edges"] == b1["edges"]
         and b0["faces"] == b1["faces"]
         and abs(b1["volume_mm3"] - b0["volume_mm3"] - delta * 1e9) < 1e-4,
         "孔径改变会影响相邻面，未能保持原始拓扑。",
@@ -342,7 +352,12 @@ def edit(raw, old, new):
         for h in c.holes
     )
     check(abs(b1["area_mm2"] - b0["area_mm2"] - expected_area) < 1e-4, "通孔表面积与预期不一致。")
-    cfg = bytearray(s[CONFIG])
+    cfg = mass_cache(s[CONFIG], b0, b1, props)
+    return nd.rewrite(raw, {BODY: updated, FEATURES: f, DISPLAY: reshape(s[DISPLAY], old, new), CONFIG: cfg})
+
+
+def mass_cache(data, b0, b1, props):
+    cfg = bytearray(data)
     for i in (-743, -473, -469):
         at = len(cfg) + i
         vol = doubles(cfg, at, 1)[0]
@@ -363,4 +378,4 @@ def edit(raw, old, new):
             props.Mass() * density * 1e-9,
             *inertia,
         )
-    return nd.rewrite(raw, {BODY: updated, FEATURES: f, DISPLAY: reshape(s[DISPLAY], old, new), CONFIG: cfg})
+    return cfg

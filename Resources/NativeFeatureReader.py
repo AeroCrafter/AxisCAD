@@ -160,10 +160,14 @@ def records(paths):
 def catalog(source, info, embedded=None):
     if not reader():
         return
+    from NativeLinks import describe
+
     if source.suffix.lower() == ".sldprt":
         found = records([source]).get(str(source))
         if found:
             info["history"] = found
+            key = source.name.casefold()
+            info["lineage"] = describe(source, {key: source}, {key: found})
         return
     refs = {}
     for item in info["items"]:
@@ -190,3 +194,4 @@ def catalog(source, info, embedded=None):
                 used += len(data)
         data = records(list(dict.fromkeys(files.values())))
         info["catalog"] = {k: data[str(v)] for k, v in files.items() if data.get(str(v))}
+        info["lineage"] = describe(source, files, info["catalog"])
