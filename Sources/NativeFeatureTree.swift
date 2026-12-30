@@ -10,6 +10,7 @@ struct SWRebuildResult: Decodable {
   let mirrored: [String]?
   struct GearCheck: Decodable { let owner,name:String }
   let gearChecks:[GearCheck]?
+  let drive:SWDriveReport?
   static func message(_ data: Data, assembly: Bool) -> String {
     guard assembly else { return "已保存原生零件并回读特征尺寸" }
     guard let result = try? JSONDecoder().decode(Self.self, from: data) else {
@@ -19,6 +20,7 @@ struct SWRebuildResult: Decodable {
     let offsets = result.solved.map { sqrt($0.shiftMM.reduce(0) { $0 + $1*$1 }) }.filter { $0 > 1e-6 }
     let verified = result.gearChecks?.count ?? 0
     let gears = verified > 0 ? " · 已核对 \(verified) 对齿轮转角" : ""
+    if let drive=result.drive { return "已保存零件并复算 \(checks) 条定位配合 · " + drive.message }
     if let paired = result.mirrored, !paired.isEmpty {
       return "已保存装配 · 同步更新 " + paired.joined(separator:"、") + " · 保留原配合位置" + gears
     }
@@ -254,10 +256,13 @@ struct SWFeatureList: View {
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
           }
           if !model.treeInputs.isEmpty {
+            if instance != nil,let drive=model.drive {
+              SWDriveOffset(text:$model.driveOffset,driver:drive.driver)
+            }
             Text("尺寸待应用 · 保存时重建三维模型").font(.caption).foregroundStyle(teal)
           }
           HStack {
-            Button("还原") { model.treeInputs.removeAll();model.problem = "" }
+            Button("还原") { model.driveOffset="";model.treeInputs.removeAll();model.problem = "" }
             Spacer()
             Button(instance == nil ? "另存 SLDPRT…" : "求解并另存整套装配…") { model.saveTree() }
               .buttonStyle(.borderedProminent)

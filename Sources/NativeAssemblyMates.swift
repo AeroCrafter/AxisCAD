@@ -73,7 +73,7 @@ struct SWAssemblyMates: View {
           (state=="suppressed" ? "已压缩" : "暂无法验证此配合"))
           .font(.caption).foregroundStyle(.secondary)
       }
-      if let gear=file.gearPairs?[String(i)],gear.count==3, gear[1]>0 {
+      if file.drives == nil,let gear=file.gearPairs?[String(i)],gear.count==3, gear[1]>0 {
         SWGearTrial(teeth:gear)
       }
     }.padding(.vertical,4)
@@ -90,6 +90,15 @@ struct SWAssemblyMates: View {
         }
         Text("\(summary.documents) 个装配文件 · \(summary.verified) 条位置核对通过")
           .font(.caption).foregroundStyle(.secondary)
+        if let drive=file.drives?.first {
+          DisclosureGroup("齿轮传动",isExpanded:Binding(get:{model.driveOpen},set:{flag in
+            model.driveOpen=flag
+            model.showDriveGroup(flag ? 0 : -1)
+          })) {
+            SWDriveControls(model:model,preview:model.drivePreview,drive:drive)
+              .padding(.vertical,6)
+          }.disabled(!model.changes.isEmpty || !model.parameterInputs.isEmpty || model.busy)
+        }
         Picker("装配范围",selection:$selected) {
           Text("全部装配").tag("")
           ForEach(Array(Set(rows.compactMap(\.first))).sorted(),id:\.self) { file in
@@ -98,7 +107,7 @@ struct SWAssemblyMates: View {
         }.labelsHidden()
         Picker("配合状态",selection:$scope) {
           Text("全部").tag(0)
-          Text("待核对 \(summary.attention)").tag(1)
+          Text("传动及待核对 \(summary.attention)").tag(1)
           Text("停用 \(summary.suppressed+summary.inactive)").tag(2)
         }.pickerStyle(.segmented).labelsHidden()
         if scope==2 {

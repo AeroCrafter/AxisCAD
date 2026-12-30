@@ -626,6 +626,9 @@ def overview(source, raw, info):
         info["mateDetails"] = details
         info["gearPairs"] = gears
         info["mateRows"] = rows
+        from NativeDrive import annotate
+
+        annotate(source, groups, info)
     except (
         ValueError,
         RuntimeError,

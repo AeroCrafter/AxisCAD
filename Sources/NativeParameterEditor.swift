@@ -73,10 +73,10 @@ struct NativeParameters: Decodable {
 }
 
 extension NativeDocument {
-  var hasNativeEdits: Bool { !parameterInputs.isEmpty }
+  var hasNativeEdits: Bool { !parameterInputs.isEmpty || driveEdited }
 
   func selectParameter(_ name: String = "") {
-    guard !busy else { return }
+    guard !busy, !driveEdited else { return }
     parameterSelection = name
     pane = 3
     original = false

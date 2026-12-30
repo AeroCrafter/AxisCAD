@@ -115,6 +115,57 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             }
         }
     }
+    if let path=env["AXIS_DRIVE_PROJECT"] {
+        let input=URL(fileURLWithPath:path)
+        let folder=dir.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        var updated=[simd_float4x4]()
+        work.append { book.open([input]) }
+        work.append {
+            let n=book.current.native!
+            guard let drive=n.drive,let d=n.display else {preconditionFailure(n.problem)}
+            precondition(drive.groups(d.file).count==2 && drive.members.count==48)
+            n.pane=1;n.driveOpen=true;n.showDriveGroup(0)
+        }
+        work.append {
+            let n=book.current.native!
+            let original=n.display!.nodes.map{$0.simdTransform}
+            tabCapture(book.current,dir,"before-drive")
+            n.drivePreview.set(120,model:n)
+            precondition(n.driveEdited && book.current.unsaved)
+            updated=n.display!.nodes.map{$0.simdTransform}
+            precondition(zip(original,updated).filter{$0 != $1}.count==48)
+            n.drivePreview.clear(n)
+            precondition(!book.current.unsaved && original==n.display!.nodes.map{$0.simdTransform})
+            n.drivePreview.play(n)
+        }
+        work.append {
+            let n=book.current.native!
+            precondition(n.drivePreview.playing && n.drivePreview.degrees>0)
+            n.drivePreview.pause()
+            n.drivePreview.set(120,model:n)
+        }
+        work.append {
+            tabCapture(book.current,dir,"after-drive")
+            book.current.native!.showDriveGroup(-1)
+        }
+        work.append {
+            tabCapture(book.current,dir,"driven-assembly")
+            book.current.native!.saveDrive(to:folder)
+        }
+        work.append {
+            let n=book.current.native!
+            guard n.source.lastPathComponent==input.lastPathComponent,
+                  n.source.deletingLastPathComponent().standardizedFileURL==folder.standardizedFileURL,
+                  let d=n.display else{preconditionFailure(n.problem+n.status)}
+            precondition(d.file.items.count==608 && d.file.missing.isEmpty && d.file.unplaced==0)
+            for (node,expected) in zip(d.nodes,updated) {
+                for col in 0..<4 {precondition(simd_length(node.simdTransform[col]-expected[col])<0.0004)}
+            }
+            precondition(n.status.contains("48") && n.status.contains("45"))
+            print("VERIFIED NATIVE DRIVE",n.status)
+            tabCapture(book.current,dir,"reopened-drive")
+        }
+    }
     if let path = env["AXIS_FEATURE_PROJECT"], let name = env["AXIS_FEATURE_MEMBER"] {
         let input = URL(fileURLWithPath:path)
         let member = input.deletingLastPathComponent().appendingPathComponent(name)

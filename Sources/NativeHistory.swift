@@ -105,6 +105,17 @@ extension NativeDocument {
     guard let display, !busy, changes.isEmpty, !hasNativeEdits, display.file.editable?[part.path]?.sha == depth.sha else { return }
     let input = source
     let project = kind == .assembly
+    var coupling:[String:Any]?
+    if project,let drive,!driveOffset.isEmpty {
+      guard let angle=Double(driveOffset.replacingOccurrences(of:",",with:".")),angle.isFinite,abs(angle)<=3600 else {
+        problem="请输入正负 3600° 以内的转角。"
+        return
+      }
+      if abs(angle)>1e-6 {
+        coupling=["driver":drive.driver,"owner":drive.owner,"ownerSHA":drive.ownerSHA,"degrees":angle]
+      }
+    }
+    let driveJob=coupling
     let output = project ? target.appendingPathComponent(input.lastPathComponent) : target
     let oldSHA = display.file.sourceSHA256
     busy = true
@@ -114,6 +125,7 @@ extension NativeDocument {
       let result = Result { () -> String in
         var job: [String: Any] = ["sourceSHA": oldSHA, "part": part.path, "partSHA": depth.sha, "mm": mm]
         if let fields { job["fields"] = fields }
+        if let driveJob { job["drive"] = driveJob }
         var info = Data()
         try NativeSWEngine.run([fields == nil ? "depth" : "features", input.path, target.path],
                                request: JSONSerialization.data(withJSONObject: job),report:{info = $0})
@@ -128,6 +140,7 @@ extension NativeDocument {
           self.problem = error.localizedDescription
         case .success(let message):
           self.treeInputs.removeAll()
+          self.driveOffset=""
           self.status = "已另存原生修改，此标签保留原件。"
           if let owner = self.owner, let book = owner.book, book.current === owner, book.canSwitch {
             book.open([output])

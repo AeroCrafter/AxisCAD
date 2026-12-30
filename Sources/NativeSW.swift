@@ -30,6 +30,7 @@ struct NativeSWFile: Decodable {
   var mateRows: [[String]]? = nil
   var mateDetails: [String]? = nil
   var gearPairs: [String:[Int]]? = nil
+  var drives: [SWDrive]? = nil
   var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
@@ -53,7 +54,7 @@ enum NativeSWEngine {
     let parametric = arguments.first == "parameters" || arguments.first == "features"
     let local = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/StepRelay/Native/py/bin/python").path
-    let preferred = ["read","recognize"].contains(arguments.first ?? "") ? [local] : []
+    let preferred = ["read","recognize","drive"].contains(arguments.first ?? "") ? [local] : []
     let python = (parametric ? [local] : preferred + [
       "/usr/local/bin/python3", "/opt/homebrew/bin/python3",
       "/Applications/FreeCAD.app/Contents/Resources/bin/python",
@@ -64,6 +65,7 @@ enum NativeSWEngine {
     switch arguments.first {
     case "read": reader = "AssemblyReader"
     case "recognize": reader = "NativeRecognition"
+    case "drive": reader = "NativeDrive"
     case "parameters": reader = "NativeParameters"
     case "depth", "features": reader = "NativeDepth"
     default: reader = "StepRelayNative"
@@ -258,6 +260,7 @@ private struct SWCanvas: NSViewRepresentable {
   let hidden: Bool
   let saved: Bool
   let featureView: Bool
+  let gearSet:Set<Int>?
   final class Coordinator {
     var visible: [Bool] = []
     var saved: Bool?
@@ -278,7 +281,7 @@ private struct SWCanvas: NSViewRepresentable {
   }
   func updateNSView(_ view: NativeMouseView, context: Context) {
     let flags = display.nodes.indices.map { i in
-      isolated.map { $0 == i } ?? (!display.file.items[i].hidden || hidden)
+      gearSet?.contains(i) ?? isolated.map { $0 == i } ?? (!display.file.items[i].hidden || hidden)
     }
     let changed = context.coordinator.saved != saved && !display.variants.isEmpty
     guard flags != context.coordinator.visible || changed || featureView != context.coordinator.featureView else { return }
@@ -301,7 +304,16 @@ private struct SWCanvas: NSViewRepresentable {
       display.camera.simdPosition = SIMD3<Float>(display.center) + forward * (range*5)
       display.camera.look(at:display.center, up:SCNVector3(up), localFront:SCNVector3(0,0,-1))
     }
+    if let gearSet,let motion=display.file.drives?.first?.members.first(where:{gearSet.contains($0.index)}) {
+      let n=SIMD3<Float>(Float(motion.axis[0]),Float(motion.axis[1]),Float(motion.axis[2]))
+      let top:SIMD3<Float> = abs(n.y)<0.95 ? [0,1,0] : [0,0,1]
+      let forward=simd_normalize(-n+top*0.24+simd_cross(n,top)*0.28)
+      let range=Float(display.camera.camera?.orthographicScale ?? 1)
+      display.camera.simdPosition=SIMD3<Float>(display.center)+forward*(range*5)
+      display.camera.look(at:display.center,up:SCNVector3(top),localFront:SCNVector3(0,0,-1))
+    }
     view.adoptCamera()
+    if gearSet != nil {view.fitMouseView()}
   }
 }
 
@@ -323,7 +335,12 @@ final class NativeDocument: ObservableObject {
   @Published var mouseSelection=Set<Int>()
   @Published var isolated: Int? { didSet { if oldValue != isolated {mouseSelection=[]} } }
   @Published var showHidden = false
-  @Published var pane = 0
+  let drivePreview=SWDrivePreview()
+  @Published var driveOpen=false
+  @Published var driveFilter:Set<Int>?
+  @Published var driveEdited=false { didSet { owner?.objectWillChange.send() } }
+  @Published var driveOffset=""
+  @Published var pane = 0 { didSet { if pane != 1 {driveOpen=false;driveFilter=nil;drivePreview.pause()} } }
   @Published var editableOnly = false
   @Published var treeInstance: Int?
   @Published var treeInputs = [String:String]() { didSet { owner?.objectWillChange.send() } }
@@ -459,6 +476,7 @@ final class NativeDocument: ObservableObject {
   }
   func save() {
     if !treeInputs.isEmpty { saveTree(); return }
+    if driveEdited { saveDrive(); return }
     if hasNativeEdits { saveParameters(); return }
     guard let display, !busy else { return }
     let p = NSSavePanel()
@@ -563,9 +581,9 @@ private struct SWInspector: View {
       HStack(spacing: 0) {
         VStack(spacing: 0) {
           Picker("检查器", selection: $model.pane) {
-            Text(isAssembly ? "装配树" : "零件").tag(0)
+            Text(isAssembly ? "装配树" : "零件").tag(0).disabled(model.driveEdited)
             Text(isAssembly ? "配合" : "特征").tag(1)
-            Text("原生").tag(3).disabled(!model.changes.isEmpty)
+            Text("原生").tag(3).disabled(!model.changes.isEmpty || model.driveEdited)
             Text("属性").tag(2).disabled(model.hasNativeEdits)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
             .disabled(!model.treeInputs.isEmpty || model.busy)
@@ -595,7 +613,7 @@ private struct SWInspector: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
           SWCanvas(model: model, display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
-                   featureView: model.pane == 0 && model.treeInstance != nil).id(reset)
+                   featureView: model.pane == 0 && model.treeInstance != nil,gearSet:model.driveFilter).id(reset)
         }
       }
       Divider()

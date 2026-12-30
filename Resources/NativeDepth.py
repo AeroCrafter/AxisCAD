@@ -88,7 +88,10 @@ def rewrite(raw, edits):
             payload = zlib.compress(data, level, wbits=-15)
             if len(payload) <= b.compressed:
                 break
-        check(len(payload) <= b.compressed, "修改超出原记录空间，已停止保存。")
+        if len(payload) > b.compressed:
+            from NativeStreams import pack
+
+            return pack(raw, edits)
         buf[b.data_offset : b.data_offset + b.compressed] = payload.ljust(b.compressed, b"\0")
         for pos in (b.offset + 10, toc + 14):
             check(struct.unpack_from("<3I", raw, pos) == (b.crc, b.compressed, b.expanded))
@@ -684,6 +687,10 @@ def project_files(source, raw):
 def save(source, target, job):
     """Write into a new location. All references keep their relative names."""
     source = source.absolute()
+    if "drive" in job:
+        from NativeDrive import with_part
+
+        return with_part(source, target.absolute(), job)
     part = Path(job["part"]).absolute()
     assembly = source.suffix.lower() == ".sldasm"
     check(
