@@ -7,6 +7,8 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     private weak var studio:Studio?
     private let search=NSSearchField()
     private let context:String
+    private let wheel:SketchGestures?
+    private var tracking:NSTrackingArea?
     private var anchor:CGPoint
     private var observer:Any?
     private var resign:NSObjectProtocol?
@@ -51,12 +53,19 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
         for group in [rectangleTools,["slot","centerSlot"],lineCommands,circleCommands,["trim","extend"],["convert","convertAll"],["fillet","chamfer"]] where group.contains(key){return group}
         return []
     }
-    override var isFlipped:Bool{true}
-    init(_ s:Studio,at point:CGPoint){
+    override var isFlipped:Bool{wheel==nil}
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
+    init(_ s:Studio,at point:CGPoint,radial:Bool=false){
         studio=s;anchor=point
+        wheel=radial ? .current:nil
         context=s.drawingFile != nil ? "Drawing":s.native != nil ? "Display":s.sketching || s.choosingPlane ? "Sketch":s.doc.assembly==true ? "Assembly":"Part"
         super.init(frame:.zero)
         wantsLayer=true
+        if let wheel{
+            visibleIDs=wheel.items;selected = -1
+            setAccessibilityLabel("草图手势轮盘")
+            return
+        }
         layer?.backgroundColor=rgb("F6F6F6").cgColor
         layer?.borderWidth=1;layer?.borderColor=rgb("9DA3A8").cgColor
         let shadow=NSShadow()
@@ -75,8 +84,16 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     func present(in root:NSView){
         anchor=root.convert(anchor,from:nil)
         root.addSubview(self,positioned:.above,relativeTo:nil)
-        refresh()
-        window?.makeFirstResponder(search)
+        if let wheel{
+            let r=wheel.extent
+            let x=min(max(2,anchor.x-r),root.bounds.width-2*r-2)
+            let y=min(max(2,anchor.y-r),root.bounds.height-2*r-2)
+            frame=CGRect(x:x,y:y,width:r*2,height:r*2)
+            needsDisplay=true
+        }else{
+            refresh()
+            window?.makeFirstResponder(search)
+        }
         observer=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] e in
             if let self,e.window !== self.window || !self.bounds.contains(self.convert(e.locationInWindow,from:nil)){self.close()}
             return e
@@ -91,6 +108,36 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
         if studio?.commandStrip===self{studio?.commandStrip=nil}
     }
     func controlTextDidChange(_ obj:Notification){refresh()}
+    override func updateTrackingAreas(){
+        super.updateTrackingAreas()
+        guard wheel != nil else{return}
+        if let tracking{removeTrackingArea(tracking)}
+        let area=NSTrackingArea(rect:bounds,options:[.activeInKeyWindow,.mouseMoved,.mouseEnteredAndExited,.inVisibleRect],owner:self,userInfo:nil)
+        addTrackingArea(area);tracking=area
+    }
+    override func draw(_ dirtyRect:NSRect){
+        guard let wheel else{super.draw(dirtyRect);return}
+        wheel.draw(at:CGPoint(x:bounds.midX,y:bounds.midY),active:selected<0 ? nil:selected,keys:true)
+    }
+    private func point(at event:NSEvent){
+        guard let wheel else{return}
+        let p=convert(event.locationInWindow,from:nil)
+        let x=p.x-bounds.midX,y=p.y-bounds.midY,r=hypot(x,y)
+        let index=r<18 || r>wheel.radius+22 ? -1:wheel.index(x,y)
+        if index != selected{selected=index;needsDisplay=true}
+    }
+    override func mouseMoved(with event:NSEvent){point(at:event)}
+    override func mouseExited(with event:NSEvent){if wheel != nil{selected = -1;needsDisplay=true}}
+    override func mouseDown(with event:NSEvent){point(at:event)}
+    override func mouseDragged(with event:NSEvent){point(at:event)}
+    override func mouseUp(with event:NSEvent){
+        guard wheel != nil else{return}
+        point(at:event)
+        if visibleIDs.indices.contains(selected){perform(visibleIDs[selected])}else{close()}
+    }
+    override func rightMouseDown(with event:NSEvent){
+        if wheel != nil{close()}else{super.rightMouseDown(with:event)}
+    }
     private func refresh(){
         guard let root=superview else{return}
         subviews.filter{$0 !== search}.forEach{$0.removeFromSuperview()}
@@ -141,9 +188,17 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
             label.frame=CGRect(x:10,y:8,width:182,height:21)
             label.textColor = .secondaryLabelColor;addSubview(label)
         }
-        search.frame=CGRect(x:5,y:height-28,width:width-10,height:23)
+        let inSketch=studio?.sketching==true
+        search.frame=CGRect(x:5,y:height-28,width:width-(inSketch ? 37:10),height:23)
+        if inSketch{
+            let swap=NSButton(image:NSImage(systemSymbolName:"circle.grid.2x2",accessibilityDescription:"草图轮盘")!,target:self,action:#selector(showWheel))
+            swap.frame=CGRect(x:width-30,y:height-29,width:26,height:24)
+            swap.isBordered=false;swap.toolTip="草图手势轮盘  ⇧S"
+            addSubview(swap)
+        }
         highlight()
     }
+    @objc private func showWheel(){close();studio?.pointerBar(views:false,radial:true)}
     private func highlight(){
         for (i,button) in buttons.enumerated(){
             button.layer?.backgroundColor=(i==selected ? rgb("D8EBFC"):NSColor.clear).cgColor
@@ -166,6 +221,9 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     private func perform(_ id:String){
         guard let s=studio else{close();return}
         close()
+        if wheel != nil || (s.sketching && SketchGestures.commands.contains(id)){
+            s.sketchGesture(id);return
+        }
         switch id{
         case "fit","normal","iso":
             let view=id=="fit" ? 5:id=="iso" ? 0:8
@@ -184,6 +242,32 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     func handle(_ event:NSEvent)->Bool{
         if let editor=search.currentEditor() as? NSTextView,editor.hasMarkedText(){return false}
         let flags=event.modifierFlags.intersection([.control,.command,.option,.shift])
+        if wheel != nil{
+            if event.isARepeat{return true}
+            if flags == .option,let i=SketchGestures.keys.firstIndex(of:event.keyCode),visibleIDs.indices.contains(i){
+                perform(visibleIDs[i]);return true
+            }
+            if flags.isEmpty{
+                switch event.keyCode{
+                case 123...126:
+                    let sign=event.keyCode==123 || event.keyCode==126 ? 1:-1
+                    selected=selected<0 ? 0:(selected+sign+visibleIDs.count)%visibleIDs.count
+                    needsDisplay=true;return true
+                case 36,76:
+                    if visibleIDs.indices.contains(selected){perform(visibleIDs[selected])}
+                    return true
+                case 53:close();return true
+                default:break
+                }
+            }
+            close()
+            if flags == .shift && event.keyCode==1{return true}
+            if let window=event.window{return studio?.handleKey(event,window:window) ?? false}
+            return false
+        }
+        if flags == .shift && event.keyCode==1 && studio?.sketching==true && query.isEmpty{
+            showWheel();return true
+        }
         if flags == .option && event.keyCode==125 && buttons.indices.contains(selected){
             let button=buttons[selected]
             button.menu?.popUp(positioning:nil,at:CGPoint(x:0,y:button.bounds.maxY),in:button)
@@ -214,8 +298,8 @@ struct ShortcutLayer:NSViewRepresentable {
     final class Overlay:NSView {
         override var isFlipped:Bool{true}
         override func hitTest(_ point:NSPoint)->NSView?{
-            let result=super.hitTest(point)
-            return result===self ? nil:result
+            guard let strip,strip.superview===self else{return nil}
+            return strip.hitTest(convert(point,from:superview))
         }
         weak var strip:CADShortcutBar?
         override func layout(){

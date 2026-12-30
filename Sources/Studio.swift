@@ -84,7 +84,19 @@ final class Studio:ObservableObject {
     @Published var curves=CurveEditing()
     @Published var sketchTool=""
     @Published var repeatSketchTool=""
-    @Published var smartDimension=false
+    let dimensionCursor=SketchCursor()
+    @Published var modifyingDimension:SmartDimension?
+    @Published var dimensionPicks=[DimensionPick]()
+    func clearDimensionPicks(){
+        if !dimensionPicks.isEmpty{dimensionPicks=[]}
+        dimensionCursor.move(nil)
+    }
+    @Published var smartDimension=false{
+        didSet{
+            if !smartDimension{clearDimensionPicks()}
+            if modifyingDimension != nil{modifyingDimension=nil}
+        }
+    }
     @Published var sketchBlank=false
     @Published var sketchAnchor:CGPoint?
     @Published var rectangleSecond:UV?
@@ -578,7 +590,11 @@ final class Studio:ObservableObject {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
             manager=1;treeVisible=true;quick=false
-            if k=="smart" {clearSketchSelection();sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
+            if k=="smart" {
+                if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
+                clearSketchSelection();curves.clear();sketchTool="";smartDimension.toggle()
+                show(smartDimension ? "选择边线、圆弧或两个点，再单击放置尺寸。":"编辑草图")
+            }
             if k=="relations" || k=="addRelation" {
                 smartDimension=false;sketchTool=""
                 if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}

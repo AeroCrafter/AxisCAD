@@ -116,8 +116,8 @@ final class OrbitView:MouseViewport {
         pivot=nil
         if i==8,let n=studio?.planeNormal{
             let d=simd_dot(cameraAxes.columns.2,n)>0.999999 ? -n:n
-            if let frame=activeSheet ?? studio?.selectedSketch.map(SketchPlane.init) {
-                setAxes(normal:d,up:frame.v)
+            if let up=studio?.normalUp {
+                setAxes(normal:d,up:up)
             }else{
                 roll=0
                 eye=hypot(d.x,d.y)<1e-8 ? 0:atan2(d.x,-d.y)
@@ -535,7 +535,11 @@ final class OrbitView:MouseViewport {
         }
         if selectTriad(local(e),flags:e.modifierFlags){return}
         if let i=regionAt(local(e)){s.pickRegion(i,adding:adding);return}
-        if let plane=planeAt(local(e)){s.choosePlane(plane);return}
+        if let plane=planeAt(local(e)){
+            if e.clickCount==2 && !adding && !s.hasCommand{s.activateDatum(plane)}
+            else{s.choosePlane(plane)}
+            return
+        }
         let tolerance=9/projection.scale
         let p=s.filtered(hit(local(e)),tolerance:tolerance)
         s.selectPointer(p,adding:adding)
@@ -630,7 +634,7 @@ final class OrbitView:MouseViewport {
     }
     override func invokeGesture(_ direction:Int){
         guard let s=studio,!s.busy else{return}
-        if s.sketching{s.sketchGesture(guides.sketchActions[direction])}
+        if s.sketching{s.sketchGesture(guides.sketchLayout.items[direction])}
         else{s.goView(guides.actions[direction])}
     }
     override func contextClick(_ e:NSEvent){

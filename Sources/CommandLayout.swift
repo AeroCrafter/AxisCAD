@@ -118,6 +118,7 @@ struct CustomizeCommands:View {
     @AppStorage(CommandLayout.storage,store:CommandLayout.preferences) private var settings=Data()
     @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) private var compact=false
     @State private var draft=CommandLayout()
+    @State private var gestures=SketchGestures.current
     @State private var useText=true
     @State private var mode=0
     @State private var tab=0
@@ -259,17 +260,18 @@ struct CustomizeCommands:View {
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("自定义").font(.headline)
-            Picker("",selection:$mode){Text("工具栏").tag(0);Text("命令").tag(1)}
-                .labelsHidden().pickerStyle(.segmented).frame(width:182)
+            Picker("",selection:$mode){Text("工具栏").tag(0);Text("命令").tag(1);Text("鼠标手势").tag(2)}
+                .labelsHidden().pickerStyle(.segmented).frame(width:288)
             Group{
-                if mode==0{tabsPanel}else{commandsPanel}
+                if mode==0{tabsPanel}else if mode==1{commandsPanel}else{SketchGestureSettings(draft:$gestures)}
             }.padding(14).frame(maxWidth:.infinity,minHeight:350,maxHeight:350,alignment:.topLeading)
                 .background(.white).border(lineColor)
             HStack{
-                Button("重置全部"){draft=CommandLayout();useText=true;source=nil;destination=nil}
+                Button("重置全部"){draft=CommandLayout();gestures=SketchGestures();useText=true;source=nil;destination=nil}
                 Spacer()
                 Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction)
                 Button("确定"){
+                    if gestures != SketchGestures.current{gestures.save()}
                     settings=draft.encoded;compact = !useText
                     let visible=draft.available(sketch:s.sketching)
                     if !visible.contains(s.tab){s.tab=visible.first ?? 0}

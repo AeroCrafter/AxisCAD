@@ -169,7 +169,7 @@ extension Studio {
         manager=0
         treeVisible=true
         selectedFeature=nil
-        show("编辑草图 · 按 S 选择工具")
+        show("编辑草图 · S 快捷栏 · ⇧S 手势轮盘 · 右键拖动选择工具")
         if let pendingTool {chooseTool(pendingTool)}
         pendingTool=nil
     }
@@ -369,6 +369,7 @@ extension Studio {
     }
     func escapeCommand() {
         if let native{native.resetPicking();return}
+        if modifyingDimension != nil{modifyingDimension=nil;clearDimensionPicks();show("已取消尺寸修改。");return}
         if peekPlanes{peekPlanes=false;return}
         if transformEdit != nil{endTransform(cancel:true);return}
         if startingAssembly{manager=0;return}
@@ -383,6 +384,12 @@ extension Studio {
         if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
+        if smartDimension && !dimensionPicks.isEmpty{
+            dimensionPicks.removeLast()
+            if dimensionPicks.isEmpty{dimensionCursor.move(nil)}
+            show(dimensionPicks.isEmpty ? "选择要标注的对象。":"已取消上一个选择。")
+            return
+        }
         if editingEntity {endEntity();return}
         if sketching {
             clearSketchSelection()

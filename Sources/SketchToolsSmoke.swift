@@ -9,6 +9,24 @@ private func checkSketchMath()throws{
     let a=segment(-6,-5,-6,5),b=segment(7,-6,7,6),bar=segment(-15,0,15,0)
     var base=SketchNetwork()
     [a,b,bar].forEach{base.append($0)}
+    var sample=Feature("sketch")
+    sample.adopt(base)
+    let pointPair=[DimensionPick.vertex(base.edges[0].a),.vertex(base.edges[1].b)]
+    let horizontal=SmartDimension.make(sample,pointPair,UV(0,10))!
+    let vertical=SmartDimension.make(sample,pointPair,UV(12,0))!
+    let aligned=SmartDimension.make(sample,pointPair,UV(10,9))!
+    precondition(horizontal.kind == .dx && vertical.kind == .dy && aligned.kind == .distance)
+    near(horizontal.value,13);near(vertical.value,11);near(aligned.value,hypot(13,11))
+    let angle=SmartDimension.make(sample,[.edge(0),.edge(2)],.zero)!
+    let separation=SmartDimension.make(sample,[.edge(0),.edge(1)],.zero)!
+    near(abs(angle.value),90);near(abs(separation.value),13)
+    var angular=base
+    try angular.constrain(.angle,angle.picks,goal:-65)
+    let constraint=angular.links.last!.id
+    try angular.constrain(.angle,angle.picks,goal:-60)
+    precondition(angular.links.count==1 && angular.links.last?.id==constraint)
+    near(try angular.link(.angle,angle.picks).value,-60)
+    print("PASS point dimensions, parallel distance, angle edit and persistent link identity")
     var inner=base,outer=base,mid=base
     try inner.trim(2,at:.zero,choice:TrimChoice(mode:.inside,limits:[0,1]))
     try outer.trim(2,at:.zero,choice:TrimChoice(mode:.outside,limits:[0,1]))
@@ -277,7 +295,7 @@ func sketchToolsSmoke(_ s:Studio,_ dir:URL,input:@escaping(NSView)->SketchPointe
                 precondition(s.draft!.net!.curve(s.draft!.net!.edges[0]).length==30)
                 s.apply()
                 print("PASS window inside, outside, corner, construction and power extend")
-                s.trigger("smart");click(-5,0)
+                s.trigger("smart");click(-5,0);click(-5,12)
             case 18:
                 guard let editor=w.firstResponder as? NSTextView else{preconditionFailure("No dimension editor")}
                 editor.selectAll(nil)

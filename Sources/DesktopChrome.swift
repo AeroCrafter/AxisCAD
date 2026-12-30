@@ -163,6 +163,8 @@ struct DesktopMenu:View{
                     }else if s.drawingFile==nil{
                         ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}}
                         Divider()
+                        Button("快捷栏    S"){s.pointerBar(views:false)}
+                        if s.sketching{Button("草图手势轮盘    ⇧S"){s.pointerBar(views:false,radial:true)}}
                         Button("快捷键"){s.taskPane="快捷键"}
                         Button("自定义…"){s.panel="customize"}
                     }

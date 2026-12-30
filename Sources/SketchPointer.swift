@@ -6,6 +6,7 @@ import SwiftUI
 final class SketchPointerView:NSView {
     var point:((CGPoint,CGPoint,Bool)->Void)?
     var hover:((CGPoint)->Void)?
+    var editDimension:((CGPoint)->Bool)?
     weak var studio:Studio?
     private var middleDown=false
     private var controlClick=false
@@ -73,9 +74,9 @@ final class SketchPointerView:NSView {
         window?.makeFirstResponder(self)
         guard !middleDown,let studio,!studio.busy,let camera else{return}
         if studio.transformEdit != nil{return}
-        if e.clickCount==2 && studio.instant2D && studio.selectingInSketch,
-           let p=pointOnSheet(e),studio.onSketchGeometry(p),!studio.editingSketchOperation{
-            studio.smartDimension=true;point?(p,p,true);start=nil;anchor=nil;return
+        if e.clickCount==2,!studio.editingSketchOperation || studio.smartDimension,
+           let p=pointOnSheet(e),editDimension?(p)==true{
+            start=nil;anchor=nil;return
         }
         if e.clickCount==2 && studio.drawingCurve{
             studio.endChain();return
@@ -147,7 +148,8 @@ final class SketchPointerView:NSView {
     override func mouseMoved(with e:NSEvent){
         guard start==nil,!middleDown,let studio,let p=pointOnSheet(e) else{return}
         modifiers(e)
-        if studio.drawingCurve{hover?(p)}
+        if studio.smartDimension && !studio.dimensionPicks.isEmpty{studio.dimensionCursor.move(UV(p))}
+        else if studio.drawingCurve{hover?(p)}
         else if studio.slotSizing || studio.sketchAnchor != nil{
             preview(p){[weak self] p in self?.hover?(p)}
         }
@@ -181,9 +183,10 @@ struct SketchPointer:NSViewRepresentable{
     @ObservedObject var s:Studio
     let point:(CGPoint,CGPoint,Bool)->Void
     let hover:(CGPoint)->Void
+    let editDimension:(CGPoint)->Bool
     func makeNSView(context:Context)->SketchPointerView{SketchPointerView(frame:.zero)}
     func updateNSView(_ view:SketchPointerView,context:Context){
-        view.point=point;view.hover=hover;view.studio=s
+        view.point=point;view.hover=hover;view.editDimension=editDimension;view.studio=s
         view.arrowCursor=s.selectingInSketch
     }
 }

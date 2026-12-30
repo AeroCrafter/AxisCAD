@@ -143,6 +143,7 @@ extension SketchView {
         if !s.trimming{
             var occupied=[CGRect]()
             for link in g.links where link.kind.dimensional || s.pickingLinks {
+                if link.labelAt != nil && link.kind.dimensional && !s.pickingLinks{continue}
                 guard let first=link.picks.first else{continue}
                 let loc:UV
                 switch first{

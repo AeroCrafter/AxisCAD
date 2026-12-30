@@ -12,9 +12,14 @@ extension Studio {
         show("已结束链，单击新起点继续绘制。")
     }
     func sketchGesture(_ id:String){
-        if !selectingInSketch{escapeCommand()}
-        guard sketching,selectingInSketch else{return}
-        clearSketchSelection()
+        guard sketching,!busy else{return}
+        if id=="normal" || id=="fit"{goView(id=="normal" ? 8:5);return}
+        if id=="sketch"{trigger(id);return}
+        if transformEdit != nil || adjustment.active || trimming || pickingLinks{
+            show("请先结束当前草图操作。");return
+        }
+        if editingEntity{endEntity()}
+        if !["construction","addRelation"].contains(id){clearSketchSelection()}
         trigger(id)
     }
     func sketchContextMenu()->NSMenu{

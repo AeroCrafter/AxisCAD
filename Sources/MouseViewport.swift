@@ -99,7 +99,7 @@ class MouseViewport:SCNView {
         super.viewDidMoveToWindow()
         if window==nil{
             scrollEnd?.invalidate();scrollEnd=nil
-            middle=nil;rotatingAbout=nil;right=nil;pivot=nil
+            middle=nil;rotatingAbout=nil;right=nil;pivot=nil;hideWheel()
             setNavigating(false)
         }
     }
@@ -244,18 +244,20 @@ class MouseViewport:SCNView {
         guard middle==nil else{return}
         window?.makeFirstResponder(self)
         clearHover();right=local(e);gesturing=false;fired=false
+        if sketchGestures{guides.sketchLayout = .current}
     }
     override func rightMouseDragged(with e:NSEvent){
         guard let origin=right,!fired else{return}
+        if sketchGestures && !guides.sketchLayout.enabled{return}
         let p=local(e),dx=p.x-origin.x,dy=p.y-origin.y,distance=hypot(dx,dy)
         guard gesturing || distance>6 else{return}
         gesturing=true
-        let direction=abs(dx)>abs(dy) ? (dx>0 ? 0:2):(dy>0 ? 1:3)
+        let direction=sketchGestures ? guides.sketchLayout.index(dx,dy):(abs(dx)>abs(dy) ? (dx>0 ? 0:2):(dy>0 ? 1:3))
         guides.wheel=origin
         guides.active=distance<14 ? nil:direction
         guides.needsDisplay=true
         // Passing through the icon fires exactly once, even on a fast flick.
-        if distance>=46{
+        if distance >= (sketchGestures ? guides.sketchLayout.radius-5:46){
             fired=true;hideWheel()
             invokeGesture(direction)
         }

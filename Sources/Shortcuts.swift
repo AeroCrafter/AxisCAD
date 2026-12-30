@@ -23,11 +23,25 @@ extension Studio {
     var planeNormal:SIMD3<Double>? {
         if sketching,let draft{return SketchPlane(draft).normal}
         if let selectedPlane{return selectedPlane.normal}
-        if let selectedSketch{return SketchPlane(selectedSketch).normal}
+        if let f=activeFeature,f.isProfile,!f.skip{return SketchPlane(f).normal}
         let basis=(info["basis"] as? [Double]) ?? draft?.basis ?? []
         guard basis.count==9 else{return nil}
         let n=simd_cross(SIMD3(basis[3],basis[4],basis[5]),SIMD3(basis[6],basis[7],basis[8]))
         return simd_length(n)>0.0001 ? simd_normalize(n):nil
+    }
+    var normalUp:SIMD3<Double>?{
+        if sketching,let draft{return SketchPlane(draft).v}
+        if let selectedPlane{return SketchPlane(selectedPlane).v}
+        if let f=activeFeature,f.isProfile,!f.skip{return SketchPlane(f).v}
+        guard let n=planeNormal else{return nil}
+        if let hit=second,hit.face>=0,hit.edge==0,hit.vertex==0,
+           let b=kernel.request(["action":"info","id":hit.id,"face":hit.face,"point":hit.point])["basis"] as? [Double],b.count==9{
+            let up=simd_cross(SIMD3(b[3],b[4],b[5]),SIMD3(b[6],b[7],b[8]))
+            let v=up-n*simd_dot(up,n)
+            if simd_length(v)>1e-6{return simd_normalize(v)}
+        }
+        if let b=info["basis"] as? [Double],b.count==9{return SIMD3(b[6],b[7],b[8])}
+        return nil
     }
     func goView(_ id:Int) {
         if let native {
@@ -36,6 +50,7 @@ extension Studio {
             return
         }
         orbit?.selector?.finish(nil)
+        if !sketching && !choosingPlane{orbit?.restoreAfterSketch=false}
         if id==8 && planeNormal==nil {orbit?.alignNormal(nil);return}
         animateViewRequest=true;orient(id)
     }
@@ -75,6 +90,7 @@ extension Studio {
             }
             m.add("打开…    ⌘O"){[self] in open()}
         case "context":
+            if !hasCommand,let selectedPlane{return planeMenu(selectedPlane)}
             if let d=draft {
                 let exit=sketching && !editingSketchOperation
                 m.add(exit ? "退出草图":"✓  确认 · "+(editingEntity ? entityTitle:d.name)){[self] in confirmOperation()}
@@ -160,6 +176,20 @@ extension Studio {
         }
         if flags.isEmpty && (key=="s" || code==1) && !atStart{
             if !e.isARepeat{pointerBar(views:false)}
+            return true
+        }
+        if sketching,flags == .shift,code==1{
+            if !e.isARepeat{pointerBar(views:false,radial:true)}
+            return true
+        }
+        if sketching,flags == .option,let slot=SketchGestures.keys.firstIndex(of:code){
+            let ids=SketchGestures.current.items
+            guard ids.indices.contains(slot) else{return false}
+            if !e.isARepeat{sketchGesture(ids[slot])}
+            return true
+        }
+        if modeling,flags == .shift,code==109{
+            if !e.isARepeat{popup("context")}
             return true
         }
         if modeling && flags.isEmpty && rollKey(code){return true}
@@ -256,7 +286,7 @@ extension Studio {
             case "a":if !toggleTangent(){drawProfile(5)}
             case "b":drawProfile(4)
             case "e","x","v":
-                if !sketching && !hasCommand && selectedSketch==nil && selectedPlane==nil && !parts.isEmpty{
+                if !sketching && !hasCommand && selectedSketch==nil && selectedPlane==nil && activeFeature?.kind != "reference" && !parts.isEmpty{
                     toggleFilter(key=="e" ? .edge:key=="x" ? .face:.vertex)
                 }else{trigger(key=="e" ? "pad":key=="x" ? "cut":"revolve")}
             case "g","h","m","j","p","o":
@@ -295,14 +325,14 @@ private struct ShortcutPanel:View {
     }
 }
 extension Studio {
-    func pointerBar(views:Bool) {
+    func pointerBar(views:Bool,radial:Bool=false) {
         guard let window=ownerWindow ?? NSApp.mainWindow,let view=window.contentView else{return}
         if let commandStrip{commandStrip.close();return}
         if !views{
             shortcutPopover?.close()
             let cursor=view.convert(window.mouseLocationOutsideOfEventStream,from:nil)
             let anchor=view.bounds.contains(cursor) ? cursor:CGPoint(x:view.bounds.midX,y:view.bounds.midY)
-            commandStrip=CADShortcutBar(self,at:view.convert(anchor,to:nil))
+            commandStrip=CADShortcutBar(self,at:view.convert(anchor,to:nil),radial:radial && sketching)
             return
         }
         if shortcutPopover?.isShown==true {shortcutPopover?.close();return}

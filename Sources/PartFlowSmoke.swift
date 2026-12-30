@@ -34,7 +34,7 @@ private struct FlowMarker:NSViewRepresentable{
 
 func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
     let controls=AuditControls(s,dir)
-    var step=0,tries=0
+    var step=ProcessInfo.processInfo.environment["AXIS_GESTURE_TEST"]==nil ? 0:67,tries=0
     var width:CGFloat=0
     let file=dir.appendingPathComponent("Plate.axis")
     func run(){
@@ -57,7 +57,7 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
             func click(_ view:NSView,_ p:CGPoint,_ count:Int=1){
                 mouse(view,.leftMouseDown,p,count:count);mouse(view,.leftMouseUp,p,count:count)
             }
-            func press(_ name:String,_ window:NSWindow?=nil){
+            func press(_ name:String,_ window:NSWindow?=nil,twice:Bool=false){
                 let target=window ?? w
                 guard let host=target.contentView,let marker=FlowMarker.locate(name,in:host) else{
                     capture(dir,"missing-"+name);preconditionFailure("Missing "+name)
@@ -65,6 +65,7 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
                 let p=CGPoint(x:marker.bounds.midX,y:marker.bounds.midY)
                 print("CLICK",name,marker.bounds,marker.convert(p,to:nil));fflush(stdout)
                 click(marker,p)
+                if twice{click(marker,p,2)}
             }
             func key(_ c:String,_ code:UInt16,_ flags:NSEvent.ModifierFlags=[]){
                 let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,context:nil,characters:c,charactersIgnoringModifiers:c,isARepeat:false,keyCode:code)!
@@ -121,7 +122,10 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
                 precondition(s.draft?.p["w"]==80 && s.draft?.p["h"]==40)
                 print("PASS coalesced rectangle preview and exact final click")
                 press("tool.smart")
-            case 9:precondition(s.smartDimension);point(0,20)
+            case 9:
+                precondition(s.smartDimension);point(0,20)
+                precondition(s.dimensionPicks.count==1 && !(w.firstResponder is NSTextView))
+                point(0,31)
             case 10:try! controls.enter("90")
             case 11:
                 precondition(s.draft?.p["w"]==90)
@@ -319,6 +323,106 @@ func partFlowSmoke(_ s:Studio,_ dir:URL,capture:@escaping(URL,String)->Void){
                 capture(dir,"15-shortcuts")
                 precondition(s.draft?.p["d"]==10)
                 print("PASS narrow window, IME key, infinite construction, automatic tangent toggle, rebuild in sketch, F9/F10 and common origin pose")
+            case 67:
+                s.cancel()
+                s.rebuild(Project(),mode:3,fit:true)
+            case 68:
+                press("plane.0",twice:true)
+            case 69:
+                precondition(s.sketching && s.sketchDatum == .top && s.sketchBlank)
+                key("S",1,.shift)
+            case 70:
+                let bar=s.commandStrip!
+                precondition(bar.visibleIDs==["circle","smart","line","rect"] && bar.window===w)
+                capture(dir,"16-gesture")
+                let target=CGPoint(x:bar.bounds.midX,y:bar.bounds.midY-51)
+                precondition(root.hitTest(bar.convert(target,to:root.superview))===bar)
+                click(bar,target)
+            case 71:
+                precondition(s.sketchTool=="rect" && s.commandStrip==nil)
+                point(-30,-15);point(30,15)
+                key("2",19,.option)
+            case 72:
+                precondition(s.smartDimension && !s.sketchBlank)
+                point(0,15)
+                precondition(s.dimensionPicks == [.rectEdge(2)])
+                mouse(findSketchInput(root)!,.mouseMoved,s.sketchCamera.projection.screen(CGPoint(x:3,y:28)))
+            case 73:
+                capture(dir,"17-preview")
+                key("",53)
+                precondition(s.dimensionPicks.isEmpty && s.smartDimension && s.draft?.p["w"]==60)
+                point(-30,15);point(30,15);point(3,28)
+            case 74:
+                capture(dir,"18-modify")
+                try! controls.enter("72,5")
+            case 75:
+                precondition(s.draft?.p["w"]==72.5 && s.draft?.placedDimensions.count==1)
+                point(0,15);point(0,-15);point(50,0)
+            case 76:try! controls.enter("36")
+            case 77:
+                precondition(s.draft?.p["w"]==72.5 && s.draft?.p["h"]==36)
+                key("",53)
+                let v=findSketchInput(root)!
+                let p=s.sketchCamera.projection.screen(CGPoint(x:3,y:28))
+                click(v,p);click(v,p,2)
+            case 78:try! controls.enter("80")
+            case 79:
+                precondition(s.draft?.p["w"]==80 && s.draft?.placedDimensions.count==2)
+                key("z",6,.command);precondition(s.draft?.p["w"]==72.5)
+                key("y",16,.command);precondition(s.draft?.p["w"]==80)
+                capture(dir,"19-placed")
+                s.trigger("pad")
+            case 80:
+                precondition(s.draft?.kind=="pad");s.apply()
+            case 81:
+                mass(28800)
+                let path=dir.appendingPathComponent("Placement.axis")
+                try! s.saveProject(path,project:s.doc)
+                s.rebuild(try! Project.readProject(path),mode:3,fit:true)
+            case 82:
+                mass(28800)
+                precondition(s.doc.features[0].placedDimensions.count==2)
+                s.selectFeature(s.doc.features[1]);key("8",28,.control)
+            case 83:
+                precondition(stage!.projection.normal.z>0.999)
+                s.clearSelection();s.setPlane(.right,true);key("7",26,.control)
+            case 84:
+                let v=stage!,r=v.referencePlanes.first{$0.id == .right}!.label
+                let p=CGPoint(x:r.midX,y:r.midY)
+                click(v,p);click(v,p,2)
+            case 85:
+                precondition(s.sketching && s.sketchDatum == .right)
+                s.cancel();s.clearSelection()
+                var config=SketchGestures()
+                for n in SketchGestures.counts{
+                    config.count=n
+                    for i in 0..<n{
+                        let p=config.position(i,around:.zero)
+                        precondition(config.index(p.x,p.y)==i)
+                    }
+                }
+                config.normalOnly=true;config.count=8;config.save()
+                precondition(SketchGestures.current==config)
+                press("plane.1",twice:true)
+            case 86:
+                precondition(!s.hasCommand && s.selectedPlane == .front && stage!.projection.normal.y < -0.999)
+                capture(dir,"20-context")
+                press("context.sketch")
+            case 87:
+                precondition(s.sketching && s.sketchDatum == .front)
+                key("S",1,.shift)
+            case 88:
+                precondition(s.commandStrip?.visibleIDs.count==8)
+                capture(dir,"21-eight")
+                key("",53);precondition(s.sketching && s.commandStrip==nil)
+                s.cancel()
+                SketchGestures().save()
+                s.rebuild(Project(features:[Feature("pad","长槽",["profile":6,"span":24,"d":8,"rotation":37,"depth":10],"","slot")]),mode:3)
+            case 89:
+                let views=s.kernel.request(["action":"export","keys":["slot"],"format":"drawing"])["views"] as! Drawing
+                try! dxf(views[0]).write(to:dir.appendingPathComponent("slot.dxf"),atomically:true,encoding:.utf8)
+                try! printViews(views,"Slot",s.visibleSize,dir.appendingPathComponent("slot.pdf"))
+                print("PASS double-click planes, gestures, dimensions, undo, rebuild, saved placement and normal view")
                 print("PART FLOW PASS");fflush(stdout);exit(0)
             default:preconditionFailure()
             }

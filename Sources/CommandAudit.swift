@@ -84,7 +84,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         })
     }
     exercise("smart",empty,"在矩形边上输入宽度 64，回车、撤销、重做并拉伸 8 mm，体积 16384 mm³",prepare:rectangle,steps:[
-        {s.trigger("smart");click(0,16)},
+        {s.trigger("smart");click(0,16);click(0,26)},
         {try controls.enter("64")},
         {try require(s.draft?.p["w"]==64,"未写入宽度");s.historyStep(false)},
         {try require(s.draft?.p["w"]==50,"撤销尺寸失败");s.historyStep(true)},

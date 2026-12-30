@@ -27,6 +27,7 @@ struct SketchLink:Equatable,Codable,Identifiable {
     var picks:[SketchPick]
     var value=0.0
     var lock=[UV]()
+    var labelAt:UV?
     var title:String{kind.rawValue+"  "+picks.map(\.title).joined(separator:"、")}
     func mapped(nodes:(Int)->Int?,edges:(Int)->Int?)->Self?{
         var copy=self
@@ -196,10 +197,11 @@ extension SketchNetwork {
         return n+2*(nodes.count-ids.count)
     }
     @discardableResult mutating func constrain(_ kind:LinkKind,_ picks:[SketchPick],goal:Double?=nil)throws->Int {
-        let new=try link(kind,picks,goal:goal)
+        var new=try link(kind,picks,goal:goal)
         var copy=self
         if let i=links.firstIndex(where:{$0.kind==kind && Set($0.picks)==Set(picks)}){
             guard kind.dimensional,goal != nil else{throw StatusError("已存在相同关系。")}
+            new.id=links[i].id;new.labelAt=links[i].labelAt
             copy.links[i]=new
         }else{copy.links.append(new)}
         // A radius edit should not translate free circle centers. Retain the

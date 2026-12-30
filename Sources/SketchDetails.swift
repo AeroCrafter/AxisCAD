@@ -13,6 +13,7 @@ struct SketchDetail:Codable,Equatable {
     var pair:UUID?
     var distance=0.0
     var showDistance=false
+    var dimensionLabels:[String:UV]?
 }
 
 struct SketchCorner {

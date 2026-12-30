@@ -43,7 +43,7 @@ extension Studio {
         curves.clear();repeatSketchTool="";sketchTool="";sketchAnchor=nil;slotSizing=false
         rectangleSecond=nil;rectangleCursor=nil
         smartDimension=false;quick=false;manager=0
-        show("编辑草图 · 按 S 选择工具")
+        show("编辑草图 · S 快捷栏 · ⇧S 手势轮盘 · 右键拖动选择工具")
         orbit?.window?.makeFirstResponder(orbit)
     }
     func cancelOperation(){

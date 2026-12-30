@@ -2,6 +2,18 @@ import SwiftUI
 import SceneKit
 
 extension Studio {
+    // A plane chosen for an active command must be consumed only once. In
+    // particular, the second click must never toggle the new sketch off.
+    func activateDatum(_ plane:ReferencePlane) {
+        guard !busy,!hasCommand,!pickingMate,!pickingPair else{return}
+        choosePlane(plane)
+        if SketchGestures.current.normalOnly{goView(8)}else{trigger("sketch")}
+    }
+    func activateReference(_ f:Feature){
+        guard !busy,!hasCommand,!f.skip,doc.activeFeatures.contains(where:{$0.id==f.id}) else{return}
+        selectFeature(f)
+        if SketchGestures.current.normalOnly{goView(8)}else{trigger("sketch")}
+    }
     var sketchDatum:ReferencePlane?{
         guard sketching,let f=draft,f.basis.isEmpty,f.planeID==nil else{return nil}
         return ReferencePlane(rawValue:Int(f.p["axis"] ?? 0))
@@ -49,6 +61,7 @@ extension Studio {
         if !hasCommand{
             menu.add("草图绘制"){[weak self] in self?.choosePlane(plane);self?.trigger("sketch")}
             menu.add("正视于    ⌘8"){[weak self] in self?.choosePlane(plane);self?.goView(8)}
+            menu.add("等距基准面…"){[weak self] in self?.choosePlane(plane);self?.trigger("reference")}
         }
         menu.add(planeVisible(plane) ? "隐藏":"显示"){[weak self] in
             guard let self else{return}
@@ -74,5 +87,32 @@ struct PlaneCommands:View{
                 Toggle(plane.name,isOn:Binding(get:{s.referenceVisible(plane.id)},set:{s.setReference(plane.id,$0)}))
             }
         }
+    }
+}
+
+struct PlaneActionBar:View{
+    @ObservedObject var s:Studio
+    private func item(_ key:String,_ title:String,_ action:@escaping()->Void)->some View{
+        Button(action:action){
+            HStack(spacing:4){
+                if key=="normal"{DeskGlyph("normal","viewfinder",17)}
+                else{CommandIcon(id:key,size:17)}
+                Text(title)
+            }.padding(.horizontal,5).frame(height:25).contentShape(Rectangle())
+        }.buttonStyle(ToolButtonStyle()).help(title).flowTarget("context."+key)
+    }
+    var body:some View{
+        HStack(spacing:1){
+            if let f=s.activeFeature,f.kind=="reference",!f.skip{
+                item("reference","编辑基准面"){s.edit(f)}
+            }
+            item("sketch",s.selectedSketch==nil ? "草图绘制":"编辑草图"){s.trigger("sketch")}
+            item("normal","正视于"){s.goView(8)}
+            if s.selectedPlane != nil{item("reference","等距基准面"){s.trigger("reference")}}
+            if s.selectedSketch != nil{
+                item("pad","拉伸"){s.trigger("pad")}
+                if !s.parts.isEmpty{item("cut","切除"){s.trigger("cut")}}
+            }
+        }.font(.system(size:12)).padding(2).background(Color.white.opacity(0.96)).border(lineColor)
     }
 }

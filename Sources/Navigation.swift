@@ -10,7 +10,7 @@ final class ViewGuides:NSView {
     var showTriad=true
     var active:Int?
     let actions=[3,1,7,4]
-    let sketchActions=["circle","smart","line","rect"]
+    var sketchLayout=SketchGestures()
     override func hitTest(_ point:NSPoint)->NSView?{nil}
     func cameraMoved(){
         guard let view=viewport else{return}
@@ -75,7 +75,13 @@ final class ViewGuides:NSView {
             c.setStroke();box.stroke()
         }
         if let p=wheel{
-            let names=view.sketchGestures ? ["圆","尺寸","直线","矩形"] : ["右","上","左","下"]
+            if view.sketchGestures{
+                let r=sketchLayout.extent
+                let center=CGPoint(x:max(r,min(bounds.width-r,p.x)),y:max(r,min(bounds.height-r,p.y)))
+                sketchLayout.draw(at:center,active:active,keys:false)
+                return
+            }
+            let names=["右","上","左","下"]
             let ring=NSBezierPath(ovalIn:CGRect(x:p.x-47,y:p.y-47,width:94,height:94))
             NSColor.white.withAlphaComponent(0.74).setStroke();ring.lineWidth=35;ring.stroke()
             for i in names.indices{

@@ -68,7 +68,9 @@ struct Tree:View {
             row(f.name,f.kind,selected:s.selectedFeature==f.id || s.editing==f.id || (s.selectedFeature==nil && s.focus?.id==f.id),muted:f.skip,open:canFold ? isOpen:nil){
                 if !s.expandedProfiles.insert(f.id).inserted{s.expandedProfiles.remove(f.id)}
             }
-                .onTapGesture(count:2){s.edit(f)}.onTapGesture{s.selectFeature(f)}
+                .onTapGesture(count:2){
+                    if f.kind=="reference"{s.activateReference(f)}else{s.edit(f)}
+                }.onTapGesture{s.selectFeature(f)}
                 .help(f.name+"   "+f.summary)
                 .contextMenu{
                     Button(f.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(f)}.disabled(f.kind=="import")
@@ -86,7 +88,14 @@ struct Tree:View {
                         Button("扫描"){s.selectFeature(f);s.trigger("sweep")}
                     }
                     if f.kind=="reference"{
+                        if !f.skip && !s.hasCommand{
+                            Button("草图绘制"){s.selectFeature(f);s.trigger("sketch")}
+                            Button("正视于"){s.selectFeature(f);s.goView(8)}
+                        }
                         Button(s.referenceVisible(f.id) ? "隐藏":"显示"){s.setReference(f.id,!s.referenceVisible(f.id))}
+                    }
+                    if f.isProfile && !f.skip && !s.hasCommand{
+                        Button("正视于"){s.selectFeature(f);s.goView(8)}
                     }
                     Button("重新命名…"){renameID=f.id;name=f.name}
                     Divider()
@@ -222,6 +231,8 @@ struct Tree:View {
                                 Button{s.choosePlane(plane)}label:{
                                     row(plane.title,"plane",selected:(s.sketching ? s.sketchDatum:s.selectedPlane)==plane)
                                 }.buttonStyle(.plain).accessibilityLabel(plane.title)
+                                    .simultaneousGesture(TapGesture(count:2).onEnded{s.activateDatum(plane)})
+                                    .help(SketchGestures.current.normalOnly ? "双击正视于此基准面":"双击绘制草图，Ctrl+8 正视于此基准面")
                                     .flowTarget("plane."+String(plane.rawValue))
                                     .onHover{inside in
                                         s.orbit?.planeHover=inside ? plane:nil;s.orbit?.guides.needsDisplay=true
@@ -230,6 +241,7 @@ struct Tree:View {
                                         if !s.hasCommand{
                                             Button("草图绘制"){s.choosePlane(plane);s.trigger("sketch")}
                                             Button("正视于"){s.choosePlane(plane);s.goView(8)}
+                                            Button("等距基准面…"){s.choosePlane(plane);s.trigger("reference")}
                                         }else if s.sketchDatum==plane{Button("正视于草图"){s.goView(8)}}
                                         Button(s.planeVisible(plane) ? "隐藏":"显示"){s.setPlane(plane,!s.planeVisible(plane))}
                                     }
@@ -445,6 +457,10 @@ struct CADCanvas:View{
             if s.sketching && s.draft != nil {SketchView(s:s)}
             if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
             if s.choosingPlane{SketchPlaneTree(s:s).frame(maxWidth:.infinity,alignment:.leading)}
+            if !s.hasCommand,!s.busy,s.selectedPlane != nil || (s.activeFeature?.kind=="reference" && s.activeFeature?.skip==false) || s.selectedSketch != nil {
+                PlaneActionBar(s:s).frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
+            }
             if let hit=s.focus,let part=s.selection,!s.hasCommand,!s.busy,s.second==nil,s.boxIDs.isEmpty{
                 SelectionPath(s:s,part:part,pick:hit).frame(maxWidth:340,alignment:.leading)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
@@ -637,7 +653,8 @@ struct LayoutBody:View{
 }
 private struct ShortcutGuide:View{
     let rows=[("旋转","中键"),("平移","⌘ 或 ⌃ + 中键"),("缩放","⇧ + 中键"),("滚转","⌥ + 中键"),("框选","左键拖动"),("手势","右键拖动"),
-              ("快捷栏 / 视图","S / 空格"),("尺寸 / 测量","⇧D / M"),("矩形 / 圆","S → 矩形 / C"),("临时显示基准面","Q"),("绘制正方形","按住 ⇧"),
+              ("快捷栏 / 视图","S / 空格"),("草图轮盘","⇧S"),("轮盘工具","⌥ + 数字"),("右键菜单","⇧F10"),
+              ("尺寸 / 测量","⇧D / M"),("矩形 / 圆","S → 矩形 / C"),("临时显示基准面","Q"),("绘制正方形","按住 ⇧"),
               ("直线 / 样条","L / B"),("拉伸 / 切除","E / X"),("适合窗口","F"),
               ("等轴测 / 正视于","⌘7 / ⌘8"),("重建","⌘B / ⇧⌘B"),("切换文档","⇧⌘[ / ⇧⌘]"),("撤销 / 重做","⌘Z / ⇧⌘Z")]
     var body:some View{
