@@ -53,6 +53,49 @@ class Geometry(unittest.TestCase):
         self.assertEqual(nd.tree_files(xml), {"2": "p.sldprt", "3": "other.sldasm"})
 
 
+@unittest.skipUnless(os.environ.get("AXIS_WINDOWS_WASHER"), "Supply the washer resaved in SOLIDWORKS 2024")
+class ResavedRing(unittest.TestCase):
+    def test_original_sketch_and_boss_round_trip(self):
+        from NativeDimensions import discover
+        from NativeFeatureReader import records
+
+        source = Path(os.environ["AXIS_WINDOWS_WASHER"]).resolve()
+        original = source.read_bytes()
+        initial = nd.profile(original)
+        self.assertTrue(initial.sw24)
+        with tempfile.TemporaryDirectory() as root:
+            part = source
+            for i, (diameter, bore, height) in enumerate([(18, 9, 4), (18, 6, 18), (20, 6, 5), (16, 8, 3)]):
+                target = Path(root) / f"Round-{i}.SLDPRT"
+                before = part.read_bytes()
+                sha = nd.digest(before)
+                values = dict(diameter=diameter, bore=bore, height=height)
+                job = dict(part=str(part), sourceSHA=sha, partSHA=sha, fields=values)
+                with self.assertRaises(ValueError):
+                    nd.save(part, target, dict(job, fields=dict(bore=1000)))
+                self.assertFalse(target.exists())
+                nd.save(part, target, job)
+                after = target.read_bytes()
+                self.assertEqual(part.read_bytes(), before)
+                history = records([target])[str(target)]
+                fields = discover(after, history)["fields"]
+                self.assertEqual({f["key"]: f["mm"] for f in fields}, values)
+                self.assertEqual([f["feature"] for f in fields], ["71", "71", "81"])
+                self.assertAlmostEqual(nd.profile(after).summary(after)["volume"],
+                                       math.pi / 4 * (diameter ** 2 - bore ** 2) * height)
+                part = target
+            self.assertEqual(nd.profile(after), initial)
+            self.assertEqual(source.read_bytes(), original)
+            a = nd.read_document_bytes(original).streams()
+            b = nd.read_document_bytes(after).streams()
+            # Unknown streams, including material, remain byte-identical.
+            for key in a:
+                if key not in {nd.BODY, nd.DISPLAY, nd.FEATURES, nd.LW, nd.CONFIG,
+                               "Header2", nd.CONFIG + "-ModelHeader"}:
+                    self.assertEqual(a[key], b[key], key)
+            self.assertEqual(nd.read_partition(a[nd.BODY])[0], nd.read_partition(b[nd.BODY])[0])
+
+
 @unittest.skipUnless(os.environ.get("AXIS_DEPTH_PART"), "Supply a local blind round extrusion")
 class OriginalDocuments(unittest.TestCase):
     def setUp(self):

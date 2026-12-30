@@ -556,6 +556,11 @@ private struct SWInspector: View {
           Button("恢复 AxisCAD 设计历史…") {
             model.owner?.book?.restoreDesign(model)
           }.disabled(model.busy)
+          if model.canRebuildExtrusion {
+            Button("重建为可编辑拉伸副本") { model.rebuildExtrusion() }
+              .disabled(model.owner?.unsaved != false)
+              .help("核对原草图和整个实体后在新标签重建。保留几何尺寸，材料、属性和原约束不随副本复制。")
+          }
           Divider()
           if let part = selectedPart(display) {
             Button("经 STEP 转为独立实体副本…"){model.editSolid(part)}

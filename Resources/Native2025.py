@@ -1,4 +1,4 @@
-"""Local SOLIDWORKS writer for 2024 rectangular extrusions and 2025 SP5 parts and assemblies.
+"""Local SOLIDWORKS writer for 2024 basic extrusions and 2025 SP5 parts and assemblies.
 
 No vendor documents are bundled. Each layout is tied to the fingerprint of
 a document in the user's own tutorial set. Unknown layouts are never patched.
@@ -32,6 +32,11 @@ from swformat.io.reader import read_document_bytes
 from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
 BOX_2024 = ("testpart100-2024.sldprt", "e056b605193cc95559ec2167c3a59cce1a82bab77881dca61d1ae1aee3fa84a7")
+SAMPLES_2024 = {
+    "box": BOX_2024,
+    "cylinder": ("part1-2024.sldprt", "998d3cd83f5af422b0ccb00e16c5d5fe4cd2d7c8aefa11f7516e4a7e81f46929"),
+    "tube": ("shaft washer-2024.sldprt", "80f67b916c03a4ec230672a219b956a96e1022b21a9904b3a5ae92dfe87fa0d2"),
+}
 SAMPLES = {
     "distance": ("frequency_16.sldasm", "6864f0f4047fee3554b0dabadc5d178d7a3a5b77fac20a09e2adf325d2bfe12d"),
     "drill": ("simplehole.sldprt", "7fb72891478d0289cd3e05d10b36c2553d8d275a3e9d53fe5c17e23683a2eb4e"),
@@ -72,23 +77,44 @@ def checked_sample(file, digest, release):
     return data
 
 
-def install_box_2024(folder, source):
-    # This optional sample coexists with SP5. Never replace a different sample.
-    name, digest = BOX_2024
-    data = checked_sample(source, digest, "2024")
+def install_2024(folder, source, kind=None):
+    # A user can supply individual documents or the tutorial directory.
+    # Check the entire selection before writing, never replace another release.
+    paths = {"box": "api", "cylinder": "api/AdvancedMates", "tube": "assemblyvisualize"}
+    if kind:
+        selected = {kind: source}
+    elif source.is_dir():
+        selected = {}
+        for key, parent in paths.items():
+            name = SAMPLES[key][0]
+            path = source / name if (source / name).exists() else source / parent / name
+            if path.is_file():
+                selected[key] = path
+    else:
+        selected = {k: source for k in paths if source.name.casefold() == SAMPLES[k][0]}
+    require(selected, "请选择 2024 教程文件夹或对应的矩形、圆柱、圆管样件。")
+    pending = {}
+    for key, path in selected.items():
+        name, digest = SAMPLES_2024[key]
+        data = checked_sample(path, digest, "2024")
+        dest = folder / name
+        if dest.exists() or dest.is_symlink():
+            checked_sample(dest, digest, "2024")
+        else:
+            pending[dest] = data
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    dest = folder / name
-    if dest.exists():
-        checked_sample(dest, digest, "2024")
-        return
-    with dest.open("xb") as output:
-        output.write(data)
+    for dest, data in pending.items():
+        with dest.open("xb") as output:
+            output.write(data)
 
 
-def sample(folder, kind):
-    compat = kind == "box2024"
-    name, digest = BOX_2024 if compat else SAMPLES[kind]
-    doc = read_document_bytes(checked_sample(folder / name, digest, "2024" if compat else "2025 SP5"))
+def install_box_2024(folder, source):
+    install_2024(folder, source, "box")
+
+
+def sample(folder, kind, version=2025):
+    name, digest = (SAMPLES_2024 if version == 2024 else SAMPLES)[kind]
+    doc = read_document_bytes(checked_sample(folder / name, digest, "2024" if version == 2024 else "2025 SP5"))
     return doc, {k: bytearray(v) for k, v in doc.streams().items()}
 
 
@@ -266,26 +292,53 @@ def box_features(features, box, offsets=BOX_OFFSETS[2025]):
     put(features, 10689 + offsets.dimension, offset)
 
 
-def round_body(xt, features, box):
+# Verified layouts of the circular extrusion templates. The upper plane of
+# a cylinder is separate from the two cylinder records in the partition.
+class RoundLayout(NamedTuple):
+    height: tuple
+    outer: tuple
+    inner: tuple
+    sketch: tuple
+    boss: int
+    dim: int
+
+
+ROUND_LAYOUTS = {
+    (2024, "cylinder"): RoundLayout((1675, 2017, 3148), (1707, 1831, 2073), (), (6708,), 10169, 10240),
+    (2025, "cylinder"): RoundLayout((1763, 2105, 3081), (1795, 1919, 2161), (), (6709,), 10193, 10265),
+    (2024, "tube"): RoundLayout(
+        (1743, 2085, 2315, 2647, 2762), (1775, 1899, 2141), (2240, 2371, 2794), (6647, 7263), 13236, 13307
+    ),
+    (2025, "tube"): RoundLayout(
+        (1899, 2241, 2471, 2803, 2918), (1931, 2055, 2297), (2396, 2527, 2950), (6648, 7264), 13242, 13314
+    ),
+}
+
+
+def round_geometry(xt, f, layout, box, inner):
     r, h = box[3], box[5]
-    for offset in [1763, 2105, 3081]:
-        put(xt, offset, h, endian=">")
-    for offset in [1795, 1919, 2161]:
-        put(xt, offset, r, endian=">")
-    # The circle is defined by its centre and a sketch point on its rim.
-    a, b = doubles(features, 6709, 2)
-    factor = r / math.hypot(a, b)
-    put(features, 6709, factor * a, factor * b)
-    for pos in [9010, 9224]:
-        put(features, pos, h / 2, box[9] * 2)
-    for pos in [10193, 10265, 10753, 10777]:
-        put(features, pos, h)
-    for pos in [10225, 10249]:
-        put(features, pos, r)
-    put(features, 10422, -r)
-    put(features, 10511, r / 5)
-    for pos in [10591, 10615]:
-        put(features, pos, -h)
+    for offsets, value in [(layout.height, h), (layout.outer, r), (layout.inner, inner)]:
+        for pos in offsets:
+            put(xt, pos, value, endian=">")
+    for pos, radius in zip(layout.sketch, (r, inner)):
+        # The original circle is defined by its centre and a rim point.
+        x, y = doubles(f, pos, 2)
+        factor = radius / math.hypot(x, y)
+        put(f, pos, x * factor, y * factor)
+    put(f, layout.boss, h)
+    at = layout.dim
+    put(f, at, h)
+    for pos in (at - 40, at - 16):
+        put(f, pos, r)
+    if not inner:
+        for pos in (layout.boss - 1183, layout.boss - 969):
+            put(f, pos, h / 2, box[9] * 2)
+        for pos in (at + 488, at + 512):
+            put(f, pos, h)
+        put(f, at + 157, -r)
+        put(f, at + 246, r / 5)
+        for pos in (at + 326, at + 350):
+            put(f, pos, -h)
 
 
 def display_faces(d, kind, old, box, inner):
@@ -343,30 +396,20 @@ def display_faces(d, kind, old, box, inner):
         d[a:b] = pattern.sub(lambda m: subs[m.group()], d[a:b])
 
 
-def tube_body(xt, f, box, inner, rest):
+def tube_dimensions(f, box, inner, rest, version):
     r, h = box[3], box[5]
-    for pos in (1899, 2241, 2471, 2803, 2918):
-        put(xt, pos, h, endian=">")
-    for pos in (1931, 2055, 2297):
-        put(xt, pos, r, endian=">")
-    for pos in (2396, 2527, 2950):
-        put(xt, pos, inner, endian=">")
-    for pos, radius in [(6648, r), (7264, inner)]:
-        x, y = doubles(f, pos, 2)
-        k = radius / math.hypot(x, y)
-        put(f, pos, x * k, y * k)
-    for pos in [7861, 9186, 9420, 9444]:
+    layout = ROUND_LAYOUTS[version, "tube"]
+    # The diameter tags precede two different variable-length records.
+    for pos in (7859 if version == 2024 else 7861, layout.boss - 4056, layout.boss - 3822, layout.boss - 3798):
         put(f, pos, 2 * inner)
-    for pos in [8149, 10741, 10975, 10999]:
+    for pos in (8145 if version == 2024 else 8149, layout.boss - 2501, layout.boss - 2267, layout.boss - 2243):
         put(f, pos, 2 * r)
-    for pos in [13242, 13314, 13632, 13656, 13802, 13826]:
-        put(f, pos, h)
-    for pos in [13274, 13298]:
-        put(f, pos, r)
-    put(f, 12907, 1.2 * r)
-    put(f, 12923, h / 2)
-    put(f, 13479, -r)
-    put(f, 13560, r / 5)
+    for pos in (318, 342, 488, 512):
+        put(f, layout.dim + pos, h)
+    put(f, layout.boss - 335, 1.2 * r)
+    put(f, layout.boss - 319, h / 2)
+    put(f, layout.dim + 165, -r)
+    put(f, layout.dim + 246, r / 5)
     # This template also retains the previous partition for a rollback.
     length, tag, size, count = struct.unpack_from("<I16sII", rest, 4)
     delta = bytearray(zlib.decompress(rest[32 : 32 + count]))
@@ -409,13 +452,13 @@ def verify_part(contents, data, item, box, inner, version=2025):
     # records through the reader also used by the macOS document viewer.
     xt, _, _ = read_partition(contents[BODY])
     kind = item["kind"]
+    marker = 17000 if version == 2024 else 18000
+    require(f"_MO_VERSION_{marker}/History" in contents)
+    require(ET.fromstring(contents["swXmlContents/Features"]).get("swVersion") == str(marker))
+    features = contents[FEATURES]
     if kind == "box":
         offsets = BOX_OFFSETS[version]
-        marker = 17000 if version == 2024 else 18000
-        require(f"_MO_VERSION_{marker}/History" in contents)
-        require(ET.fromstring(contents["swXmlContents/Features"]).get("swVersion") == str(marker))
         vertices = {doubles(xt, p + offsets.partition, 3, ">") for p in VERTICES}
-        features = contents[FEATURES]
         corners = {doubles(features, p + offsets.sketch, 2) for p in (6294, 6472, 6634, 6796)}
         require(corners == set(itertools.product(*zip(box[3:5], box[6:8]))))
         # Renaming the part changes a variable-length path before the extrusion.
@@ -425,11 +468,18 @@ def verify_part(contents, data, item, box, inner, version=2025):
         xyz = list(zip(*vertices))
         volume = math.prod(max(row) - min(row) for row in xyz)
     else:
-        rpos, hpos = (1795, 1763) if kind == "cylinder" else (1931, 1899)
-        r = doubles(xt, rpos, 1, ">")[0]
-        h = doubles(xt, hpos, 1, ">")[0]
-        bore = doubles(xt, 2396, 1, ">")[0] if inner else 0.0
-        require((r, h, bore) == (box[3], box[5], inner))
+        layout = ROUND_LAYOUTS[version, kind]
+        r, h, bore = box[3], box[5], inner
+        for offsets, value in [(layout.height, h), (layout.outer, r), (layout.inner, bore)]:
+            require(all(doubles(xt, p, 1, ">")[0] == value for p in offsets))
+        for pos, radius in zip(layout.sketch, (r, bore)):
+            require(math.isclose(math.hypot(*doubles(features, pos, 2)), radius, rel_tol=1e-10))
+        # Dimension and its two extent records follow the variable-length title.
+        tail = 1095 if inner else 1121
+        require(all(doubles(features, len(features) - tail + n, 1)[0] == h for n in (0, 488, 512)))
+        if bore:
+            for pos, radius in zip((7859, 8145) if version == 2024 else (7861, 8149), (bore, r)):
+                require(doubles(features, pos, 1)[0] == 2 * radius)
         volume = math.pi * (r * r - bore * bore) * h
     require(
         math.isclose(volume * 1.0e9, item["volume"], rel_tol=2.0e-8, abs_tol=1.0e-10),
@@ -554,7 +604,7 @@ def part_name(s, filename):
 def check_target(version, assembly, item):
     require(type(version) is int and version in (2024, 2025), "不支持此 SOLIDWORKS 版本。")
     if version == 2024:
-        require(not assembly and item["kind"] == "box", "2024 格式目前只支持单个矩形拉伸零件。请另存为其他格式。")
+        require(not assembly and item["kind"] in SAMPLES_2024, "2024 格式支持单个矩形、圆柱或圆管拉伸。请另存为其他格式。")
 
 
 def part(folder, item, assembly, filename, version=2025):
@@ -566,16 +616,16 @@ def part(folder, item, assembly, filename, version=2025):
     if item["kind"] == "polyhedron":
         return SWBody2025.imported(sys.modules[__name__], folder, item, assembly, filename)
     kind = item["kind"]
-    doc, s = sample(folder, "box2024" if version == 2024 else kind)
+    doc, s = sample(folder, kind, version)
     box, placement, inner = local_bounds(item, assembly)
     old = model_bounds(s, box)
     xt, tag, rest = read_partition(s[BODY])
     if kind == "box":
         box_body(xt, s[FEATURES], old, box, BOX_OFFSETS[version])
-    elif kind == "cylinder":
-        round_body(xt, s[FEATURES], box)
     else:
-        rest = tube_body(xt, s[FEATURES], box, inner, rest)
+        round_geometry(xt, s[FEATURES], ROUND_LAYOUTS[version, kind], box, inner)
+        if kind == "tube":
+            rest = tube_dimensions(s[FEATURES], box, inner, rest, version)
     s[BODY] = partition(xt, tag, rest)
     ref_planes(s, kind, box)
     display_faces(s[DISPLAY], kind, old, box, inner)
@@ -948,6 +998,8 @@ if __name__ == "__main__":
         root = Path(sys.argv[1])
         if sys.argv[2] == "restore":
             restore(Path(sys.argv[3]), Path(sys.argv[4]))
+        elif sys.argv[2] == "install-2024":
+            install_2024(root, Path(sys.argv[3]))
         elif sys.argv[2] == "install-box-2024":
             install_box_2024(root, Path(sys.argv[3]))
         elif sys.argv[2] == "install":

@@ -5,11 +5,22 @@ enum MacSolidWorks {
         FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
             .appendingPathComponent("studio.aerocrafter.AxisCAD/Native2025/SP5",isDirectory:true)
     }
-    static var has2024Box: Bool {
-        FileManager.default.isReadableFile(atPath:samples.appendingPathComponent("testpart100-2024.sldprt").path)
+    // The writer validates the layout against the sample fingerprint on every save.
+    static let templates2024 = [
+        ("box", "testpart100-2024.sldprt", "矩形"),
+        ("cylinder", "part1-2024.sldprt", "圆柱"),
+        ("tube", "shaft washer-2024.sldprt", "圆管")
+    ]
+    static var profiles2024: [String] {
+        templates2024.compactMap { kind, file, _ in
+            FileManager.default.isReadableFile(atPath:samples.appendingPathComponent(file).path) ? kind : nil
+        }
+    }
+    static func profileLabel(_ profiles:[String]) -> String {
+        templates2024.filter { profiles.contains($0.0) }.map { $0.2 }.joined(separator:"、")
     }
     static func available(forAssembly assembly: Bool) -> Bool {
-        available || (!assembly && has2024Box)
+        available || (!assembly && !profiles2024.isEmpty)
     }
     static var available:Bool {
         let root=samples
@@ -21,9 +32,9 @@ enum MacSolidWorks {
     static func outputVersion(_ request:Dict, assembly:Bool, selected:Int?, previous:NativeSaveTarget?) -> Int {
         if let previous { return previous.version }
         if let selected { return selected }
-        guard !assembly, has2024Box else { return 2025 }
-        let parts = request["parts"] as? [Dict]
-        return parts?.count == 1 && parts?.first?["kind"] as? String == "box" ? 2024 : 2025
+        guard !assembly, let parts = request["parts"] as? [Dict], parts.count == 1,
+              let kind = parts[0]["kind"] as? String else { return 2025 }
+        return profiles2024.contains(kind) ? 2024 : 2025
     }
 
     static func versionMenu(previous:Int?) -> NSPopUpButton {
@@ -31,10 +42,10 @@ enum MacSolidWorks {
         version.setAccessibilityLabel("SOLIDWORKS 版本")
         let sp5 = available
         if sp5 {
-            version.addItem(withTitle:"自动（矩形拉伸用 2024，其余用 2025）")
+            version.addItem(withTitle:"自动（优先 2024，其余用 2025）")
             version.lastItem?.tag = 0
         }
-        version.addItem(withTitle:"2024 · 仅矩形拉伸")
+        version.addItem(withTitle:"2024 · " + profileLabel(profiles2024))
         version.lastItem?.tag = 2024
         if sp5 {
             version.addItem(withTitle:"2025")
@@ -120,7 +131,7 @@ extension Studio {
         strict.state = .on
         strict.toolTip="支持闭合直线轮廓拉伸、矩形板通孔及水平端面重合、平行和距离。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
         let options=NSStackView(views:[history,strict,facets])
-        let version = !assembly && MacSolidWorks.has2024Box ? MacSolidWorks.versionMenu(previous:nativeTarget?.version) : nil
+        let version = !assembly && !MacSolidWorks.profiles2024.isEmpty ? MacSolidWorks.versionMenu(previous:nativeTarget?.version) : nil
         if let version {
             let row = NSStackView(views:[NSTextField(labelWithString:"保存版本"),version])
             options.insertArrangedSubview(row, at:0)

@@ -426,11 +426,16 @@ def planes(f, lw, old, new):
     r, nr = old.radius, new.radius
     if near(r, nr):
         return
+    if old.sw24:
+        # Sketch envelope and the existing D1 callout's radial offset.
+        expect(f, [f.index(b"moProfileFeature_c") + 91], 2 * r, 2 * nr)
+        margin = doubles(f, len(f) - 853, 1)[0]
+        expect(f, [len(f) - 1505], r + margin, nr + margin)
     for i in (-1131, -1107, -934):
         sign = -1 if i == -934 else 1
-        expect(f, [len(f) + i], sign * r, sign * nr)
+        expect(f, [len(f) - old.tail + i], sign * r, sign * nr)
     for rel in (-1068, -682, -296):
-        at = len(lw) + rel
+        at = len(lw) - old.tail + rel
         box = list(doubles(lw, at, 10))
         for i in (3, 4, 6, 7):
             if not near(box[i], 0):
@@ -447,7 +452,7 @@ def planes(f, lw, old, new):
                     center = next(
                         (
                             k
-                            for k in (4148, 4150, 4154, 4156, 4170)
+                            for k in ((4164,) if old.sw24 else (4148, 4150, 4154, 4156, 4170))
                             if near(doubles(f, k, 1)[0], old.height / 2)
                         ),
                         None,
@@ -455,7 +460,7 @@ def planes(f, lw, old, new):
                     check(center is not None)
                     ix = [i for i in ix if i not in (center - 47, center - 39, center + 495, center + 503)]
                 else:
-                    ix = [i for i in ix if i - len(lw) not in (-462, -454, -92, -84)]
+                    ix = [i for i in ix if i - len(lw) + old.tail not in (-462, -454, -92, -84)]
             check(len(ix) == (6 if buf is f else 4), "基准面尺寸不唯一。")
             expect(buf, ix, v, sign * 1.1 * nr)
 

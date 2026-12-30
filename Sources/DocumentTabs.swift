@@ -231,15 +231,30 @@ struct DocumentTabs:View {
 }
 
 extension DocumentBook {
-    func openNativeProfile(_ source:NativeDocument, title:String, project:Project){
+    func openNativeProfile(_ source:NativeDocument, title:String, project:Project, extrusion:NativeSimpleExtrusion?=nil){
         guard current.native===source,canSwitch,!source.busy,let sketch=project.features.first else{return}
         let tab=fresh()
-        tab.name=title+" · 轮廓副本"
+        tab.name=title+(extrusion == nil ? " · 轮廓副本" : " · 拉伸副本")
         tab.rebuild(project,mode:3,fit:true,failure:{reason in
             self.close(tab)
             if let previous=source.owner{self.activate(previous)}
             source.problem=reason
         },success:{
+            if let extrusion {
+                let mass = tab.kernel.request(["action":"mass","keys":tab.parts.map(\.id)])
+                guard tab.parts.count == 1, let volume = mass["volume"] as? Double,
+                      abs(volume-extrusion.volume) <= max(1e-9,extrusion.volume*1e-8) else {
+                    self.close(tab)
+                    if let previous=source.owner { self.activate(previous) }
+                    source.problem="重建后的实体体积与原件不一致。"
+                    return
+                }
+                tab.dirty=true
+                tab.show(MacSolidWorks.profiles2024.contains(extrusion.kind)
+                         ? "草图和拉伸已核对 · 可另存为 SOLIDWORKS 2024 · 未复制原约束和属性"
+                         : "草图和拉伸已核对 · 未复制原约束和属性")
+                return
+            }
             tab.dirty=true
             if project.features.count==1{tab.editSketch(sketch)}
             tab.show("独立草图副本 · 源件及原装配未改动")

@@ -3,6 +3,7 @@
 import base64
 import itertools
 import json
+import math
 import os
 import struct
 import sys
@@ -46,7 +47,7 @@ class Isolated(unittest.TestCase):
         for version in [True, 2023, "2024", 2024.0, 2026, None]:
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "版本"):
                 sw.write(self.local, self.dest, "p.SLDPRT", dict(JOB, targetVersion=version))
-        for kind in ["tube", "cylinder", "polyhedron"]:
+        for kind in ["polyhedron", "profile", "plate"]:
             for strict in [False, True]:
                 with self.subTest(kind=kind, strict=strict), self.assertRaisesRegex(ValueError, "2024"):
                     sw.write(self.local, self.dest, "p.SLDPRT", dict(JOB, parts=[dict(BOX, kind=kind)], strict=strict))
@@ -111,6 +112,39 @@ class Isolated(unittest.TestCase):
                     {struct.unpack_from(">3d", xt, i) for i in (1816, 2024, 2064, 2104, 2172, 2240, 2461, 2501)},
                     set(itertools.product(*bounds)),
                 )
+
+    @unittest.skipUnless(all((SAMPLES / v[0]).is_file() for v in sw.SAMPLES_2024.values()), "2024 samples required")
+    def test_circular_profiles(self):
+        tutorial = self.root / "tutorial"
+        for key, parent in [("box", "api"), ("cylinder", "api/AdvancedMates"), ("tube", "assemblyvisualize")]:
+            base = tutorial / parent
+            base.mkdir(parents=True, exist_ok=True)
+            (base / sw.SAMPLES[key][0]).write_bytes((SAMPLES / sw.SAMPLES_2024[key][0]).read_bytes())
+        sw.install_2024(self.local, tutorial)
+        self.assertEqual(set(p.name for p in self.local.iterdir()), {v[0] for v in sw.SAMPLES_2024.values()})
+        for kind, bore in [("tube", 4), ("cylinder", 0)]:
+            folder = self.dest / kind
+            folder.mkdir()
+            name = "测试圆形拉伸 1.sldprt"
+            item = dict(kind=kind, low=[-8, -8, 0], high=[8, 8, 3], inner=bore, volume=math.pi * (64 - bore**2) * 3)
+            sw.write(self.local, folder, name, dict(JOB, parts=[item]))
+            data = (folder / name).read_bytes()
+            archive.verify(data)
+            streams = sw.read_document_bytes(data).streams()
+            self.assertIn("_MO_VERSION_17000/History", streams)
+            xt, _, _ = sw.read_partition(streams[sw.BODY])
+            self.assertIn(b"SCH_3501210_35102_13006", xt[:128])
+            sketch = streams[sw.FEATURES]
+            if bore:
+                self.assertEqual(struct.unpack_from("<d", sketch, 7859)[0], .008)
+                self.assertEqual(struct.unpack_from("<d", sketch, 8145)[0], .016)
+                self.assertEqual(struct.unpack_from(">d", xt, 2240)[0], .004)
+                self.assertEqual(struct.unpack_from(">d", xt, 1775)[0], .008)
+                self.assertEqual(struct.unpack_from(">d", xt, 2762)[0], .003)
+            else:
+                self.assertAlmostEqual(math.hypot(*struct.unpack_from("<2d", sketch, 6708)), .008)
+                self.assertEqual(struct.unpack_from(">d", xt, 1707)[0], .008)
+                self.assertEqual(struct.unpack_from(">d", xt, 3148)[0], .003)
 
     @unittest.skipUnless(SAMPLE.is_file() and (SAMPLES / sw.SAMPLES["box"][0]).is_file(), "both releases required")
     def test_2025_default_job_and_2024_validation(self):

@@ -1,6 +1,6 @@
 """Change an existing blind round extrusion, preserving its IDs and topology.
 
-Limited to verified layouts of the 14000 format, SCH_3201255_32001_13006.
+Verified 14000 layouts and one 17000 annular extrusion layout saved by SOLIDWORKS 2024.
 All distances inside the model are metres. No external template is used.
 """
 
@@ -122,6 +122,7 @@ LAYOUTS = {
     4049: (1561, 0),
     4055: (1567, 0),
     4239: (1639, 28),
+    4403: (1675, 13),
     9779: (1495, 0),
 }
 
@@ -133,6 +134,12 @@ class Round:
     inner: float
     positions: tuple
     holes: tuple = ()
+    sw24: bool = False
+
+    @property
+    def tail(self):
+        # SW24 writes eight additional bytes after the extrusion and plane data.
+        return 8 if self.sw24 else 0
 
     @property
     def faces(self):
@@ -175,11 +182,14 @@ def profile(raw):
     get = lambda name: unpack(find_block(blocks, name), 1024**2)
     check(not find_block(blocks, "Contents/Config-1"))
     xml = ET.fromstring(get("swXmlContents/Features"))
-    check(xml.get("swVersion") == "14000" and len(xml.findall("./{*}swModelList/{*}swModel")) == 1)
+    version = xml.get("swVersion")
+    check(version in ("14000", "17000") and len(xml.findall("./{*}swModelList/{*}swModel")) == 1)
+    sw24 = version == "17000"
     body = get(BODY)
     check(struct.unpack_from("<I", body, 20)[0] in LAYOUTS)
     xt, _, _ = read_partition(body)
-    check(b"SCH_3201255_32001_13006" in xt[:128] and len(xt) in LAYOUTS)
+    schema = b"SCH_3501210_35102_13006" if sw24 else b"SCH_3201255_32001_13006"
+    check(schema in xt[:128] and len(xt) in LAYOUTS and (len(xt) == 4403) == sw24)
     base, extra = LAYOUTS[len(xt)]
     tube = len(xt) > 3321
     positions = (
@@ -187,6 +197,9 @@ def profile(raw):
         if tube
         else (base, base + 329, base + 1274)
     )
+    if sw24:
+        # One insert before the top plane, none before the inner wall.
+        positions = (1675, 2017, 2247, 2579, 2694)
     if len(xt) == 9779:
         positions = (*positions[:3], 4482, 4597)
     val = lambda pos: doubles(xt, pos, 1, ">")[0]
@@ -212,12 +225,24 @@ def profile(raw):
             check(near(val(a + 56), radius) and near(val(b + 32), radius))
             holes.append((x, y, radius))
             positions += (a, b)
-    shape = Round(h, r, inner, positions, tuple(holes))
-    check(similar(doubles(get(LW), 4, 10), shape.box(h)))
+    shape = Round(h, r, inner, positions, tuple(holes), sw24)
+    lw = get(LW)
+    check(similar(doubles(lw, 4, 10), shape.box(h)))
     features = get(FEATURES)
     check(len(features) >= 12000)
+    if sw24:
+        # Do not advertise edits merely because the partition has the right size.
+        start = features.find(b"moProfileFeature_c")
+        check(start > 0 and len(lw) == 1405 and near(doubles(features, start + 91, 1)[0], 2 * r))
+        check(near(doubles(features, 4164, 1)[0], h / 2) and near(doubles(features, 3923, 1)[0], -0.05 * h))
+        check(near(doubles(features, len(features) - 1489, 1)[0], h / 2))
+        anchor = doubles(features, len(features) - 1505, 1)[0]
+        offset = doubles(features, len(features) - 853, 1)[0]
+        check(near(anchor, r + offset))
+        check(all(near(doubles(features, len(features) - i, 1)[0], r) for i in (1139, 1115)))
+        check(near(doubles(features, len(features) - 942, 1)[0], -r))
     for pos, sign in DEPTH_FIELDS:
-        check(near(doubles(features, len(features) + pos, 1)[0], h * sign))
+        check(near(doubles(features, len(features) - shape.tail + pos, 1)[0], h * sign))
     display = get(DISPLAY)
     cached_profile(display, shape)
     return shape
@@ -228,18 +253,18 @@ def profile(raw):
 DEPTH_FIELDS = ((-1162, 1), (-1091, 1), (-765, -1), (-741, -1), (-603, 1), (-579, 1))
 
 
-def update_planes(f, lw, old, new):
+def update_planes(f, lw, old, new, tail=0):
     # Z extent of the two reference planes through the extrusion axis.
     for offset, extent in [(-682, -462), (-296, -92)]:
-        at = len(lw) + offset
+        at = len(lw) - tail + offset
         box = list(doubles(lw, at, 10))
         check(near(box[2], old / 2) and near(box[5], old * 1.05) and near(box[8], -old * 0.05))
         box[5], box[8] = new * 1.05, -new * 0.05
         put(lw, at, *bounds(box[6:9], box[3:6]))
-        at = len(lw) + extent
+        at = len(lw) - tail + extent
         check(similar(doubles(lw, at, 2), (0.55 * old, -0.55 * old)))
         put(lw, at, 0.55 * new, -0.55 * new)
-    for pos in (4148, 4150, 4154, 4156, 4170):
+    for pos in ((4164,) if tail else (4148, 4150, 4154, 4156, 4170)):
         if similar(doubles(f, pos - 47, 2), (0.55 * old, -0.55 * old)) and near(
             doubles(f, pos, 1)[0], old / 2
         ):
@@ -363,14 +388,18 @@ def edit_part(raw, shape, new):
         put(xt, pos, new, endian=">")
     edits[BODY] = partition(xt, tag, rest)
     f = edits[FEATURES]
+    end = len(f) - shape.tail
     for offset, sign in DEPTH_FIELDS:
-        put(f, len(f) + offset, new * sign)
-    extra = doubles(f, len(f) - 537, 3)
+        put(f, end + offset, new * sign)
+    if shape.sw24:
+        put(f, 3923, -0.05 * new)
+        put(f, len(f) - 1489, new / 2)
+    extra = doubles(f, end - 537, 3)
     if similar(extra, (old, 0, old)):
-        put(f, len(f) - 537, new, 0, new)
+        put(f, end - 537, new, 0, new)
     else:
         check(similar(extra, (0, 0, 0)))
-    update_planes(f, edits[LW], old, new)
+    update_planes(f, edits[LW], old, new, shape.tail)
     before = doubles(edits[LW], 4, 10)
     for key in (CONFIG, LW, "Header2", CONFIG + "-ModelHeader"):
         needle = struct.pack("<10d", *before)

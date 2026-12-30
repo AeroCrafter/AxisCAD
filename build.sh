@@ -45,7 +45,7 @@ if [ -x "$KIT/AxisFeatureReader" ]; then
     cp "$KIT/AxisFeatureReader" "$APP/Contents/Helpers/"
     cp "$KIT/FeatureReader-Licenses.txt" "$RES/"
 fi
-cp Resources/{AssemblyReader,SWAppearance}.py "$RES/"
+cp Resources/{AssemblyReader,SWAppearance,NativeSimple}.py "$RES/"
 if [ ! -f "$R/Kernel.o" ] || [ build.sh -nt "$R/Kernel.o" ] || [ -n "$(find Sources -name '*.hpp' -newer "$R/Kernel.o" -print -quit)" ] || [ Sources/Kernel.mm -nt "$R/Kernel.o" ] || [ Sources/Kernel.h -nt "$R/Kernel.o" ];then
     clang++ -std=c++17 -O2 -fobjc-arc -Wno-deprecated-declarations -mmacosx-version-min=14.0 -I"$R/headers" -c Sources/Kernel.mm -o "$R/Kernel.o"
 fi

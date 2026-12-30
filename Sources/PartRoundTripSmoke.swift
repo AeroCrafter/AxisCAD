@@ -23,7 +23,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         }
     }
     steps.append {
-        precondition(MacSolidWorks.has2024Box && !FileManager.default.fileExists(atPath: plate.path))
+        precondition(MacSolidWorks.profiles2024.contains("box") && !FileManager.default.fileExists(atPath: plate.path))
         let menu = MacSolidWorks.versionMenu(previous:nil)
         precondition(menu.selectedItem?.tag == (MacSolidWorks.available ? 0 : 2024))
         precondition(MacSolidWorks.versionMenu(previous:2024).selectedItem?.tag == 2024)
@@ -88,7 +88,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
     steps.append {
         guard let saved=first.nativeTarget else {fatalError(first.problem)}
         precondition(saved.version == 2024 && saved.main == plate)
-        let changed:Dict = ["parts":[["kind":"cylinder"]]]
+        let changed:Dict = ["parts":[["kind":"polyhedron"]]]
         precondition(MacSolidWorks.outputVersion(changed,assembly:false,selected:nil,previous:saved) == 2024)
         precondition(MacSolidWorks.outputVersion(changed,assembly:false,selected:nil,previous:nil) == 2025)
         // A document tab already owns the source URL. Open an independent copy.
@@ -142,6 +142,29 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
             print("PASS AxisCAD history from a 2025 box rebuilt and saved as 2024")
         }
     }
+    for kind in ["cylinder", "tube"] where MacSolidWorks.profiles2024.contains(kind) {
+        let output = dir.appendingPathComponent(kind + "-2024.SLDPRT")
+        steps.append {
+            var circle = Feature("sketch", "草图1", ["profile":1, "d":16, "axis":0])
+            if kind == "tube" {
+                circle.contours = [SketchContour(Feature("sketch", "", ["profile":1, "d":8]))]
+            }
+            var pad = Feature("pad", "拉伸1", ["depth":3])
+            pad.useSketch(circle)
+            book.current.rebuild(Project(features:[circle, pad]),mode:3,fit:true)
+        }
+        steps.append {
+            let s = book.current
+            precondition(s.parts.count == 1)
+            s.writeLocal2025(to:output, strict:true)
+        }
+        steps.append {
+            let s = book.current
+            precondition(s.nativeTarget?.main == output && s.nativeTarget?.version == 2024, s.problem)
+            precondition((try! MacSolidWorks.restore(output)).features == s.doc.features)
+            print("PASS 2024", kind, "sketch and depth")
+        }
+    }
     if let original {
         steps.append { book.open([original]) }
         steps.append {
@@ -169,6 +192,77 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
             print("PASS washer: native diameters 16 / 8 mm, 3 mm extrusion, original unchanged")
         }
     }
+    var rebuild = [(String,URL)]()
+    if MacSolidWorks.available {
+        for (kind, filename) in [("box","testpart100.sldprt"), ("tube","shaft washer.sldprt"), ("cylinder","part1.sldprt")]
+            where MacSolidWorks.profiles2024.contains(kind) {
+            rebuild.append((kind, MacSolidWorks.samples.appendingPathComponent(filename)))
+        }
+    }
+    if let path=ProcessInfo.processInfo.environment["AXIS_WINDOWS_WASHER"] {
+        rebuild.append(("windows-washer",URL(fileURLWithPath:path)))
+    }
+    for (kind, source) in rebuild {
+        let sha = try! NativeRequest.hash(source)
+        let copy = dir.appendingPathComponent("recovered-" + kind + ".SLDPRT")
+        steps.append { book.open([source]) }
+        steps.append {
+            let native = book.current.native!
+            precondition(native.canRebuildExtrusion && !book.current.unsaved, native.problem)
+            native.rebuildExtrusion()
+        }
+        steps.append {
+            let s = book.current
+            precondition(s.native == nil && s.doc.features.count == 2 && s.parts.count == 1, s.native?.problem ?? s.problem)
+            precondition(s.doc.features[1].sketchID == s.doc.features[0].id)
+            if kind == "windows-washer" {
+                capture(s,dir,"08-windows-rebuild")
+                precondition(s.doc.features[0].p["d"] == 16 && s.doc.features[1].p["depth"] == 3)
+                s.editSketch(s.doc.features[1])
+                s.draft?.p["d"] = 18
+                if s.editingEntity { s.apply() }
+                s.trigger("sketch")
+            }
+        }
+        steps.append {
+            let s=book.current
+            if kind == "windows-washer" {
+                precondition(s.doc.features[1].p["d"] == 18)
+                capture(s,dir,"09-windows-edited")
+            }
+            s.writeLocal2025(to:copy, strict:true)
+        }
+        steps.append {
+            let s=book.current
+            precondition(s.nativeTarget?.version == 2024 && s.nativeTarget?.main == copy, s.problem)
+            precondition((try! NativeRequest.hash(source)) == sha)
+            precondition((try! MacSolidWorks.restore(copy)).features == s.doc.features)
+            print("PASS editable extrusion recovered without embedded history", kind)
+        }
+    }
+    if let path = ProcessInfo.processInfo.environment["AXIS_WINDOWS_WASHER"] {
+        let source = URL(fileURLWithPath:path)
+        let saved = dir.appendingPathComponent("native-windows-washer.SLDPRT")
+        let sha = try! NativeRequest.hash(source)
+        steps.append { book.open([source]) }
+        steps.append {
+            let doc = book.current.native!
+            guard let item = doc.display?.file.editable?[source.path] else { fatalError("Missing 2024 dimensions") }
+            let fields = ["diameter":18.0,"bore":9.0,"height":4.0]
+            precondition(item.sha == sha && item.mm == 3)
+            doc.treeInputs = fields.mapValues { String($0) }
+            doc.saveDepth(source, item, mm:item.mm, to:saved, fields:fields)
+        }
+        steps.append {
+            let doc = book.current.native!
+            precondition(doc.source == saved && (try! NativeRequest.hash(source)) == sha, doc.problem)
+            let fields = doc.display!.file.editable![saved.path]!.fields!
+            precondition(Dictionary(uniqueKeysWithValues:fields.map{ ($0.key, $0.mm) }) ==
+                         ["diameter":18,"bore":9,"height":4])
+            capture(book.current,dir,"10-native-windows-edited")
+            print("PASS original SW24 washer dimensions, feature IDs and unchanged source")
+        }
+    }
     func tick() {
         if !book.current.working {
             let s = book.current
@@ -179,7 +273,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { tick() }
     }
-    DispatchQueue.main.asyncAfter(deadline:.now()+120) { fatalError("Part round trip timeout") }
+    DispatchQueue.main.asyncAfter(deadline:.now()+240) { fatalError("Part round trip timeout") }
     DispatchQueue.main.asyncAfter(deadline:.now()+0.65) { tick() }
 }
 #endif

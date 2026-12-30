@@ -226,8 +226,18 @@ def identify(raw):
 
 
 def recognize(source, job):
+    simple = job.get("simpleExtrusion") is True
+    if simple:
+        check(source.stat().st_size <= 32 * 1024**2, "该文件超出基本拉伸重建范围。")
     data = source.read_bytes()
     check(nd.digest(data) == job["sourceSHA"], "原文件已发生变化，请重开。")
+    if simple:
+        import NativeSimple
+
+        try:
+            return NativeSimple.reconstruct(source, data)
+        except ImportError as exc:
+            raise ValueError("重建基本拉伸需要本机的原生实体读取组件。") from exc
     if source.suffix.casefold() == ".sldasm":
         key = job["component"]
         check(Path(key).name == key and key.endswith(".sldprt") and "\\" not in key)
