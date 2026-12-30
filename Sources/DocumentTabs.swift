@@ -151,9 +151,12 @@ final class DocumentBook:ObservableObject {
 extension Studio {
     var saveExtension:String{native?.source.pathExtension.uppercased() ?? doc.nativeExtension}
     var working:Bool{busy || native?.busy==true}
-    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false || native?.hasNativeEdits==true}
+    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false || native?.hasNativeEdits==true || native?.treeInputs.isEmpty==false}
     var tabTitle:String {
         let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
+        if let source=native?.source, let book, book.tabs.contains(where: { $0 !== self && $0.native?.source.lastPathComponent == name }) {
+            return name + " · " + source.deletingLastPathComponent().lastPathComponent + (unsaved ? " *" : "")
+        }
         return name+(drawingFile==nil ? "":" · 工程图")+(unsaved ? " *":"")
     }
     func confirmClose()->Bool{

@@ -3,9 +3,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct NativeDepth: Decodable {
+  struct Field: Decodable {
+    let key, feature, name, title: String
+    let mm: Double
+  }
+  let fields: [Field]?
+  let basic: Bool?
   let sha: String
-  let mm, outer, bore, volume: Double
-  var label: String { String(format: "%.7g mm", mm) }
+  let mm: Double
+  var label: String {
+    if fields?.contains(where: { $0.key == "fillet" }) == true { return "孔位 · 圆角" }
+    if mm == 0 { return "孔径" }
+    return String(format: "%.7g mm", mm)
+  }
 }
 
 struct SWTreeRow: Decodable {
@@ -20,6 +30,7 @@ struct SWFeatureRecord: Decodable {
   struct Dimension: Decodable {
     let name, unit: String
     let value: Double
+    let role: String?
     var label: String {
       let measurement = unit == "m" ? value * 1000 : value
       let suffix = unit == "m" ? " mm" : (unit == "count" ? "" : " " + unit)
@@ -28,6 +39,7 @@ struct SWFeatureRecord: Decodable {
   }
   let number, name, type, state, config: String
   let dimensions: [Dimension]
+  let curves, relations: Int?
   var symbol: String {
     if type.contains("Folder") { return "folder" }
     if type.contains("RefPlane") { return "square.on.square" }
@@ -39,62 +51,69 @@ struct SWFeatureRecord: Decodable {
 }
 
 extension NativeDocument {
-  func editDepth(_ part: URL, _ depth: NativeDepth) {
-    guard !busy, let display else { return }
-    guard changes.isEmpty else {
-      problem = "请先保存或还原属性修改，再单独修改拉伸。"
+  func inspectTree(_ i:Int) {
+    guard !busy, treeInputs.isEmpty, !hasNativeEdits, changes.isEmpty,
+          let file=display?.file, file.items.indices.contains(i),
+          let key=file.items[i].component, file.catalog?[key] != nil else {
+      problem = "请先保存或还原当前修改，再打开其他特征树。"
       return
     }
-    let assembly = kind == .assembly
-    let count = display.file.items.filter { $0.part == part.path }.count
-    let alert = NSAlert()
-    alert.messageText = "修改拉伸深度 D1（毫米）"
-    let tip = assembly
-      ? "将更新引用此零件的 \(count) 个实例，并在新文件夹中保存原生装配和引用文件。保留原配合和位置，尚不重新求解配合。"
-      : "将保留原草图和特征编号，另存为新的 SLDPRT。"
-    alert.informativeText = "\(part.lastPathComponent)\n当前 \(depth.label)。\(tip)\n实验性写入，保存后请复核装配间隙。"
-    let input = NSTextField(string: String(format:"%.9g", depth.mm))
-    input.frame = NSRect(x: 0, y: 0, width: 320, height: 26)
-    input.setAccessibilityLabel("新拉伸深度（毫米）")
-    alert.accessoryView = input
-    alert.window.initialFirstResponder = input
-    alert.addButton(withTitle: "选择保存位置…")
-    alert.addButton(withTitle: "取消")
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
-    let text = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let mm = Double(text.replacingOccurrences(of: ",", with: ".")), mm.isFinite,
-          mm > 0, mm < 10000, abs(mm-depth.mm) > 1e-8 else {
-      problem = "请输入不同的正数深度（毫米）。"
-      return
-    }
-    let panel = NSSavePanel()
-    panel.directoryURL = source.deletingLastPathComponent()
-    let name = source.deletingPathExtension().lastPathComponent
-    panel.nameFieldStringValue = assembly ? name + " 原生修改" : name + " 修改.SLDPRT"
-    if assembly {
-      panel.nameFieldLabel = "新文件夹"
-      panel.message = "新建文件夹，保留总装和引用零件的原文件名。"
-    } else {
-      panel.allowedContentTypes = [UTType(filenameExtension: "sldprt") ?? .data]
-    }
-    guard panel.runModal() == .OK, let destination = panel.url else { return }
-    saveDepth(part, depth, mm: mm, to: destination)
+    pane=0; isolated=i; treeInstance=i; original=false; problem=""; status=""
   }
 
-  func saveDepth(_ part: URL, _ depth: NativeDepth, mm: Double, to target: URL) {
-    guard let display, !busy, changes.isEmpty, display.file.editable?[part.path]?.sha == depth.sha else { return }
+  var treePart: URL? {
+    if kind == .part { return source }
+    guard let i=treeInstance, let file=display?.file, file.items.indices.contains(i),
+          let path=file.items[i].part else { return nil }
+    return URL(fileURLWithPath:path)
+  }
+
+  func saveTree() {
+    guard !busy, !treeInputs.isEmpty, let part=treePart, let depth=display?.file.editable?[part.path] else{return}
+    var values=[String:Double]()
+    for (key,raw) in treeInputs {
+      let text=raw.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
+      guard let value=Double(text), value.isFinite, value>0 else { problem="请输入有效的毫米数值。"; return }
+      values[key]=value
+    }
+    let assembly=kind == .assembly
+    let panel=NSSavePanel()
+    panel.directoryURL=source.deletingLastPathComponent()
+    let name=source.deletingPathExtension().lastPathComponent
+    panel.nameFieldStringValue = assembly ? name + " 特征修改" : name + " 修改.SLDPRT"
+    if assembly {
+      panel.nameFieldLabel="新文件夹"
+      panel.message="保存原生装配及关联文件，更新同一零件的所有实例。无法满足的配合会阻止保存。"
+    } else {
+      panel.allowedContentTypes=[UTType(filenameExtension:"sldprt") ?? .data]
+      panel.message="另存原生零件。装配内的引用不会被替换。"
+    }
+    guard panel.runModal() == .OK,let url=panel.url else{return}
+    if depth.basic == true {
+      guard values.count == 1, let height=values["height"] else { return }
+      saveDepth(part,depth,mm:height,to:url)
+    } else {
+      saveDepth(part,depth,mm:depth.mm,to:url,fields:values)
+    }
+  }
+
+  func saveDepth(_ part: URL, _ depth: NativeDepth, mm: Double, to target: URL, fields: [String:Double]? = nil) {
+    guard let display, !busy, changes.isEmpty, !hasNativeEdits, display.file.editable?[part.path]?.sha == depth.sha else { return }
     let input = source
     let project = kind == .assembly
     let output = project ? target.appendingPathComponent(input.lastPathComponent) : target
     let oldSHA = display.file.sourceSHA256
     busy = true
     problem = ""
-    status = project ? "正在更新拉伸、校验配合并保存整套装配…" : "正在保存并回读零件特征…"
+    status = project ? "正在重建零件并求解原配合…" : "正在保存并回读零件特征…"
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let result = Result {
-        let job: [String: Any] = ["sourceSHA": oldSHA, "part": part.path, "partSHA": depth.sha, "mm": mm]
-        try NativeSWEngine.run(["depth", input.path, target.path],
-                               request: JSONSerialization.data(withJSONObject: job))
+      let result = Result { () -> String in
+        var job: [String: Any] = ["sourceSHA": oldSHA, "part": part.path, "partSHA": depth.sha, "mm": mm]
+        if let fields { job["fields"] = fields }
+        var info = Data()
+        try NativeSWEngine.run([fields == nil ? "depth" : "features", input.path, target.path],
+                               request: JSONSerialization.data(withJSONObject: job),report:{info = $0})
+        return SWRebuildResult.message(info, assembly:project)
       }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
@@ -103,86 +122,18 @@ extension NativeDocument {
         switch result {
         case .failure(let error):
           self.problem = error.localizedDescription
-        case .success:
+        case .success(let message):
+          self.treeInputs.removeAll()
           self.status = "已另存原生修改，此标签保留原件。"
           if let owner = self.owner, let book = owner.book, book.current === owner, book.canSwitch {
             book.open([output])
+            book.current.native?.openingReport = message
           } else {
             NSWorkspace.shared.activateFileViewerSelecting([output])
           }
         }
       }
     }
-  }
-}
-
-struct SWFeatureList: View {
-  @ObservedObject var model: NativeDocument
-  let history: [SWFeatureRecord]
-  @State private var showFolders = false
-  var body: some View {
-    let depth = model.display?.file.editable?[model.source.path]
-    VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text("原始特征树").fontWeight(.medium)
-        Spacer()
-        Toggle("显示文件夹", isOn: $showFolders).controlSize(.small)
-      }.padding(.horizontal, 14)
-      Divider()
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(history.indices, id: \.self) { i in
-            let row = history[i]
-            if i == 0 || history[i-1].config != row.config {
-              Text(row.config).font(.caption).foregroundStyle(.secondary).padding(.vertical, 5)
-            }
-            if showFolders || (!row.type.contains("Folder") && !row.type.contains("Cabinet")) {
-              HStack(spacing: 8) {
-                Image(systemName: row.symbol).frame(width: 16).foregroundStyle(teal)
-                if row.type == "moProfileFeature_c", row.state == "active" {
-                  Button(row.name) { model.selectParameter(row.name) }.buttonStyle(.link)
-                    .help("检查可编辑的原生草图尺寸")
-                } else {
-                  Text(row.name).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-                if row.state == "suppressed" { Text("已压缩").foregroundStyle(.secondary).font(.caption) }
-              }.frame(height: 26).help(row.name + " · ID " + row.number)
-              ForEach(row.dimensions.indices, id: \.self) { j in
-                Text(row.dimensions[j].label).font(.callout).monospacedDigit()
-                  .foregroundStyle(.secondary).padding(.leading, 24).padding(.bottom, 5)
-              }
-            }
-          }
-        }.padding(.horizontal, 14)
-      }
-      Divider()
-      if let depth {
-        NativeDepthControl(model: model, part: model.source, depth: depth)
-      } else {
-        Text("点选草图或切换到「原生」检查可编辑的尺寸。")
-          .font(.callout).foregroundStyle(.secondary).padding(12)
-      }
-    }.font(.system(size: 12.5))
-  }
-}
-
-struct NativeDepthControl: View {
-  @ObservedObject var model: NativeDocument
-  let part: URL
-  let depth: NativeDepth
-  var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      HStack {
-        Text("拉伸 D1").fontWeight(.medium)
-        Spacer()
-        Text(depth.label).monospacedDigit()
-      }
-      Button(model.kind == .assembly ? "修改并另存整套装配…" : "修改并另存零件…") {
-        model.editDepth(part, depth)
-      }.disabled(model.busy)
-      Text("保留原特征和配合 · 不重新求解").font(.caption).foregroundStyle(.secondary)
-    }.padding(.horizontal, 14).padding(.vertical, 9)
   }
 }
 
@@ -254,9 +205,9 @@ struct SWComponentTree: View {
           Button(row.assembly ? "打开子装配和配合" : "打开零件与特征") {
             model.owner?.book?.open([URL(fileURLWithPath: path)])
           }
-          if let d = file.editable?[path] {
-            Button("修改拉伸并另存整套装配…"){ model.editDepth(URL(fileURLWithPath: path), d) }
-          }
+        }
+        if let index = row.index, let key = file.items[index].component, file.catalog?[key] != nil {
+          Button("在装配内查看特征树"){model.inspectTree(index)}
         }
       }
   }
@@ -268,8 +219,8 @@ struct SWComponentTree: View {
       HStack {
         TextField("筛选零件或子装配", text: $model.search).textFieldStyle(.roundedBorder)
         if let count = file.editable?.count, count > 0 {
-          Toggle("可改拉伸 \(count)", isOn: $model.editableOnly).toggleStyle(.button).controlSize(.small)
-            .help("只列出支持原生拉伸修改的零件实例")
+          Toggle("可编辑 \(count)", isOn: $model.editableOnly).toggleStyle(.button).controlSize(.small)
+            .help("列出可在此装配树中直接修改尺寸的零件实例")
         }
       }.padding(.horizontal, 10).padding(.bottom, 6)
       HStack {
@@ -285,18 +236,28 @@ struct SWComponentTree: View {
           if indices.isEmpty { Text("没有匹配项").foregroundStyle(.secondary).padding() }
         }
       }
-      if let i = model.isolated, file.items.indices.contains(i), let path = file.items[i].part {
-        let url = URL(fileURLWithPath: path)
+      if let i = model.isolated, file.items.indices.contains(i) {
+        let item=file.items[i]
         Divider()
-        if let material = file.items[i].material {
-          Text(material).lineLimit(1).font(.callout).padding(.horizontal, 14).padding(.top, 8)
-        }
-        if let texture = file.items[i].texture {
-          Text(texture).lineLimit(1).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
-        }
-        Button("打开零件与特征") { model.owner?.book?.open([url]) }
-          .padding(.horizontal, 14).padding(.top, 9)
-        if let depth = file.editable?[path] { NativeDepthControl(model: model, part: url, depth: depth) }
+        VStack(alignment:.leading, spacing:7) {
+          Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+          if let material = item.material { Text(material).foregroundStyle(.secondary) }
+          if let texture = item.texture { Text(texture).font(.caption).foregroundStyle(.secondary) }
+          if let key=item.component, let rows=file.catalog?[key] {
+            let n=rows.reduce(0){$0+$1.dimensions.count}
+            HStack {
+              Button("原始特征树"){ model.inspectTree(i) }.controlSize(.small)
+              Text("\(n) 个尺寸").font(.callout).foregroundStyle(.secondary)
+              Spacer()
+              if let path = item.part, file.editable?[path] != nil {
+                Button("修改尺寸…"){model.inspectTree(i)}.buttonStyle(.borderedProminent).controlSize(.small)
+              }
+            }
+          }
+          if let path=item.part {
+            Button("单独打开零件"){ model.owner?.book?.open([URL(fileURLWithPath:path)]) }.buttonStyle(.link)
+          } else { Text("嵌入零件 · 只读").font(.caption).foregroundStyle(.secondary) }
+        }.padding(12)
       }
       if file.items.contains(where: { $0.hidden }) {
         Toggle("包括隐藏件", isOn: $model.showHidden)

@@ -10,7 +10,7 @@ struct NativeSWFile: Decodable {
     let hidden: Bool
     var vertices, triangles: Int
     let linkedVertices, linkedTriangles: Int?
-    let part, material, texture, appearance: String?
+    let part, material, texture, appearance, component: String?
     // Only the uncached assembly reader emits placements. Cached meshes already use world coordinates.
     let meshIndex: Int?
     let placement: [Float]?
@@ -24,6 +24,7 @@ struct NativeSWFile: Decodable {
   var editable: [String: NativeDepth]? = nil
   var history: [SWFeatureRecord]? = nil
   var structure: [SWTreeRow]? = nil
+  var catalog: [String:[SWFeatureRecord]]? = nil
   var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
@@ -43,11 +44,12 @@ struct SWFailure: LocalizedError {
 // The isolated interpreter loads the signed app's local source archive. No user plug-ins.
 enum NativeSWEngine {
   static let formats = ["sldprt", "sldasm"]
-  static func run(_ arguments: [String], request: Data? = nil) throws {
-    let parametric = arguments.first == "parameters"
+  static func run(_ arguments: [String], request: Data? = nil, report: ((Data) -> Void)? = nil) throws {
+    let parametric = arguments.first == "parameters" || arguments.first == "features"
     let local = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/StepRelay/Native/py/bin/python").path
-    let python = (parametric ? [local] : [
+    let preferred = arguments.first == "read" ? [local] : []
+    let python = (parametric ? [local] : preferred + [
       "/usr/local/bin/python3", "/opt/homebrew/bin/python3",
       "/Applications/FreeCAD.app/Contents/Resources/bin/python",
     ]).first {
@@ -57,7 +59,7 @@ enum NativeSWEngine {
     switch arguments.first {
     case "read": reader = "AssemblyReader"
     case "parameters": reader = "NativeParameters"
-    case "depth": reader = "NativeDepth"
+    case "depth", "features": reader = "NativeDepth"
     default: reader = "StepRelayNative"
     }
     guard let python,
@@ -70,7 +72,7 @@ enum NativeSWEngine {
     let input = Pipe()
     process.executableURL = URL(fileURLWithPath: python)
     process.arguments = ["-I", "-B", script.path] + arguments
-    process.standardOutput = FileHandle.nullDevice
+    if report != nil { process.standardOutput = errors } else { process.standardOutput = FileHandle.nullDevice }
     process.standardError = errors
     process.standardInput = input
     try process.run()
@@ -82,6 +84,7 @@ enum NativeSWEngine {
       let reason = String(decoding: data.suffix(800), as: UTF8.self)
       throw SWFailure(reason.isEmpty ? "本地读取器已退出。" : reason)
     }
+    report?(data)
   }
 
   static func read(_ url: URL, folder: URL, library: URL? = nil) throws -> NativeSWFile {
@@ -247,9 +250,11 @@ private struct SWCanvas: NSViewRepresentable {
   let isolated: Int?
   let hidden: Bool
   let saved: Bool
+  let featureView: Bool
   final class Coordinator {
     var visible: [Bool] = []
     var saved: Bool?
+    var featureView = false
   }
   func makeCoordinator() -> Coordinator {
     let state = Coordinator()
@@ -274,7 +279,8 @@ private struct SWCanvas: NSViewRepresentable {
       isolated.map { $0 == i } ?? (!display.file.items[i].hidden || hidden)
     }
     let changed = context.coordinator.saved != saved && !display.variants.isEmpty
-    guard flags != context.coordinator.visible || changed else { return }
+    guard flags != context.coordinator.visible || changed || featureView != context.coordinator.featureView else { return }
+    context.coordinator.featureView = featureView
     if changed {
       context.coordinator.saved = saved
       for (i,pair) in display.variants { display.nodes[i].geometry = saved ? pair.0 : pair.1 }
@@ -282,6 +288,19 @@ private struct SWCanvas: NSViewRepresentable {
     context.coordinator.visible = flags
     for (i, node) in display.nodes.enumerated() { node.isHidden = !flags[i] }
     display.frameVisible()
+    if featureView, let index = flags.firstIndex(of:true) {
+      // View the sketch normal obliquely in part space so holes remain visible
+      // even when the original assembly was saved nearly edge-on.
+      let node = display.nodes[index]
+      let forward = simd_normalize(node.simdConvertVector(SIMD3<Float>(0.48, -0.38, 1), to:nil))
+      let up = simd_normalize(node.simdConvertVector(SIMD3<Float>(1,0,0), to:nil))
+      let range = Float(display.camera.camera?.orthographicScale ?? 1)
+      display.camera.simdPosition = SIMD3<Float>(display.center) + forward * (range*5)
+      display.camera.look(at:display.center, up:SCNVector3(up), localFront:SCNVector3(0,0,-1))
+      view.defaultCameraController.worldUp = SCNVector3(up)
+    } else {
+      view.defaultCameraController.worldUp = display.viewUp
+    }
     view.defaultCameraController.target = display.center
     view.pointOfView = display.camera
   }
@@ -305,6 +324,9 @@ final class NativeDocument: ObservableObject {
   @Published var showHidden = false
   @Published var pane = 0
   @Published var editableOnly = false
+  @Published var treeInstance: Int?
+  @Published var treeInputs = [String:String]() { didSet { owner?.objectWillChange.send() } }
+  var openingReport = ""
   @Published var expanded = Set<Int>()
   @Published var saved = true
   @Published var busy = false {didSet{owner?.objectWillChange.send()}}
@@ -347,7 +369,7 @@ final class NativeDocument: ObservableObject {
   }
   func canClose() -> Bool {
     if busy{return false}
-    if changes.isEmpty && !hasNativeEdits { return true }
+    if changes.isEmpty && !hasNativeEdits && treeInputs.isEmpty { return true }
     let alert = NSAlert()
     alert.messageText = "放弃未保存的修改？"
     alert.addButton(withTitle: "继续编辑")
@@ -355,7 +377,7 @@ final class NativeDocument: ObservableObject {
     return alert.runModal() == .alertSecondButtonReturn
   }
   func load(_ library: URL? = nil) {
-    guard !hasNativeEdits else { problem = "请先保存或还原原生修改。"; return }
+    guard !hasNativeEdits && treeInputs.isEmpty else { problem = "请先保存或还原原生修改。"; return }
     parameters = nil
     guard !busy else { return }
     problem = ""
@@ -372,6 +394,9 @@ final class NativeDocument: ObservableObject {
         case .success(let data):
           if self.display == nil { self.fields = data.file.properties }
           self.isolated=nil
+          self.treeInstance=nil
+          self.status = self.openingReport
+          self.openingReport = ""
           self.showHidden=false
           self.saved=true
           self.original=data.nodes.isEmpty
@@ -431,6 +456,7 @@ final class NativeDocument: ObservableObject {
     guard try NativeRequest.hash(destination)==sha else{throw SWFailure("副本校验未通过。")}
   }
   func save() {
+    if !treeInputs.isEmpty { saveTree(); return }
     if hasNativeEdits { saveParameters(); return }
     guard let display, !busy else { return }
     let p = NSSavePanel()
@@ -504,7 +530,7 @@ private struct SWInspector: View {
           Text("原图").tag(true)
         }.labelsHidden().pickerStyle(.segmented).frame(width: 148).disabled(display.image == nil || display.nodes.isEmpty)
         Button {
-          model.isolated = nil
+          if model.treeInputs.isEmpty { model.treeInstance = nil; model.isolated = nil }
           model.original = false
           model.showHidden = false
           model.saved = true
@@ -514,8 +540,10 @@ private struct SWInspector: View {
           Image(systemName: "viewfinder")
         }.help("还原视角和可见零件")
         Spacer()
-        if let part = selectedPart(display), let depth = display.file.editable?[part.path] {
-          Button("修改拉伸…"){model.editDepth(part, depth)}.disabled(model.busy)
+        if isAssembly, let i = model.isolated, model.treeInstance == nil,
+           display.file.items.indices.contains(i), let key=display.file.items[i].component,
+           display.file.catalog?[key] != nil {
+          Button("原始特征树"){ model.inspectTree(i) }.disabled(model.busy)
         }
         Menu("转换") {
           Button("恢复 AxisCAD 设计历史…") {
@@ -527,7 +555,7 @@ private struct SWInspector: View {
           }
           Button(model.exchange==nil ? "打开配套 STEP…":"打开同名 STEP"){model.importSolid()}
         }.fixedSize().disabled(model.busy)
-        Button(model.hasNativeEdits ? "保存原生修改…" : "另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
+        Button((model.hasNativeEdits || !model.treeInputs.isEmpty) ? "保存原生修改…" : "另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
       }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
       Divider()
       HStack(spacing: 0) {
@@ -538,7 +566,11 @@ private struct SWInspector: View {
             Text("原生").tag(3).disabled(!model.changes.isEmpty)
             Text("属性").tag(2).disabled(model.hasNativeEdits)
           }.pickerStyle(.segmented).labelsHidden().padding(12)
-          if model.pane == 3 {
+            .disabled(!model.treeInputs.isEmpty || model.busy)
+          if model.pane == 0, let i = model.treeInstance, display.file.items.indices.contains(i),
+             let key = display.file.items[i].component, let rows = display.file.catalog?[key] {
+            SWFeatureList(model:model, history:rows, instance:i)
+          } else if model.pane == 3 {
             NativeParameterEditor(model:model)
           } else if model.pane == 1, let history = display.file.history, !history.isEmpty {
             SWFeatureList(model:model, history:history)
@@ -551,13 +583,14 @@ private struct SWInspector: View {
           } else {
             parts(display)
           }
-        }.frame(width: 288).background(.background)
+        }.frame(width: 306).background(.background)
         Divider()
         if model.original || display.nodes.isEmpty, let image = display.image {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
-          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved).id(reset)
+          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
+                   featureView: model.pane == 0 && model.treeInstance != nil).id(reset)
         }
       }
       Divider()

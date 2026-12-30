@@ -1,0 +1,190 @@
+import SwiftUI
+
+struct SWRebuildResult: Decodable {
+  struct Solution: Decodable {
+    let name: String
+    let mates: [String]
+    let shiftMM: [Double]
+  }
+  let solved: [Solution]
+  static func message(_ data: Data, assembly: Bool) -> String {
+    guard assembly else { return "已保存原生零件并回读特征尺寸" }
+    guard let result = try? JSONDecoder().decode(Self.self, from: data) else {
+      return "已另存原生装配"
+    }
+    let checks = result.solved.reduce(0) { $0 + $1.mates.count }
+    let offsets = result.solved.map { sqrt($0.shiftMM.reduce(0) { $0 + $1*$1 }) }.filter { $0 > 1e-6 }
+    if checks == 0 { return "已保存装配 · 未移动实例，保留原配合记录" }
+    var text = "已保存装配 · 已复算 \(checks) 条关联配合"
+    if let maximum = offsets.max() {
+      text += " · 移动 \(offsets.count) 个实例，最大位移 " + String(format: "%.5g mm", maximum)
+    }
+    return text
+  }
+}
+
+struct SWFeatureList: View {
+  @ObservedObject var model: NativeDocument
+  let history: [SWFeatureRecord]
+  var instance: Int? = nil
+  @State private var showFolders = false
+  @State private var folded = Set<Int>()
+  @State private var query = ""
+
+  private var fields: [NativeDepth.Field] {
+    guard let part = model.treePart else { return [] }
+    return model.display?.file.editable?[part.path]?.fields ?? []
+  }
+  private var title: String {
+    if let i = instance, let file = model.display?.file, file.items.indices.contains(i) { return file.items[i].title }
+    return model.source.lastPathComponent
+  }
+  private var selectable: Bool { !model.busy && !model.hasNativeEdits && model.changes.isEmpty }
+  private var visible: [Int] {
+    history.indices.filter { i in
+      let row = history[i]
+      if !showFolders && (row.type.contains("Folder") || row.type.contains("Cabinet")) { return false }
+      return query.isEmpty || row.name.localizedCaseInsensitiveContains(query)
+        || row.dimensions.contains(where: { $0.name.localizedCaseInsensitiveContains(query) })
+    }
+  }
+  private func fieldValue(_ field: NativeDepth.Field) -> Binding<String> {
+    let original = String(format: "%.8g", field.mm)
+    return Binding(get: { model.treeInputs[field.key] ?? original }, set: { value in
+      if original == value { model.treeInputs.removeValue(forKey:field.key) }
+      else { model.treeInputs[field.key] = value }
+      model.problem = ""
+    })
+  }
+
+  @ViewBuilder private func dimension(_ dim: SWFeatureRecord.Dimension, row: SWFeatureRecord) -> some View {
+    if let field = fields.first(where: { $0.feature == row.number && $0.name == dim.name }) {
+      HStack(spacing: 6) {
+        Text(dim.name).font(.callout).foregroundStyle(.secondary)
+        Text(field.title).lineLimit(1)
+        Spacer(minLength: 2)
+        TextField("毫米", text: fieldValue(field)).textFieldStyle(.roundedBorder)
+          .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 78)
+          .accessibilityLabel(row.name + " " + field.title + " " + dim.name)
+          .disabled(!selectable)
+          .foregroundStyle(model.treeInputs[field.key] == nil ? Color.primary : Color.accentColor)
+        Text("mm").font(.caption).foregroundStyle(.secondary)
+      }.padding(.leading, 28).padding(.vertical, 3)
+    } else {
+      HStack {
+        if dim.name == "D5", row.number == "71", fields.contains(where: { $0.key == "top" }),
+           let a = fields.first(where: { $0.key == "top" }), let b = fields.first(where: { $0.key == "pitch" }) {
+          let y = Double((model.treeInputs["top"] ?? "").replacingOccurrences(of:",",with:".")) ?? a.mm
+          let spacing = Double((model.treeInputs["pitch"] ?? "").replacingOccurrences(of:",",with:".")) ?? b.mm
+          Text("D5   下端边距").lineLimit(1)
+          Spacer()
+          Text(String(format: "%.6g mm", dim.value * 1000 + a.mm + b.mm - y - spacing))
+          Image(systemName: "link").help("随上端边距和孔距联动")
+        } else {
+          Text(dim.label).lineLimit(1)
+          Spacer()
+          if dim.role == "driven" { Text("参考") }
+        }
+      }.monospacedDigit().font(.callout).foregroundStyle(.secondary)
+        .padding(.leading, 30).frame(minHeight: 22)
+    }
+  }
+
+  @ViewBuilder private func feature(_ i: Int) -> some View {
+    let row = history[i]
+    let details = !row.dimensions.isEmpty || (row.curves ?? 0) > 0
+    let expanded = !folded.contains(i)
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 6) {
+        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+          .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).opacity(details ? 1 : 0)
+          .frame(width: 10)
+        Image(systemName: row.symbol).frame(width: 16).foregroundStyle(teal)
+        Text(row.name).lineLimit(1).truncationMode(.middle)
+        Spacer()
+        if row.state == "suppressed" { Text("已压缩").foregroundStyle(.secondary).font(.caption) }
+        if fields.contains(where: { $0.feature == row.number }) {
+          Image(systemName: "pencil").foregroundStyle(teal)
+        }
+      }.frame(height: 26).contentShape(Rectangle())
+        .onTapGesture {
+          if !folded.insert(i).inserted { folded.remove(i) }
+        }.help(row.name + " · ID " + row.number)
+      if expanded && details {
+        if let count = row.curves, count > 0 {
+          Text("\(count) 条曲线 · \(row.relations ?? 0) 个几何关系")
+            .font(.caption).foregroundStyle(.secondary).padding(.leading, 33).padding(.bottom, 4)
+        }
+        ForEach(row.dimensions.indices, id: \.self) { j in dimension(row.dimensions[j], row: row) }
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if instance != nil {
+        Button {
+          model.treeInstance = nil
+          model.problem = ""
+        } label: { Label("返回装配树",systemImage: "chevron.left") }
+          .buttonStyle(.link).padding(.horizontal,12).padding(.bottom,7)
+          .disabled(!model.treeInputs.isEmpty || model.busy)
+      }
+      HStack(spacing: 6) {
+        Image(systemName: "cube").foregroundStyle(teal)
+        Text(title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(title)
+        Spacer()
+        Menu {
+          Toggle("显示文件夹", isOn: $showFolders)
+          Button("展开所有特征") { folded.removeAll() }
+          Button("折叠所有特征") { folded = Set(history.indices) }
+        } label: { Image(systemName:"ellipsis.circle") }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      }.padding(.horizontal,12).padding(.bottom,8)
+      if history.count > 24 {
+        TextField("查找特征或尺寸",text:$query).textFieldStyle(.roundedBorder)
+          .padding(.horizontal,12).padding(.bottom,8)
+      }
+      Divider()
+      ScrollView {
+        LazyVStack(alignment:.leading,spacing:0) {
+          let indices = visible
+          ForEach(indices,id:\.self) { i in
+            if i == indices.first || (i > 0 && history[i-1].config != history[i].config) {
+              Text(history[i].config).font(.caption).foregroundStyle(.secondary).padding(.vertical,6)
+            }
+            feature(i)
+          }
+        }.padding(.horizontal,12)
+      }
+      Divider()
+      VStack(alignment:.leading, spacing:7) {
+        if fields.isEmpty {
+          if !history.contains(where: { ($0.curves ?? 0) > 0 }) {
+            Text("未读到可驱动的原始草图。").foregroundStyle(.secondary)
+          } else {
+            Text("此特征组合目前只能查看。").foregroundStyle(.secondary)
+          }
+          if instance == nil && !model.hasNativeEdits {
+            Button("检查原生矩形槽…") { model.selectParameter() }.controlSize(.small)
+          }
+        } else {
+          if instance != nil {
+            let count = model.display?.file.items.filter { $0.part == model.treePart?.path }.count ?? 0
+            Text("修改影响 \(count) 个实例 · 保存时复算可识别的关联配合")
+              .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+          }
+          if !model.treeInputs.isEmpty {
+            Text("尺寸待应用 · 保存时重建三维模型").font(.caption).foregroundStyle(teal)
+          }
+          HStack {
+            Button("还原") { model.treeInputs.removeAll();model.problem = "" }
+            Spacer()
+            Button(instance == nil ? "另存 SLDPRT…" : "求解并另存整套装配…") { model.saveTree() }
+              .buttonStyle(.borderedProminent)
+          }.disabled(!selectable || model.treeInputs.isEmpty)
+        }
+      }.padding(12)
+    }.font(.system(size:12.5))
+  }
+}

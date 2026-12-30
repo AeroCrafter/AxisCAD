@@ -24,7 +24,13 @@ if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];th
 fi
 cp "$R/AxisCAD.icns" "$RES"
 cp Resources/{NativeParameters,SWProfile,SWMotion}.py "$RES/"
-cp Resources/NativeDepth.py "$RES/"
+cp Resources/{NativeDepth,NativeFeatureReader,NativeDimensions,NativeSolve,NativeBores}.py "$RES/"
+KIT="${AXIS_FEATURE_READER:-"$HOME/Library/Application Support/studio.aerocrafter.AxisCAD/FeatureReader/82a1ac8"}"
+if [ -x "$KIT/AxisFeatureReader" ]; then
+    mkdir -p "$APP/Contents/Helpers"
+    cp "$KIT/AxisFeatureReader" "$APP/Contents/Helpers/"
+    cp "$KIT/FeatureReader-Licenses.txt" "$RES/"
+fi
 cp Resources/{AssemblyReader,SWAppearance}.py "$RES/"
 if [ ! -f "$R/Kernel.o" ] || [ build.sh -nt "$R/Kernel.o" ] || [ -n "$(find Sources -name '*.hpp' -newer "$R/Kernel.o" -print -quit)" ] || [ Sources/Kernel.mm -nt "$R/Kernel.o" ] || [ Sources/Kernel.h -nt "$R/Kernel.o" ];then
     clang++ -std=c++17 -O2 -fobjc-arc -Wno-deprecated-declarations -mmacosx-version-min=14.0 -I"$R/headers" -c Sources/Kernel.mm -o "$R/Kernel.o"

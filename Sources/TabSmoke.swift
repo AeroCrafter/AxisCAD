@@ -115,6 +115,68 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             }
         }
     }
+    if let path = env["AXIS_FEATURE_PROJECT"], let name = env["AXIS_FEATURE_MEMBER"] {
+        let input = URL(fileURLWithPath:path)
+        let member = input.deletingLastPathComponent().appendingPathComponent(name)
+        let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        let copy = folder.appendingPathComponent(name)
+        let edits = ["hole":4.5,"top":11.5,"fillet":2.0]
+        var poses = [[Float]]()
+        work.append { book.open([input]) }
+        work.append {
+            let n=book.current.native!
+            guard let f=n.display?.file else { preconditionFailure(n.problem) }
+            precondition(f.catalog?.count==180 && f.items.count==608 && f.unplaced==0)
+            let dimCount=f.catalog!.values.flatMap{$0}.flatMap{$0.dimensions}.filter{$0.role != nil}.count
+            print("NATIVE catalog",f.catalog!.count,dimCount,"sketch dimensions",f.editable?.count ?? 0,"editable parts")
+            tabCapture(book.current,dir,"assembly-tree")
+            let matches=f.items.indices.filter { f.items[$0].part==member.path }
+            precondition(matches.count==2)
+            poses=matches.map{f.items[$0].placement!}
+            n.inspectTree(matches[0])
+        }
+        work.append {
+            let n=book.current.native!
+            precondition(n.treePart==member && n.display!.file.editable![member.path]!.fields?.count==4)
+            n.treeInputs=edits.mapValues{String($0)}
+            precondition(book.current.unsaved)
+        }
+        work.append {
+            let n=book.current.native!
+            tabCapture(book.current,dir,"original-sketch")
+            n.saveDepth(member,n.display!.file.editable![member.path]!,mm:22,to:folder,fields:edits)
+        }
+        work.append {
+            let n=book.current.native!
+            precondition(n.source==folder.appendingPathComponent(input.lastPathComponent),n.problem)
+            guard let f=n.display?.file else { preconditionFailure(n.problem) }
+            let matches=f.items.indices.filter{f.items[$0].part==copy.path}
+            precondition(matches.count==2 && f.items.count==608 && f.unplaced==0)
+            for (i,index) in matches.enumerated() {
+                let v=f.items[index].placement!
+                precondition(abs(v[13]-poses[i][13]-0.0005)<1e-7)
+                precondition(v[12]==poses[i][12] && v[14]==poses[i][14])
+            }
+            precondition(n.status.contains("6 条"),n.status)
+            print("NATIVE verified two original instances and six constraints", n.status,folder.path)
+            n.inspectTree(matches[0])
+        }
+        work.append {
+            let n=book.current.native!
+            let f=n.display!.file
+            let fields=f.editable![copy.path]!.fields!
+            for (key,value) in edits { precondition(fields.first(where:{$0.key==key})?.mm==value) }
+            tabCapture(book.current,dir,"reopened-tree")
+            book.open([copy])
+        }
+        work.append {
+            let n=book.current.native!
+            guard let f=n.display?.file else {preconditionFailure(n.problem)}
+            precondition(f.history?.last?.dimensions.first?.value==0.002)
+            tabCapture(book.current,dir,"reopened-part")
+            print("NATIVE original sketch, bore, placement and fillet readback passed")
+        }
+    }
     if let path = env["AXIS_DEPTH_PROJECT"], let name = env["AXIS_DEPTH_PART"] {
         let input = URL(fileURLWithPath:path)
         let part = input.deletingLastPathComponent().appendingPathComponent(name)

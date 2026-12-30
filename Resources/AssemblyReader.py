@@ -16,6 +16,7 @@ ARCHIVE = Path(__file__).with_name("StepRelayNative.pyz")
 sys.path.insert(0, str(ARCHIVE.parent))
 sys.path.insert(0, str(ARCHIVE))
 from NativeDepth import annotate
+from NativeFeatureReader import catalog, embedded_parts
 from SWAppearance import Textures, pack_display, saved_lights, strings
 from sldprt.assembly import IDENTITY, AssemblyError, compose, rigid_transform
 from sldprt.blocks import find_block, read_blocks
@@ -131,6 +132,7 @@ def inspect(source, output, library):
             if display:
                 info["lights"] = saved_lights(display.inflate())
             (output / "0.mesh").write_bytes(packed)
+        catalog(source, info)
         annotate(source, info)
         result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
         return
@@ -147,7 +149,7 @@ def inspect(source, output, library):
         raise ValueError("没有可用的装配配置")
     active = next((c for c in configs if c.get("swMostRecentConfiguration") == "YES"), configs[0])
     resolver = relay["References"](source.parent, library)
-    embedded = {b.name.split("/")[-1].casefold(): b for b in blocks if b.name.startswith("ImportedComp/")}
+    embedded = embedded_parts(raw)
     output.mkdir()
     image = relay["_preview"](blocks)
     if image:
@@ -280,7 +282,7 @@ def inspect(source, output, library):
             part = component(name, models[child]) if name.lower().endswith(".sldprt") else None
             if part:
                 row["index"] = len(items)
-                items.append(dict(part, label=label, hidden=visible_off, placement=world))
+                items.append(dict(part, label=label, hidden=visible_off, placement=world, component=name.casefold()))
             else:
                 skipped(name or label)
 
@@ -291,6 +293,7 @@ def inspect(source, output, library):
         raise ValueError("装配体没有可读的缓存，请指定引用零件目录。")
     if relay["sha"](source.read_bytes()) != info["sourceSHA256"]:
         raise ValueError("读取期间装配文件已改变，请重新打开。")
+    catalog(source, info, embedded)
     annotate(source, info)
     (output / "result.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
 

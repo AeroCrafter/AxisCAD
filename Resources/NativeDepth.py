@@ -332,8 +332,15 @@ def redraw(data, shape, old, new, cached=None):
             t.end + 12,
             *bounds((cx - size, cy - size, min(levels) * new), (cx + size, cy + size, max(levels) * new)),
         )
-        if len(levels) == 2 and not near(original_size, size):
-            put(out, t.end + 280, size)
+        # The alternate layout stores strip metadata here, not a radius.
+        anchor = t.end + 280
+        if (
+            len(levels) == 2
+            and not near(original_size, size)
+            and anchor + 8 <= len(data)
+            and near(doubles(data, anchor, 1)[0], original_size)
+        ):
+            put(out, anchor, size)
         # Optional circular edge anchor following the cylinder strip.
         at = t.end + 248
         if len(levels) == 2 and at + 8 <= len(data) and near(doubles(data, at, 1)[0], old):
@@ -462,7 +469,8 @@ def checked_tree(path, shape):
 def annotate(source, info):
     """Offer potential edits by inspecting local references, never a swPath."""
     if source.suffix.lower() == ".sldprt":
-        info["history"] = read_history(source)
+        if not info.get("history"):
+            info["history"] = read_history(source)
         paths = [source]
     else:
         paths = {Path(i["part"]) for i in info["items"] if i.get("part") and i.get("placement")}
@@ -474,13 +482,45 @@ def annotate(source, info):
                     part.parent.resolve() != source.parent.resolve()
                     or part.is_symlink()
                     or not part.is_file()
-                    or part.stat().st_size > PART_LIMIT
+                    or part.stat().st_size > 2 * 1024**2
                 ):
                     continue
                 raw = part.read_bytes()
+                from NativeDimensions import discover
+
+                history = (
+                    info.get("history")
+                    if part == source
+                    else info.get("catalog", {}).get(part.name.casefold())
+                )
+                if history and "curves" in history[0]:
+                    entry = discover(raw, history)
+                    if entry.get("fields"):
+                        editable[str(part)] = entry
+                    continue
+                # The basic reader on older macOS can still validate a blind
+                # extrusion. Do not advertise unsupported sketch parameters.
                 shape = profile(raw)
-                editable[str(part)] = shape.summary(raw)
-            except (OSError, ValueError, RuntimeError, KeyError, struct.error, zlib.error, ET.ParseError):
+                history = checked_tree(part, shape)
+                from NativeDimensions import controls
+
+                fields = [f for f in controls(shape, history) if f["key"] == "height"]
+                if fields:
+                    editable[str(part)] = {**shape.summary(raw), "fields": fields, "basic": True}
+                    if part != source:
+                        info.setdefault("catalog", {})[part.name.casefold()] = history
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                KeyError,
+                IndexError,
+                ImportError,
+                OverflowError,
+                struct.error,
+                zlib.error,
+                ET.ParseError,
+            ):
                 continue
     info["editable"] = editable
 
@@ -496,8 +536,10 @@ def tree_bytes(blocks):
     return unpack(find_block(blocks, TREE), 32 * 1024**2)
 
 
-def edit_assembly(raw, part, shape, new):
+def edit_assembly(raw, part, shape, new, path, plan):
     from AssemblyReader import DisplayLists
+    from NativeBores import Perforated, reshape, verify_cached_faces
+    from NativeDimensions import Plate, plate_mesh
 
     blocks = read_blocks(raw)
     if not find_block(blocks, TREE):
@@ -516,25 +558,35 @@ def edit_assembly(raw, part, shape, new):
     check(len(models) == 1 and models[0].get("swConfigurationId") == "0", "零件配置不唯一。")
     model = models[0]
     original = model.get("swBoundingBox", "").split()
-    expected = shape.box(shape.height)
-    check(similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。")
-    # Keep all literal XML including namespaces, unrelated attributes and order.
-    # Only the Z maximum of this one model changes.
-    hits = 0
+    # An internal bore may have a complete face cache but no XML bounds.
+    # Keep the XML byte-identical in that case. Validate every face below.
+    verify_faces = model.get("swBoundingBox") is None and isinstance(shape, Perforated)
+    if verify_faces:
+        check(shape.envelope == new.envelope)
+        updated = xml
+    else:
+        check(len(original) == 6, "装配没有保存可核验的零件边界，无法更新引用。")
+        expected = shape.box(shape.height)
+        check(similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。")
+        # Keep all literal XML including namespaces, unrelated attributes and order.
+        # Change this part's envelope and only the instances selected by the solver.
+        box = new.box(new.height)
+        extents = [v if near(float(v), q) else repr(q) for v, q in zip(original, box[6:9] + box[3:6])]
+        hits = 0
 
-    def change(match):
-        nonlocal hits
-        node = match.group()
-        if not re.search(rb'\bid="' + re.escape(model.get("id").encode()) + rb'"', node):
-            return node
-        hits += 1
-        value = " ".join(original[:5] + [repr(new)]).encode()
-        return re.sub(rb'swBoundingBox="[^"]*"', b'swBoundingBox="' + value + b'"', node)
+        def change(match):
+            nonlocal hits
+            node = match.group()
+            if not re.search(rb'\bid="' + re.escape(model.get("id").encode()) + rb'"', node):
+                return node
+            hits += 1
+            value = " ".join(extents).encode()
+            return re.sub(rb'swBoundingBox="[^"]*"', b'swBoundingBox="' + value + b'"', node)
 
-    updated = re.sub(rb"<swModel\s[^>]*>", change, xml)
-    check(hits == 1 and updated != xml)
-    model.set("swBoundingBox", " ".join(original[:5] + [repr(new)]))
-    check(ET.tostring(ET.fromstring(updated)) == ET.tostring(tree), "装配引用或位置发生变化。")
+        updated = re.sub(rb"<swModel\s[^>]*>", change, xml)
+        check(hits == 1)
+        model.set("swBoundingBox", " ".join(extents))
+        check(ET.tostring(ET.fromstring(updated)) == ET.tostring(tree), "装配引用或位置发生变化。")
     display = DisplayLists(blocks, None)
     check(display.block and display.block.expanded <= 256 * 1024**2)
     display.index()
@@ -545,11 +597,27 @@ def edit_assembly(raw, part, shape, new):
         section = display.data[a:b]
         if not next(iter_tables(section), None):
             continue
-        pixels[a:b] = redraw(section, shape, shape.height, new)
+        if isinstance(shape, Perforated):
+            if verify_faces:
+                verify_cached_faces(section, shape)
+            changed_section = reshape(section, shape, new)
+        elif isinstance(shape, Plate):
+            from NativeParameters import no_inversions
+
+            changed_section = plate_mesh(section, shape, new)
+            no_inversions(section, changed_section)
+        else:
+            changed_section = redraw(section, new, shape.height, new.height, shape)
+        check(len(changed_section) == b - a)
+        pixels[a:b] = changed_section
         changed += 1
     check(changed == 1, "装配中没有唯一的本地显示记录，未修改。")
+    edits = {TREE: updated, DISPLAY: pixels}
+    plan.apply(path, raw, tree, model.get("id"), display.data, edits)
     del display
-    return rewrite(raw, {TREE: updated, DISPLAY: pixels})
+    if edits[TREE] == xml:
+        del edits[TREE]
+    return rewrite(raw, edits)
 
 
 def project_files(source, raw):
@@ -599,34 +667,51 @@ def save(source, target, job):
         digest(data) == job["partSHA"] and digest(original) == job["sourceSHA"],
         "读取后源文件已改变，请重新打开。",
     )
-    shape = profile(data)
-    new = float(job["mm"]) / 1000
-    history = checked_tree(part, shape)
-    result = edit_part(data, shape, new)
+    from NativeDimensions import change, check_tree
+    from NativeSolve import Plan
+
+    detailed = "fields" in job
+    if detailed:
+        shape, new, result, history = change(part, data, job["fields"])
+    else:
+        shape = profile(data)
+        history = checked_tree(part, shape)
+        result = edit_part(data, shape, float(job["mm"]) / 1000)
+        new = profile(result)
     files = project_files(source, original) if assembly else [part]
     check(part in files, "此零件不属于当前装配。")
+    plan = Plan(files, part, shape, new)
     check(assembly or target.suffix.lower() == ".sldprt", "请选择 SLDPRT 文件。")
     with tempfile.TemporaryDirectory(prefix=".axiscad-", dir=target.parent) as tmp:
         folder = Path(tmp) / "native"
         folder.mkdir()
         copy = folder / (part.name if assembly else target.name)
         copy.write_bytes(result)
-        history_after = checked_tree(copy, profile(copy.read_bytes()))
-        for feature in history:
-            if feature["type"] == "moExtrusion_c":
-                feature["dimensions"][0]["value"] = new
-        check(history == history_after, "回读时原始特征有差异。")
+        check(copy.read_bytes() == result, "零件副本校验失败。")
+        if detailed:
+            check_tree(copy, history)
+        else:
+            history_after = checked_tree(copy, profile(copy.read_bytes()))
+            for feature in history:
+                if feature["type"] == "moExtrusion_c":
+                    feature["dimensions"][0]["value"] = new.height
+            check(history == history_after, "回读时原始特征有差异。")
         touched = []
         for path in files:
             if path == part:
                 continue
             before = original if path == source else path.read_bytes()
-            after = edit_assembly(before, part, shape, new) if path.suffix.lower() == ".sldasm" else before
+            after = (
+                edit_assembly(before, part, shape, new, path, plan)
+                if path.suffix.lower() == ".sldasm"
+                else before
+            )
             if after != before:
                 touched.append(path.name)
             dest = folder / path.name
             dest.write_bytes(after)
             check(digest(dest.read_bytes()) == digest(after))
+        plan.verify(folder)
         check(not assembly or source.name in touched, "未找到总装中的零件记录。")
         check(
             digest(part.read_bytes()) == job["partSHA"] and digest(source.read_bytes()) == job["sourceSHA"],
@@ -638,10 +723,14 @@ def save(source, target, job):
         rename = ctypes.CDLL(None, use_errno=True).renamex_np
         if rename(os.fsencode(folder if assembly else copy), os.fsencode(target), 4) != 0:  # RENAME_EXCL
             raise OSError(ctypes.get_errno(), "无法在所选位置新建副本。")
-    return dict(files=len(files), updated=touched, **profile(result).summary(result))
+    summary = new.summary(result) if isinstance(new, Round) else {"sha": digest(result)}
+    if hasattr(new, "volume"):
+        summary["volume"] = new.volume() * 1e9
+    return dict(files=len(files), updated=touched, solved=plan.report, **summary)
 
 
 if __name__ == "__main__":
+    sys.modules["NativeDepth"] = sys.modules[__name__]
     try:
         print(
             json.dumps(save(Path(sys.argv[2]), Path(sys.argv[3]), json.load(sys.stdin)), ensure_ascii=False)

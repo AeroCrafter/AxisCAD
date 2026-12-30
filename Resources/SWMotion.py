@@ -83,7 +83,7 @@ class Record:
     at: int
     end: int = 0
 
-    def operand(self, data, pose):
+    def operand(self, data, pose, *, point_offset=181):
         positions = [i + self.at for i in occurrences(data[self.at : self.end], pose)]
         require(len(positions) == 3 and positions[2] - positions[1] == 108)
         first, _, current = positions
@@ -93,7 +93,7 @@ class Record:
             current + 237 <= self.end
             and struct.unpack_from("<I", data, current + 113)[0] == self.number
         )
-        origin = current + 181
+        origin = current + point_offset
         point = struct.unpack_from("<3d", data, origin)
         axis = struct.unpack_from("<3d", data, origin + 24)
         require(math.isclose(math.hypot(*axis), 1, abs_tol=1e-8))
