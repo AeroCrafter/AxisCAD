@@ -101,7 +101,7 @@ struct Inspector:View{
                         if ["pad","cut","surface"].contains(f.kind) {
                             ExtrudeDirections(s:s,f:$f)
                         }
-                        if f.kind=="revolve"{RevolveDirections(f:$f)}
+                        if f.kind=="revolve"{RevolveDirections(s:s,f:$f)}
                         if ["pad","cut","revolve"].contains(f.kind){ThinOptions(f:$f)}
                     }
                     if f.kind=="reference" {

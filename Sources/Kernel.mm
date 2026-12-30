@@ -282,7 +282,19 @@ static pair<double,double> throughSpan(D f,P origin,V direction){
 #include "Machining.hpp"
 #include "DirectFeatures.hpp"
 #include "EndConditions.hpp"
-static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape()){
+struct Item{Shape s;string name;string color;bool assembly=false;};
+using Model=map<string,Item>;
+static Item get(const Model&m,const string&key){
+    auto it=m.find(key);need(it!=m.end(),"请先在视图中选中目标实体，或恢复上游特征");return it->second;
+}
+static TopTools_IndexedMapOfShape allEdges(const Shape&s){
+    TopTools_IndexedMapOfShape es;TopExp::MapShapes(s,TopAbs_EDGE,es);return es;
+}
+static Shape edgeOf(const Shape&s,int k){
+    auto es=allEdges(s);need(k>=1&&k<=es.Extent(),"请在边附近单击选择一条边");return es(k);
+}
+#include "RevolveLimits.hpp"
+static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model *history=nullptr){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
     if(type=="rib")return direct::rib(f);
@@ -394,21 +406,7 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape()){
         if(refs.empty())return wire;
         refs.push_back(wire);return compound(refs);
     }
-    if(type=="revolve"){
-        double first=pos(p,@"angle",360),back=0.;
-        if(val(p,@"revMid")){first*=.5;back=first;}
-        else if(val(p,@"revTwo"))back=pos(p,@"angle2",45);
-        need(first+back<=360.+1e-9,"两个方向的旋转角之和不能超过 360°");
-        const double tilt=val(p,@"axisAngle")*M_PI/180.;
-        V normal=cos(tilt)*pl.u-sin(tilt)*pl.v;
-        V direction=sin(tilt)*pl.u+cos(tilt)*pl.v;
-        if(val(p,@"flipRev"))direction.Reverse();
-        P pivot=pl.o.Translated(val(p,@"pivot")*normal);
-        Shape v=val(p,@"solid",1)?face:wire;
-        if(back>0)v=rotate(v,pivot,direction,-back*M_PI/180.);
-        BRepPrimAPI_MakeRevol body(v,gp_Ax1(pivot,direction),min(360.,first+back)*M_PI/180.,true);
-        need(body.IsDone(),"旋转失败，请检查轴线是否穿过轮廓。");return body.Shape();
-    }
+    if(type=="revolve")return turn::revolve(val(p,@"solid",1)?face:wire,f,history,pl);
     need(abs(depth)>.0001,"拉伸长度不能为零");
     Shape seed=type=="surface"?Shape(wire):Shape(face);
     double start=val(p,@"startOffset"),sign=depth<0 ? -1.:1.;
@@ -434,17 +432,6 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape()){
     return BRepPrimAPI_MakePrism(seed,depth*pl.n).Shape();
 }
 
-struct Item{Shape s;string name;string color;bool assembly=false;};
-using Model=map<string,Item>;
-static Item get(const Model&m,const string&key){
-    auto it=m.find(key);need(it!=m.end(),"请先在视图中选中目标实体，或恢复上游特征");return it->second;
-}
-static TopTools_IndexedMapOfShape allEdges(const Shape&s){
-    TopTools_IndexedMapOfShape es;TopExp::MapShapes(s,TopAbs_EDGE,es);return es;
-}
-static Shape edgeOf(const Shape&s,int k){
-    auto es=allEdges(s);need(k>=1&&k<=es.Extent(),"请在边附近单击选择一条边");return es(k);
-}
 static vector<P> samples(const TopoDS_Edge&e){
     vector<P> a;if(BRep_Tool::Degenerated(e))return a;BRepAdaptor_Curve c(e);
     if(c.GetType()==GeomAbs_Line){a.push_back(c.Value(c.FirstParameter()));a.push_back(c.Value(c.LastParameter()));return a;}
@@ -681,7 +668,7 @@ static Shape terminatedShape(const Model &model,D f){
         auto shape=get(model,key).s;
         return makeShape(style,f,shape);
     }
-    return makeShape(f[@"kind"],endReference(model,f));
+    return makeShape(f[@"kind"],endReference(model,f),Shape(),&model);
 }
 #include "PatternKernel.hpp"
 static Shape placed(const Shape&shape,NSArray*values){
@@ -925,6 +912,7 @@ static D details(const Shape&s,int face,P p){
 }
 
 // Orthographic hidden-line extraction. Drawing curves are sampled for display and PDF only.
+#include "ReferencePick.hpp"
 static NSArray* projections(const Shape&s){
     NSMutableArray *views=[NSMutableArray array];
     for(int i=0;i<3;i++){
@@ -1055,6 +1043,12 @@ static D flow(const Shape&body,D args){
             NSString* action=args[@"action"];
             if([action isEqual:@"trimCurve"])return trimcurve::query(args);
             if([action isEqual:@"sketch"])return solve::sketch(args);
+            if([action isEqual:@"referencePick"]){
+                const int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"当前特征之前没有可用的参考。");
+                auto id=str(args[@"id"]);
+                return referencePick(get(_current,id).s,get(_steps[before-1],id).s,args);
+            }
             if([action isEqual:@"endPreview"]){
                 D f=args[@"feature"];
                 const int before=int(val(args,@"before"));

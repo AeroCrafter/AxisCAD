@@ -95,6 +95,7 @@ final class Studio:ObservableObject {
     @Published var holePage = 0
     @Published var pickNeutral=false
     @Published var pickingLimit=false
+    @Published var pickingTurn:String?
     @Published var pickingMate=false
     @Published var solo=""
     @Published var search=""
@@ -204,7 +205,8 @@ final class Studio:ObservableObject {
         ("拔模安装板","draft",Project.moldPlate),
         ("加强筋支座","rib",Project.ribbedBracket),
         ("方程式安装板","equations",Project.equationPlate),
-        ("斜顶板支座","pad",Project.inclinedSupport)
+        ("斜顶板支座","pad",Project.inclinedSupport),
+        ("双向旋转弯座","revolve",Project.returnBend)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -314,6 +316,7 @@ final class Studio:ObservableObject {
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
         if pickBodyReference(pick) || selectMachining(pick){return}
+        if pickingTurn != nil{chooseTurn(pick);return}
         if pickingLimit{chooseEndFace(pick);return}
         if let hit=pick,let item=doc.features.first(where:{$0.id==hit.id}),selectGuide(item){return}
         guard let hit=pick else{clearSelection();return}

@@ -291,7 +291,7 @@ extension Studio {
         choosingPlane=false
         pendingFeature=nil
         pendingTool=nil
-        pickingLimit=false
+        pickingLimit=false;pickingTurn=nil
         stagedSketch=nil
         sketching=false
         sketchBlank=false
@@ -318,6 +318,7 @@ extension Studio {
         if trimming{finishTrim(cancel:true);return}
         if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if sketching && !curves.picks.isEmpty{curves.picks=[];return}
+        if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
         if sketching && (smartDimension || !sketchTool.isEmpty) {
@@ -336,7 +337,7 @@ extension Studio {
         let before = doc.features.firstIndex { $0.id == f.id } ?? doc.activeCount
         let job=DispatchWorkItem { [weak self] in
             let r:Dict
-            if f.limited{
+            if f.limited || f.hasRotationRefs{
                 r=baseKernel.request(["action":"endPreview","feature":record,"before":before])
             }else if f.previewsBody{
                 r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])

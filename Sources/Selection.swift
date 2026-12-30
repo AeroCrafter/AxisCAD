@@ -15,9 +15,10 @@ extension Studio{
         show(selectionFilter == .none ? "已清除选择过滤器":selectionFilter.label+"   ·   F6 关闭")
     }
     func filtered(_ p:Pick?,tolerance:Double)->Pick?{
-        let snapToVertex=pickingLimit && draft?.termination==3
-        guard var pick=p,!busy,(!hasCommand || snapToVertex) else{return p}
-        let filter:SelectionFilter=snapToVertex ? .vertex:selectionFilter
+        let snapToVertex=(pickingLimit && draft?.termination==3) || turnSelection == .vertex
+        let snapToEdge=turnSelection == .edge
+        guard var pick=p,!busy,(!hasCommand || snapToVertex || snapToEdge) else{return p}
+        let filter:SelectionFilter=snapToVertex ? .vertex:snapToEdge ? .edge:selectionFilter
         switch filter{
         case .none,.face:return pick
         case .body:return Pick(id:pick.id)

@@ -50,6 +50,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var finish:Finish?
     var sourcePose:[Double]?
     var draftFaces:[Int]?
+    var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
     var net:SketchNetwork?
@@ -79,6 +80,7 @@ struct Feature: Codable, Identifiable, Equatable {
         out["other"]=other;out["skip"]=skip;out["color"]=color
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
+        if hasRotationRefs{out["revolveRefs"]=try turnRecord()}
         out["file"]=file;out["openings"]=openings ?? []
         out["contours"]=loops
         return out
@@ -102,7 +104,10 @@ struct Feature: Codable, Identifiable, Equatable {
             if profile==1{a=["d"]}else if profile<3{a=["w","h"]}
             else if profile==6{a=["span","d","rotation"]}
             else if profile==7{a=["sides","d","rotation"]}
-            if kind=="revolve"{a+=["angle","pivot"]}else if !limited && kind != "sketch" && !(kind=="cut" && p["through"]==1){a+=["depth"]}
+            if kind=="revolve"{
+                if revolveRefs?["forward"]==nil{a.append("angle")}
+                if revolveRefs?["axis"]==nil{a.append("pivot")}
+            }else if !limited && kind != "sketch" && !(kind=="cut" && p["through"]==1){a+=["depth"]}
         }else{
             switch kind {
             case "hole":a=["d"];if p["four"]==1{a+=["px","py"]};if p["through"] != 1{a+=["depth"]};a+=["head"];if (p["head"] ?? 0)>0 && p["cone"] != 1{a+=["recess"]}

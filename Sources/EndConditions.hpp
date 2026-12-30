@@ -15,6 +15,16 @@ static Shape prism(const Shape &seed,V step){
     need(feature.IsDone(),"无法从轮廓创建拉伸。");
     return feature.Shape();
 }
+static Shape positiveSide(const Shape &tool,const P &onPlane,const V &inside){
+    // A bounded tool works for both solids and sheet faces. Classifying
+    // open shells against an unbounded half-space loses faces in OCCT 7.8.
+    const auto envelope=boxOf(tool);
+    const P low=envelope.CornerMin(),high=envelope.CornerMax();
+    const double reach=low.Distance(onPlane)+low.Distance(high)+1.;
+    gp_Ax2 frame(onPlane,gp_Dir(inside));
+    frame.SetLocation(onPlane.Translated(-reach*(V(frame.XDirection())+V(frame.YDirection()))));
+    return BRepPrimAPI_MakeBox(frame,2*reach,2*reach,reach).Shape();
+}
 static Shape toPlane(const Shape &seed,const Plane &pl,D p,double start,bool sheet){
     need(p[@"endStation"]!=nil,"请选择终止面或顶点。");
     const double station=val(p,@"endStation");
@@ -50,14 +60,7 @@ static Shape toPlane(const Shape &seed,const Plane &pl,D p,double start,bool she
     need(isfinite(length)&&length<1.e6,"拉伸长度超出范围，请选择其他终止面。");
     auto tool=prism(seed,copysign(length+max(.1,length*.01),first)*pl.n);
     const P onPlane=origin.Translated(target*n);
-    // A bounded tool works for both solids and sheet faces. Classifying
-    // open shells against an unbounded half-space loses faces in OCCT 7.8.
-    const auto envelope=boxOf(tool);
-    const P low=envelope.CornerMin(),high=envelope.CornerMax();
-    const double reach=low.Distance(onPlane)+low.Distance(high)+1.;
-    gp_Ax2 frame(onPlane,gp_Dir(-side*n));
-    frame.SetLocation(onPlane.Translated(-reach*(V(frame.XDirection())+V(frame.YDirection()))));
-    Shape half=BRepPrimAPI_MakeBox(frame,2*reach,2*reach,reach).Shape();
+    auto half=positiveSide(tool,onPlane,-side*n);
     BRepAlgoAPI_Common trim(tool,half);
     need(trim.IsDone() && valid(trim.Shape()),"斜面裁剪失败，请检查参考平面和轮廓。");
     Shape result=trim.Shape();

@@ -60,15 +60,17 @@ extension Feature {
         if kind=="dome"{keys=["height"]}
         if kind=="thicken"{keys=["thickness"]}
         if kind=="revolve"{
-            if p["revTwo"]==1{keys.append("angle2")}
-            keys.append("axisAngle")
+            if p["revTwo"]==1 && revolveRefs?["back"]==nil{keys.append("angle2")}
+            if revolveRefs?["axis"]==nil{keys.append("axisAngle")}
+            if revolveRefs?["forward"]?.kind == .offset{keys.append("revGap")}
+            if revolveRefs?["back"]?.kind == .offset{keys.append("revGap2")}
         }
         if ["pad","cut","surface"].contains(kind){if p["secondDir"]==1 {keys.append("depth2")};keys.append("startOffset")}
         if p["thin"]==1{keys.append("wall");if p["wallMode"]==2{keys.append("wall2")}}
         if (kind=="fillet" && p["variable"]==1) || (kind=="chamfer" && p["chamferMode"]==1){keys.append("r2")}
         if kind=="chamfer",p["chamferMode"]==2{keys.append("chamferAngle")}
         if limited,p["limitPlane"]==2{keys.append("surfaceGap")}
-        let labels=["draftAngle":"拔模角度","angle2":"反向角度","axisAngle":"轴线角度","height":"高度","wall":"壁厚","wall2":"另一侧厚度","surfaceGap":"等距距离","chamferAngle":"倒角角度",
+        let labels=["revGap":"方向 1 等距","revGap2":"方向 2 等距","draftAngle":"拔模角度","angle2":"反向角度","axisAngle":"轴线角度","height":"高度","wall":"壁厚","wall2":"另一侧厚度","surfaceGap":"等距距离","chamferAngle":"倒角角度",
                     "thickness":"厚度","r2":"终点半径","turns":"圈数","startAngle":"起始角度"]
         let countKeys=["sides","count","rows"]
         for k in keys {

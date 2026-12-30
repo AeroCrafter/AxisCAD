@@ -95,18 +95,15 @@ extension Studio{
         guard var f=draft,f.limited else{return}
         guard let hit=pick else{notice(f.endPrompt);return}
         do{
+            var resolved=hit
             let basis:[Double]
             if f.termination==4{
                 guard parts.contains(where:{$0.id==hit.id && ($0.surf["solids"] as? Int ?? 0)>0}) else{
                     throw StatusError("请选择封闭实体。")
                 }
                 basis=[]
-            }else if f.termination==3{basis=[]}
-            else{
-                let r=kernel.request(["action":"info","id":hit.id,"face":hit.face,"point":hit.point])
-                basis=r["basis"] as? [Double] ?? []
-            }
-            try f.setLimit(hit,basis)
+            }else{(resolved,basis)=try priorReference(hit,for:f)}
+            try f.setLimit(resolved,basis)
             draft=f;pickingLimit=false;show("已选择终止"+f.endLabel)
         }catch{notice(error.localizedDescription)}
     }
@@ -158,43 +155,6 @@ struct ThinOptions:View {
             let flip=f.p["wallFlip"]==1
             thickness("wall",mode==1 ? "总厚度":flip ? "内侧厚度":"外侧厚度")
             if mode==2{thickness("wall2",flip ? "外侧厚度":"内侧厚度")}
-        }
-    }
-}
-
-struct RevolveDirections:View {
-    @Binding var f:Feature
-    func field(_ k:String,_ label:String,_ fallback:Double)->some View{
-        Scalar(title:label,value:Binding(get:{f.p[k] ?? fallback},set:{f.p[k]=$0}))
-    }
-    var body:some View{
-        Caption("旋转轴")
-        Picker("轴线",selection:Binding(get:{
-            let angle=f.p["axisAngle"] ?? 0
-            return angle==0 ? 0:angle==90 ? 1:2
-        },set:{v in f.p["axisAngle"]=v==0 ? 0:v==1 ? 90:45})){
-            Text("竖直").tag(0);Text("水平").tag(1);Text("自定义").tag(2)
-        }.pickerStyle(.segmented).labelsHidden()
-        field("axisAngle","轴线角度 °",0)
-        field("pivot","轴线偏距",0)
-        Caption("方向 1")
-        HStack{
-            Button{f.p["flipRev"]=f.p["flipRev"]==1 ? 0:1}label:{
-                Image(systemName:f.p["flipRev"]==1 ? "arrow.counterclockwise":"arrow.clockwise")
-            }.help("反向").disabled(f.p["revMid"]==1)
-            Picker("终止条件",selection:Binding(get:{f.p["revMid"]==1},set:{on in
-                f.p["revMid"]=on ? 1:0;if on{f.p["revTwo"]=0}
-            })){
-                Text("给定深度").tag(false);Text("两侧对称").tag(true)
-            }.labelsHidden()
-        }
-        field("angle",f.p["revMid"]==1 ? "总角度 °":"角度 °",360)
-        if f.p["revMid"] != 1{
-            Toggle("方向 2",isOn:Binding(get:{f.p["revTwo"]==1},set:{on in
-                f.p["revTwo"]=on ? 1:0
-                if on && (f.p["angle"] ?? 360)>=360{f.p["angle"]=180}
-            })).toggleStyle(.checkbox)
-            if f.p["revTwo"]==1{field("angle2","反向角度 °",45)}
         }
     }
 }

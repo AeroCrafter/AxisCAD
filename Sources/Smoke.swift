@@ -237,7 +237,9 @@ func smoke(_ s:Studio,folder:String){
         }
         return
     }
-    var i = -24
+    let rotationOnly=ProcessInfo.processInfo.environment["AXIS_REVOLVE_TEST"]==folder
+    var i = rotationOnly ? 145:-24
+    if rotationOnly{s.openSample(17)}
     let source=dir.appendingPathComponent("Mount.axis")
     let multi=dir.appendingPathComponent("fixture.step")
     let assembly=dir.appendingPathComponent("Components.axis")
@@ -1268,6 +1270,64 @@ func smoke(_ s:Studio,folder:String){
                 let level=s.kernel.request(["action":"mass","keys":["post0"]])["volume"] as! Double
                 precondition(abs(level-Double.pi*49*(43.32-9))<0.001)
                 print("PASS inclined body termination, reference edit, face offset, regenerated preview, vertex snap and archive")
+                s.dirty=false;s.openSample(17)
+            case 145:
+                precondition(s.parts.count==3 && s.doc.fileRevision==14)
+                let expected=Double.pi*3600
+                let volume=s.kernel.request(["action":"mass","keys":["arc"]])["volume"] as! Double
+                precondition(abs(volume-expected)<1e-5)
+                s.url=dir.appendingPathComponent("Turn.axis")
+                s.archive()
+                let export=s.kernel.request(["action":"export","format":"step","keys":s.parts.map(\.id),"file":dir.appendingPathComponent("Turn.step").path])
+                precondition(export["error"]==nil)
+                record(dir,"return-bend")
+                s.edit(s.doc.features[3])
+                s.changeTurn("forward",to:.vertex)
+                // Drilling the downstream hole can renumber every face.
+                // Pick the current top plane, then map the result to the earlier solid.
+                var visibleTop:Int?
+                let lug=s.parts.first{$0.id=="lug0"}!
+                let faces=lug.surf["ends"] as! [Int]
+                for index in faces.indices{
+                    let data=s.kernel.request(["action":"info","id":"lug0","face":index,"point":[0,24,5]])
+                    guard let frame=data["basis"] as? [Double],abs(frame[2]-5)<1e-6 else{continue}
+                    visibleTop=index;break
+                }
+                let snap=s.filtered(Pick(id:"lug0",face:visibleTop!,point:[0,24,5]),tolerance:0.05)
+                precondition((snap?.vertex ?? 0)>0)
+                s.select(snap)
+                precondition(s.pickingTurn==nil && s.draft?.revolveRefs?["forward"]?.kind == .vertex)
+            case 146:
+                precondition(s.previewMesh != nil)
+                record(dir,"revolve-references")
+                s.apply()
+            case 147:
+                precondition(s.doc.features[3].revolveRefs?["forward"]?.vertex ?? 0 > 0)
+                s.url=dir.appendingPathComponent("TurnVertex.axis")
+                s.archive();s.open(s.url)
+            case 148:
+                precondition(s.doc.revision==14)
+                var next=s.doc
+                next.features[0].p["x"]=0
+                s.rebuild(next)
+            case 149:
+                let theta=atan2(24.0,10.0)+Double.pi*0.5
+                let volume=s.kernel.request(["action":"mass","keys":["arc"]])["volume"] as! Double
+                precondition(abs(volume-3600*theta)<1e-4)
+                s.edit(s.doc.features[3])
+                s.changeTurn("back",to:.offset);s.draft?.p["revGap2"]=3
+            case 150:
+                precondition(s.previewMesh != nil && s.draft?.revolveRefs?["back"]?.kind == .offset)
+                s.apply()
+            case 151:
+                let v=s.kernel.request(["action":"mass","keys":["arc"]])["volume"] as! Double
+                let angle=atan2(24.0,10.0)
+                func areaAt(_ r:Double)->Double{(r*r*acos(3/r)-3*sqrt(r*r-9))*0.5}
+                precondition(abs(v-3600*angle-10*(areaAt(36)-areaAt(24)))<1e-3)
+                s.historyStep(false)
+            case 152:
+                precondition(s.doc.features[3].revolveRefs?["back"]?.kind == .plane)
+                print("PASS two-sided revolution, model vertex snap, planar and offset stops, actual preview, undo, archive and upstream edit")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
