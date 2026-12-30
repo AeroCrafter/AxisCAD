@@ -50,10 +50,8 @@ func saveDialogSmoke(_ book:DocumentBook,folder:String) {
                 precondition(!s.dirty && FileManager.default.fileExists(atPath:file.path),s.problem)
                 book.newModel(false);book.close(s);book.open([file])
             case 7:
-                guard let native=s.native,let display=native.display else{fatalError(s.native?.problem ?? s.problem)}
-                precondition(native.source==file && display.file.visible==1 && display.file.faces>0)
-                print("OPENED",display.file.faces,"faces")
-                book.restoreDesign(native)
+                precondition(s.native==nil && s.nativeTarget?.main==file && s.parts.count==1 && !s.unsaved)
+                print("OPENED directly in the part workspace",s.doc.features.count,"features")
             case 8:
                 precondition(s !== original && s.doc.features==original.doc.features && s.parts.count==1)
                 book.newModel(true)

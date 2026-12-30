@@ -67,23 +67,26 @@ final class DocumentBook:ObservableObject {
         next.name=sample.name
         next.rebuild(sample.make(),mode:3,fit:true)
     }
-    func open(_ files:[URL],drawing:Bool=false,as kind:DocumentKind?=nil){
+    func open(_ files:[URL],drawing:Bool=false,as kind:DocumentKind?=nil,original:Bool=false){
         current.chooser?.finish()
         guard canSwitch else{return}
         for file in files{
             let url=file.standardizedFileURL.resolvingSymlinksInPath()
-            if let old=tabs.first(where:{($0.url ?? $0.nativeTarget?.main ?? $0.openedFrom)?.standardizedFileURL.resolvingSymlinksInPath()==url && ($0.drawingFile != nil)==drawing}){
+            let solidWorks=NativeSWEngine.formats.contains(file.pathExtension.lowercased())
+            if let old=tabs.first(where:{ tab in
+                guard (tab.drawingFile != nil) == drawing else { return false }
+                if solidWorks && (original ? tab.native == nil : tab.inspectOriginal) {return false}
+                let stored=tab.url ?? tab.nativeTarget?.main ?? tab.openedFrom
+                return stored?.standardizedFileURL.resolvingSymlinksInPath()==url
+            }){
                 activate(old)
                 continue
             }
             let tab=fresh()
             tab.name=file.deletingPathExtension().lastPathComponent
             tab.openedFrom=file
-            if NativeSWEngine.formats.contains(file.pathExtension.lowercased()){
-                let editor=NativeDocument(file)
-                editor.owner=tab
-                tab.native=editor
-                editor.load()
+            if solidWorks {
+                tab.openNativeFile(file,original:original)
             }else{
                 tab.loadFile(file,forDrawing:drawing,as:kind)
             }
@@ -155,6 +158,7 @@ extension Studio {
     var unsaved:Bool{dirty || draftChanged || native?.changes.isEmpty==false || native?.hasNativeEdits==true || native?.treeInputs.isEmpty==false}
     var tabTitle:String {
         let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? nativeTarget?.main.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
+        if inspectOriginal && native != nil { return name+" · 原始记录"+(unsaved ? " *":"") }
         if let source=native?.source, let book, book.tabs.contains(where: { $0 !== self && $0.native?.source.lastPathComponent == name }) {
             return name + " · " + source.deletingLastPathComponent().lastPathComponent + (unsaved ? " *" : "")
         }
@@ -195,6 +199,8 @@ private struct DocumentTab:View {
         .contextMenu{
             if let file=s.native{
                 Button("恢复 AxisCAD 设计历史…"){book.activate(s);book.restoreDesign(file)}.disabled(s.working)
+            }else if let file=s.nativeFileURL{
+                Button("查看 SOLIDWORKS 原始特征和属性"){book.open([file],original:true)}.disabled(s.working)
             }
         }
         .onHover{hover=$0}

@@ -1,8 +1,8 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// A destination belongs to one document tab. Only a successful Save or Save
-/// As binds it. An export, including an export of a subset, never binds it.
+/// Bind a tab only to a verified design or a successful Save/Save As.
+/// An export, including an export of a subset, never binds it.
 struct NativeSaveTarget {
     let destination:URL
     let main:URL
@@ -100,7 +100,7 @@ extension Studio {
     func noteSaved(_ project:Project,file:URL){
         name=file.deletingPathExtension().lastPathComponent
         savedSketch=sketching ? draft.map{SketchSave(sketch:$0,blank:sketchBlank,project:project)}:nil
-        dirty=false;openedFrom=nil
+        dirty=false;openedFrom=nil;nativeRing=nil
         remember(file);show("已保存 "+file.lastPathComponent)
     }
     func saveProject(_ file:URL,project:Project)throws{
@@ -157,6 +157,23 @@ extension Studio {
         guard !busy,waiting==nil else{show("模型仍在处理，请稍后保存。");return}
         if !modelOnly,drawingFile != nil{saveDrawing(asCopy:asCopy);return}
         do{
+            if !asCopy, nativeFileURL != nil, !unsaved {
+                show("文件已是最新版本")
+                return
+            }
+            if !asCopy, let source=nativeRing {
+                let project=try projectForSave()
+                if let dimensions=source.dimensions(in:project),NativeSaveTarget.canUpdate(source.url){
+                    saveRing(source,project:project,dimensions:dimensions)
+                    return
+                }
+                if hasCommand || parts.count != 1 || parts.count != showing.count || !MacSolidWorks.available(forAssembly:false) {
+                    chooseProject(project,asCopy:true)
+                }else{
+                    chooseLocal2025(asCopy:true)
+                }
+                return
+            }
             if !asCopy,let file=url{
                 try saveProject(file,project:projectForSave())
                 return
@@ -173,7 +190,7 @@ extension Studio {
             if hasCommand || parts.isEmpty || parts.count != showing.count || !MacSolidWorks.available(forAssembly:doc.assembly == true) || (doc.assembly != true && parts.count>1){
                 chooseProject(try projectForSave(),asCopy:asCopy)
             }else{
-                chooseLocal2025(asCopy:asCopy)
+                chooseLocal2025(asCopy:asCopy || nativeFileURL != nil)
             }
         }catch{saveProblem(error.localizedDescription)}
     }

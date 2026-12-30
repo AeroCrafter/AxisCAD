@@ -27,6 +27,10 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     let initial=book.current
     let env=ProcessInfo.processInfo.environment
+    if let input=env["AXIS_DIRECT_PARTS"] {
+        directOpenSmoke(book,dir:dir,input:URL(fileURLWithPath:input),desktop:env["AXIS_DIRECT_DESKTOP"],capture:tabCapture)
+        return
+    }
     if env["AXIS_PART_ROUNDTRIP"]=="1" {
         partRoundTripSmoke(book,dir,washer:env["AXIS_WASHER"],capture:tabCapture)
         return
@@ -77,7 +81,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
     }
     for (index,url) in inputs.enumerated(){
         work.append{
-            book.current.open(url)
+            book.open([url],original:true)
         }
         work.append{
             let s=book.current
@@ -86,7 +90,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             precondition(native.source==url && s.saveExtension==url.pathExtension.uppercased())
             precondition(data.visible>0 && data.faces>0 && display.nodes.count==data.items.count)
             let count=book.tabs.count
-            book.open([url])
+            book.open([url],original:true)
             precondition(book.tabs.count==count && book.current===s)
             let destination=dir.appendingPathComponent(UUID().uuidString+"."+s.saveExtension)
             try! NativeDocument.writeCopy(url,to:destination,sha:data.sourceSHA256,edits:[:])
@@ -125,7 +129,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         let standalone=dir.appendingPathComponent(UUID().uuidString+".SLDPRT")
         let key="黑色电池.step.sldprt"
         let fields=["I3621":4.98]
-        work.append {book.open([input])}
+        work.append {book.open([input],original:true)}
         work.append {
             let n=book.current.native!
             guard let f=n.display?.file,let i=f.items.firstIndex(where:{$0.component==key}) else{preconditionFailure(n.problem)}
@@ -158,7 +162,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         let input=URL(fileURLWithPath:path)
         let folder=dir.appendingPathComponent(UUID().uuidString,isDirectory:true)
         var updated=[simd_float4x4]()
-        work.append { book.open([input]) }
+        work.append { book.open([input],original:true) }
         work.append {
             let n=book.current.native!
             guard let drive=n.drive,let d=n.display else {preconditionFailure(n.problem)}
@@ -212,7 +216,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         let copy = folder.appendingPathComponent(name)
         let edits = ["hole":4.5,"top":11.5,"fillet":2.0]
         var poses = [[Float]]()
-        work.append { book.open([input]) }
+        work.append { book.open([input],original:true) }
         work.append {
             let n=book.current.native!
             guard let f=n.display?.file else { preconditionFailure(n.problem) }
@@ -280,7 +284,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             let fields=f.editable![copy.path]!.fields!
             for (key,value) in edits { precondition(fields.first(where:{$0.key==key})?.mm==value) }
             tabCapture(book.current,dir,"reopened-tree")
-            book.open([copy])
+            book.open([copy],original:true)
         }
         work.append {
             let n=book.current.native!
@@ -292,7 +296,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         if env["AXIS_RECOGNITION"] != nil {
             var recovered:NativeFaceSet?
             let part=input.deletingLastPathComponent().appendingPathComponent("八爪拨盘平面盘体-5.9.SLDPRT")
-            work.append { book.open([part]) }
+            work.append { book.open([part],original:true) }
             work.append {
                 let document=book.current.native!
                 guard let detail=document.display?.file.editable?[part.path] else {preconditionFailure(document.problem)}
@@ -321,7 +325,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         let updated = folder.appendingPathComponent(name)
         var originalCount = 0
         var mates = [[String]]()
-        work.append { book.open([input]) }
+        work.append { book.open([input],original:true) }
         work.append {
             guard let n = book.current.native, let file = n.display?.file else {
                 preconditionFailure(book.current.native?.problem ?? "No assembly")
@@ -363,7 +367,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         }
         work.append {
             tabCapture(book.current,dir,"mates")
-            book.open([updated])
+            book.open([updated],original:true)
         }
         work.append {
             guard let n = book.current.native, let f = n.display?.file else {
@@ -456,7 +460,7 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
                     let saved=try! MacSolidWorks.restore(output)
                     precondition(saved.features==source.features && saved.fixed==source.fixed)
                     precondition(!FileManager.default.fileExists(atPath:path.appendingPathComponent("RestoreMates.swb").path))
-                    book.open([output])
+                    book.open([output],original:true)
                     let opened=book.current
                     var restored=false
                     func poll(){
@@ -467,12 +471,15 @@ private func nativeRoundTrip(_ book:DocumentBook,_ folder:URL) {
                             precondition(display.file.visible==total)
                             tabCapture(opened,folder,"native-"+String(index))
                             restored=true
-                            book.restoreDesign(file)
+                            // An explicit inspector must not swallow an ordinary
+                            // open of the same path. Restore into one clean tab.
+                            book.open([output])
                             DispatchQueue.main.asyncAfter(deadline:.now()+0.45){poll()}
                         }else{
                             let editable=book.current
                             if let native=editable.native{fatalError("History: \(native.problem)")}
-                            precondition(editable !== s && editable.parts.count==total && editable.doc.features==source.features && editable.dirty)
+                            precondition(editable !== s && editable !== opened && editable.nativeFileURL==output)
+                            precondition(editable.modeling && editable.parts.count==total && editable.doc.features==source.features && !editable.unsaved)
                             print("PASS local save, independent open and design rebuild",name,total,editable.doc.features.count);fflush(stdout)
                             tabCapture(editable,folder,"editable-"+String(index))
                             if index==2 {

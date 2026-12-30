@@ -134,8 +134,8 @@ extension OrbitView {
     func enterSheet(_ plane: SketchPlane) {
         setAxes(normal:plane.normal,up:plane.v)
         focusPoint = SCNVector3(plane.origin.x,plane.origin.y,plane.origin.z)
-        // Maintain the familiar 144 × 118 mm minimum working area. Include
-        // distant and oversized geometry when editing an existing document.
+        // Give a new sketch room to draw. An existing SOLIDWORKS sketch
+        // should fill the editor even for a millimetre-scale part.
         fitSheet(plane,initial:true)
         let span=cameraNode.camera?.orthographicScale ?? 59
         sketchPlaneUnit=span*min(1.52,bounds.width/max(1,bounds.height))
@@ -176,7 +176,11 @@ extension OrbitView {
         var center = plane.origin
         if low.x.isFinite {
             let half = (high-low)/2
-            if !initial || max(extent.x*aspect,extent.y) > minimum*0.93 {
+            if initial, studio.nativeFileURL != nil, studio.editing != nil,
+               !studio.sketchBlank, half.x+half.y > 0.0001 {
+                center += axes * ((low+high)/2)
+                span = max(0.1,1.5*max(half.x*aspect,half.y))
+            } else if !initial || max(extent.x*aspect,extent.y) > minimum*0.93 {
                 center += axes * ((low+high)/2)
                 span = max(initial ? minimum : 0.1,1.22*max(half.x*aspect,half.y))
                 if !initial && half.x+half.y < 0.0001 { span = minimum }

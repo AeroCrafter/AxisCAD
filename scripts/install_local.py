@@ -217,6 +217,12 @@ def main():
         built = snapshot(tip, Path(tmp))
         if not args.check:
             activate(tip, *built, previous)
+            # The atomic swap changes the bundle inode. Refresh this path
+            # without changing other applications' default file associations.
+            register = Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                            "LaunchServices.framework/Support/lsregister")
+            if register.is_file():
+                run(register, "-f", HOME / NAME)
 
 
 if __name__ == "__main__":

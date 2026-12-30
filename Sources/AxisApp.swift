@@ -65,6 +65,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     weak var book:DocumentBook?
     var monitor:Any?
     var pending=[URL]()
+    private var retryPending=false
     func bind(_ book:DocumentBook){
         if self.book != nil{return}
         self.book=book
@@ -78,7 +79,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         }
         // The initial Project is already empty. An asynchronous empty rebuild
         // would lose the Finder open event while the kernel reports busy.
-        if !pending.isEmpty{book.open(pending);pending=[];return}
+        if !pending.isEmpty{deliverFiles();return}
         #if AXIS_TEST
         if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
             if ProcessInfo.processInfo.environment["AXIS_MOUSE_TEST"] != nil{mouseSmoke(book,folder:folder);return}
@@ -95,7 +96,25 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         }
     }
     func application(_ application:NSApplication,open urls:[URL]){
-        if let book{book.open(urls)}else{pending.append(contentsOf:urls)}
+        pending.append(contentsOf:urls.filter(\.isFileURL))
+        deliverFiles()
+    }
+    // Finder can deliver a document before SwiftUI binds, or during a save
+    // sheet. Leave it queued until the main workspace can accept the tab.
+    func deliverFiles(){
+        guard let book,!pending.isEmpty,!retryPending else{return}
+        book.current.chooser?.finish()
+        guard book.canSwitch else{
+            retryPending=true
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2){[weak self] in
+                self?.retryPending=false
+                self?.deliverFiles()
+            }
+            return
+        }
+        let files=pending
+        pending=[]
+        book.open(files)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{

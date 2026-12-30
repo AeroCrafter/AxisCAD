@@ -54,7 +54,7 @@ enum NativeSWEngine {
     let parametric = arguments.first == "parameters" || arguments.first == "features"
     let local = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/StepRelay/Native/py/bin/python").path
-    let preferred = ["read","recognize","drive"].contains(arguments.first ?? "") ? [local] : []
+    let preferred = ["read","recognize","drive","editable"].contains(arguments.first ?? "") ? [local] : []
     let python = (parametric ? [local] : preferred + [
       "/usr/local/bin/python3", "/opt/homebrew/bin/python3",
       "/Applications/FreeCAD.app/Contents/Resources/bin/python",
@@ -64,6 +64,7 @@ enum NativeSWEngine {
     let reader: String
     switch arguments.first {
     case "read": reader = "AssemblyReader"
+    case "editable": reader = "NativeOpen"
     case "recognize": reader = "NativeRecognition"
     case "drive": reader = "NativeDrive"
     case "parameters": reader = "NativeParameters"

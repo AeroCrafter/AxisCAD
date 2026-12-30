@@ -166,7 +166,7 @@ extension NativeDocument {
           self.driveOffset=""
           self.status = "已另存原生修改，此标签保留原件。"
           if let owner = self.owner, let book = owner.book, book.current === owner, book.canSwitch {
-            book.open([output])
+            book.open([output],original:true)
             book.current.native?.openingReport = message
           } else {
             NSWorkspace.shared.activateFileViewerSelecting([output])

@@ -62,10 +62,12 @@ struct Tree:View {
     func feature(_ f:Feature,_ i:Int)->some View{
         let child=s.doc.features.first{$0.id==f.sketchID}
         let canFold=(f.isProfile && f.kind != "sketch") || !f.linkedIDs.isEmpty
-        let isOpen=expanded.contains(f.id) || !s.search.isEmpty
+        let isOpen=s.expandedProfiles.contains(f.id) || !s.search.isEmpty
         let linked=child?.name ?? "草图 ("+f.name+")"
         return VStack(spacing:0){
-            row(f.name,f.kind,selected:s.selectedFeature==f.id || s.editing==f.id || (s.selectedFeature==nil && s.focus?.id==f.id),muted:f.skip,open:canFold ? isOpen:nil){fold(f.id)}
+            row(f.name,f.kind,selected:s.selectedFeature==f.id || s.editing==f.id || (s.selectedFeature==nil && s.focus?.id==f.id),muted:f.skip,open:canFold ? isOpen:nil){
+                if !s.expandedProfiles.insert(f.id).inserted{s.expandedProfiles.remove(f.id)}
+            }
                 .onTapGesture(count:2){s.edit(f)}.onTapGesture{s.selectFeature(f)}
                 .help(f.name+"   "+f.summary)
                 .contextMenu{

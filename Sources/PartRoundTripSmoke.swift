@@ -94,7 +94,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         // A document tab already owns the source URL. Open an independent copy.
         let copy = dir.appendingPathComponent("Plate-reopen.SLDPRT")
         try! FileManager.default.copyItem(at:plate,to:copy)
-        book.open([copy])
+        book.open([copy],original:true)
     }
     steps.append {
         let native = book.current.native!
@@ -122,7 +122,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         steps.append {
             book.current.writeLocal2025(to:previous, strict:true, targetVersion:2025) { result in
                 guard case .success(let file) = result else { fatalError("2025 export failed") }
-                book.open([file])
+                book.open([file],original:true)
             }
         }
         steps.append {
@@ -166,7 +166,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         }
     }
     if let original {
-        steps.append { book.open([original]) }
+        steps.append { book.open([original],original:true) }
         steps.append {
             let doc = book.current.native!
             let part = doc.display!.file.editable![original.path]!
@@ -205,7 +205,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
     for (kind, source) in rebuild {
         let sha = try! NativeRequest.hash(source)
         let copy = dir.appendingPathComponent("recovered-" + kind + ".SLDPRT")
-        steps.append { book.open([source]) }
+        steps.append { book.open([source],original:true) }
         steps.append {
             let native = book.current.native!
             precondition(native.canRebuildExtrusion && !book.current.unsaved, native.problem)
@@ -244,7 +244,7 @@ func partRoundTripSmoke(_ book: DocumentBook, _ dir: URL, washer: String?,
         let source = URL(fileURLWithPath:path)
         let saved = dir.appendingPathComponent("native-windows-washer.SLDPRT")
         let sha = try! NativeRequest.hash(source)
-        steps.append { book.open([source]) }
+        steps.append { book.open([source],original:true) }
         steps.append {
             let doc = book.current.native!
             guard let item = doc.display?.file.editable?[source.path] else { fatalError("Missing 2024 dimensions") }
