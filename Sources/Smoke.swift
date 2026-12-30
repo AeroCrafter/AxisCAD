@@ -170,6 +170,58 @@ private func agentSmoke(_ s:Studio,_ dir:URL) {
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     verifyStartup(dir)
+    if ProcessInfo.processInfo.environment["AXIS_ART_TEST"]==folder{
+        Task{@MainActor in
+            var catalog=Set<Data>()
+            let docs=s.recentFiles
+            let examples:[Project]=[.roundedFrame(),.coupling(),.demo(),.fixture(),.strip()]
+            for (file,project) in zip(docs,examples){
+                if !FileManager.default.fileExists(atPath:file.path){try! project.archiveData().write(to:file,options:.withoutOverwriting)}
+                let image=await ModelArtwork.shared.image(file,sample:nil)
+                precondition(image != nil && image!.size.width>120)
+                let dest=RecentModels.thumbnail(file)
+                let bytes=try! Data(contentsOf:dest)
+                precondition(bytes.count>2000 && catalog.insert(bytes).inserted)
+            }
+            let native=dir.appendingPathComponent("Cached.SLDPRT")
+            let cached=NSImage(contentsOf:RecentModels.thumbnail(docs[0]))!
+            let first=await ModelArtwork.shared.image(native,sample:nil,provided:cached)
+            let saved=await ModelArtwork.shared.image(native,sample:nil)
+            precondition(first != nil && saved != nil && FileManager.default.fileExists(atPath:RecentModels.thumbnail(native).path))
+            let bad=dir.appendingPathComponent("Unknown.axis")
+            if !FileManager.default.fileExists(atPath:bad.path){try! Data("unreadable".utf8).write(to:bad,options:.withoutOverwriting)}
+            let unavailable=await ModelArtwork.shared.image(bad,sample:nil)
+            precondition(unavailable==nil)
+            let waiting=Task{await ModelArtwork.shared.image(nil,sample:7)}
+            waiting.cancel()
+            _=await waiting.value
+            s.presentHome(0)
+            try? await Task.sleep(nanoseconds:450_000_000)
+            record(dir,"welcome")
+            let original=s.doc
+            var images=Set<Data>()
+            for i in Studio.samples.indices where i != 4{
+                let image=await ModelArtwork.shared.image(nil,sample:i)
+                precondition(image != nil,"No thumbnail for "+Studio.samples[i].name)
+                let dest=ModelArtwork.samplePath(i)
+                let bytes=try! Data(contentsOf:dest)
+                precondition(bytes.count>2000 && images.insert(bytes).inserted,Studio.samples[i].name)
+            }
+            s.presentHome(2)
+            try? await Task.sleep(nanoseconds:450_000_000)
+            record(dir,"learn")
+            precondition(s.doc==original && !s.dirty && s.history.isEmpty)
+            precondition(DocumentCategory.kind(dir.appendingPathComponent("MODEL.SLDASM")) == .assembly)
+            precondition(DocumentCategory.kind(dir.appendingPathComponent("plate.stp")) == .exchange)
+            precondition(DocumentCategory.kind(dir.appendingPathComponent("plate.axis")) == .project)
+            s.presentHome(1)
+            try? await Task.sleep(nanoseconds:450_000_000)
+            record(dir,"recent")
+            print("PASS",catalog.count,"real model previews,",images.count,"sample previews, welcome tabs, file categories and unchanged document")
+            fflush(stdout);exit(0)
+        }
+        return
+    }
     if ProcessInfo.processInfo.environment["AXIS_AGENT_TEST"]==folder{agentSmoke(s,dir);return}
     if ProcessInfo.processInfo.environment["AXIS_AUDIT_TEST"]==folder {
         commandAudit(s,dir:dir,input:findSketchInput);return

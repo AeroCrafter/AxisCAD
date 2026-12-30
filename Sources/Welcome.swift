@@ -14,8 +14,11 @@ enum RecentModels {
     static func isPinned(_ file:URL)->Bool{read(pins).contains(file.path)}
     static func pin(_ file:URL){set(file,pins,!isPinned(file))}
     static func remove(_ file:URL){set(file,pins,false);set(file,removed,true)}
-    static func remember(_ file:URL){
+    static func remember(_ file:URL,nativePreview:NSImage?=nil){
         set(file,removed,false);set(file.deletingLastPathComponent(),removed,false)
+        if let image=nativePreview{
+            Task{_=await ModelArtwork.shared.image(file,sample:nil,provided:image)}
+        }
     }
     static func ordered(_ urls:[URL],folders:Bool)->[URL]{
         var seen=Set(read(removed))
@@ -24,8 +27,7 @@ enum RecentModels {
     }
     static func thumbnail(_ file:URL)->URL{
         let key=SHA256.hash(data:Data(file.path.utf8)).map{String(format:"%02x",$0)}.joined()
-        return FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
-            .appendingPathComponent("studio.aerocrafter.AxisCAD/Documents/\(key).png")
+        return ModelArtwork.directory.appendingPathComponent(key+".png")
     }
     static func cache(_ file:URL,view:OrbitView?){
         guard let view,view.bounds.width>0,view.bounds.height>0 else{return}
@@ -92,6 +94,7 @@ struct WelcomeDialog:View{
     @State private var query=""
     @State private var reload=0
     @State private var list=false
+    @State private var category=DocumentCategory.all
     private let tabs=["主页","最近","学习","提醒"]
     private var page:Int{s.welcomePage ?? 0}
     private var files:[URL]{folders ? s.recentFolders:s.recentFiles}
@@ -114,7 +117,8 @@ struct WelcomeDialog:View{
         HStack(spacing:5){
             Button{reveal(url)}label:{
                 HStack(spacing:7){
-                    DeskGlyph(url.hasDirectoryPath ? "plainFolder":"part",url.hasDirectoryPath ? "folder":"cube",18)
+                    let type=DocumentCategory.kind(url)
+                    DeskGlyph(url.hasDirectoryPath ? "plainFolder":type.image,url.hasDirectoryPath ? "folder":type.symbol,18)
                     Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength:2)
                 }.padding(5).contentShape(Rectangle())
@@ -125,11 +129,9 @@ struct WelcomeDialog:View{
     private func document(_ url:URL)->some View{
         VStack(alignment:.leading,spacing:2){
             Button{reveal(url)}label:{
-                Group{
-                    if let im=NSImage(contentsOf:RecentModels.thumbnail(url)){
-                        Image(nsImage:im).resizable().scaledToFit()
-                    }else{DeskGlyph("partTemplate","cube",46)}
-                }.frame(maxWidth:.infinity).frame(height:83)
+                let existing=s.book?.tabs.first(where:{$0.native?.source==url})?.native?.display?.image
+                ModelTile(file:url,provided:existing)
+                    .frame(maxWidth:.infinity).frame(height:83)
                     .background(Color(nsColor:rgb("F6F7F8"))).border(lineColor.opacity(0.5))
             }.buttonStyle(ToolButtonStyle()).help(url.path)
             HStack(spacing:3){
@@ -198,7 +200,12 @@ struct WelcomeDialog:View{
                 Picker("",selection:$folders){Text("文档").tag(false);Text("文件夹").tag(true)}
                     .labelsHidden().pickerStyle(.segmented).frame(width:175)
                 Spacer()
-                TextField("筛选",text:$query).frame(width:160)
+                if !folders{
+                    Picker("文档类型",selection:$category){
+                        ForEach(DocumentCategory.allCases,id:\.self){kind in Text(kind.title).tag(kind)}
+                    }.labelsHidden().frame(width:124)
+                }
+                TextField("筛选名称或路径",text:$query).frame(width:164)
                 Button{list.toggle()}label:{Image(systemName:list ? "square.grid.2x2":"list.bullet")}.disabled(folders)
                 Menu("移除"){
                     Button("未固定项目"){for u in files where !RecentModels.isPinned(u){RecentModels.remove(u)};reload+=1}
@@ -206,7 +213,10 @@ struct WelcomeDialog:View{
                 }.fixedSize()
             }
             ScrollView{
-                let results=files.filter{query.isEmpty || $0.lastPathComponent.localizedCaseInsensitiveContains(query)}
+                let results=files.filter{url in
+                    (folders || category == .all || DocumentCategory.kind(url)==category) &&
+                    (query.isEmpty || url.path.localizedCaseInsensitiveContains(query))
+                }
                 if results.isEmpty{Text("没有匹配的项目").foregroundStyle(infoGray).padding(.top,40)}
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:14),count:list || folders ? 1:5),spacing:10){
                     ForEach(results,id:\.self){url in
@@ -220,15 +230,26 @@ struct WelcomeDialog:View{
         VStack(alignment:.leading,spacing:18){
             HStack{Text("样例").font(.headline);Spacer();Button("打开使用手册"){s.openGuide()}}
             Divider()
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:3),spacing:14){
-                ForEach(Studio.samples.indices.filter{$0 != 4},id:\.self){i in
-                    let e=Studio.samples[i]
-                    Button{s.openSample(i)}label:{
-                        HStack(spacing:10){CommandIcon(id:e.icon,size:31);Text(e.name);Spacer()}.padding(10).frame(height:62)
-                    }.buttonStyle(ToolButtonStyle())
+            ScrollView{
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:12),count:4),spacing:12){
+                    ForEach(Studio.samples.indices.reversed().filter{$0 != 4},id:\.self){i in
+                        let e=Studio.samples[i]
+                        Button{s.openSample(i)}label:{
+                            VStack(alignment:.leading,spacing:4){
+                                ModelTile(sample:i,icon:e.icon)
+                                    .frame(maxWidth:.infinity).frame(height:106)
+                                    .background(Color(nsColor:rgb("F6F7F8"))).border(lineColor.opacity(0.55))
+                                HStack(spacing:6){
+                                    CommandIcon(id:e.icon,size:17)
+                                    Text(e.name).lineLimit(1).foregroundStyle(blueInk)
+                                    Spacer(minLength:1)
+                                }
+                            }.padding(4)
+                        }.buttonStyle(ToolButtonStyle()).help("打开 "+e.name)
+                    }
                 }
+                .padding(.horizontal,3).padding(.bottom,8)
             }
-            Spacer()
         }
     }
     var body:some View{

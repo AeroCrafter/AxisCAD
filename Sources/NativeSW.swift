@@ -377,7 +377,7 @@ final class NativeDocument: ObservableObject {
           self.original=data.nodes.isEmpty
           self.display = data
           #if !AXIS_TEST
-          RecentModels.remember(file)
+          RecentModels.remember(file,nativePreview:data.image)
           NSDocumentController.shared.noteNewRecentDocumentURL(file)
           #endif
         case .failure(let error): self.problem = error.localizedDescription

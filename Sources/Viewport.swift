@@ -2,7 +2,7 @@ import SwiftUI
 import SceneKit
 import Cocoa
 
-private func surface(_ verts:Data,_ norm:Data?=nil,_ col:NSColor)->SCNGeometry {
+func surface(_ verts:Data,_ norm:Data?=nil,_ col:NSColor)->SCNGeometry {
     let count=verts.count/12
     func source(_ v:Data,_ type:SCNGeometrySource.Semantic)->SCNGeometrySource{
         SCNGeometrySource(data:v,semantic:type,vectorCount:count,usesFloatComponents:true,componentsPerVector:3,bytesPerComponent:4,dataOffset:0,dataStride:12)
