@@ -24,7 +24,7 @@ if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];th
 fi
 cp "$R/AxisCAD.icns" "$RES"
 cp Resources/{NativeParameters,SWProfile,SWMotion}.py "$RES/"
-cp Resources/{NativeDepth,NativeFeatureReader,NativeDimensions,NativeSolve,NativeBores,NativeLinks,NativeMateGraph}.py "$RES/"
+cp Resources/{NativeDepth,NativeFeatureReader,NativeDimensions,NativeSolve,NativeBores,NativeLinks,NativeMateGraph,NativeGeometry,NativeGears,NativeRecognition,NativeRadial,NativeImported}.py "$RES/"
 KIT="${AXIS_FEATURE_READER:-"$HOME/Library/Application Support/studio.aerocrafter.AxisCAD/FeatureReader/82a1ac8"}"
 if [ -x "$KIT/AxisFeatureReader" ]; then
     mkdir -p "$APP/Contents/Helpers"

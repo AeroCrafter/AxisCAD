@@ -7,8 +7,8 @@ struct SWFeatureSource: Decodable {
 }
 
 struct SWMateSummary: Decodable {
-  let documents, verified, offset, unsupported, suppressed, folders: Int
-  var attention: Int { offset + unsupported }
+  let documents, verified, offset, unsupported, suppressed, folders, inactive, ratio: Int
+  var attention: Int { offset + unsupported + ratio }
 }
 
 struct SWAssemblyMates: View {
@@ -31,22 +31,23 @@ struct SWAssemblyMates: View {
       let row=rows[i]
       guard row.count >= 4 else { return false }
       if !selected.isEmpty && row[0] != selected { return false }
-      if scope == 1 && !["offset","unsupported"].contains(row[3]) { return false }
-      if scope == 2 && row[3] != "suppressed" { return false }
+      if scope == 1 && !["offset","unsupported","ratio"].contains(row[3]) { return false }
+      if scope == 2 && !["inactive","suppressed"].contains(row[3]) { return false }
       return query.isEmpty || row.contains(where: { $0.localizedCaseInsensitiveContains(query) })
         || (Self.kind[row[2]] ?? "").localizedCaseInsensitiveContains(query)
     }
   }
 
-  @ViewBuilder private func row(_ value: [String]) -> some View {
+  @ViewBuilder private func row(_ value: [String], _ i:Int) -> some View {
     let owner=value[0], name=value[1], type=value[2], state=value[3]
+    let muted = state=="suppressed" || state=="inactive"
     let local=owner == model.source.lastPathComponent
     let subassembly=file.structure?.compactMap(\.path).first { URL(fileURLWithPath:$0).lastPathComponent==owner }
     VStack(alignment:.leading,spacing:4) {
       HStack {
         Image(systemName: state=="verified" ? "checkmark.circle" :
-          (state=="suppressed" ? "minus.circle" : "exclamationmark.triangle"))
-          .foregroundStyle(state=="verified" ? teal : (state=="suppressed" ? Color.secondary : .orange))
+          (muted ? "minus.circle" : "exclamationmark.triangle"))
+          .foregroundStyle(state=="verified" ? teal : (muted ? Color.secondary : .orange))
         if local && ["concentric","coincident"].contains(type) && state=="verified" {
           Button(name) { model.selectParameter(name) }.buttonStyle(.link)
         } else {
@@ -65,10 +66,15 @@ struct SWAssemblyMates: View {
       ForEach(Array(value.dropFirst(4).enumerated()), id:\.offset) { _, component in
         Text(component).lineLimit(1).truncationMode(.middle).help(component).font(.caption)
       }
-      if state != "verified" {
+      if let notes=file.mateDetails, notes.indices.contains(i), !notes[i].isEmpty {
+        Text(notes[i]).font(.caption).foregroundStyle(.secondary)
+      } else if state != "verified" {
         Text(state=="offset" ? "保存的配合几何与定位条件不符" :
           (state=="suppressed" ? "已压缩" : "暂无法验证此配合"))
           .font(.caption).foregroundStyle(.secondary)
+      }
+      if let gear=file.gearPairs?[String(i)],gear.count==3, gear[1]>0 {
+        SWGearTrial(teeth:gear)
       }
     }.padding(.vertical,4)
   }
@@ -93,8 +99,11 @@ struct SWAssemblyMates: View {
         Picker("配合状态",selection:$scope) {
           Text("全部").tag(0)
           Text("待核对 \(summary.attention)").tag(1)
-          Text("压缩 \(summary.suppressed)").tag(2)
+          Text("停用 \(summary.suppressed+summary.inactive)").tag(2)
         }.pickerStyle(.segmented).labelsHidden()
+        if scope==2 {
+          Text("配合压缩 \(summary.suppressed) · 参与件压缩 \(summary.inactive)").font(.caption).foregroundStyle(.secondary)
+        }
         TextField("搜索配合、类型或零件",text:$query).textFieldStyle(.roundedBorder)
       }.padding(.horizontal,12)
       Divider()
@@ -105,12 +114,35 @@ struct SWAssemblyMates: View {
         ScrollView {
           LazyVStack(alignment:.leading,spacing:4) {
             ForEach(indices,id:\.self) { i in
-              row(rows[i])
+              row(rows[i],i)
               Divider()
             }
           }.padding(.horizontal,12)
         }
       }
     }.font(.system(size:12.5))
+  }
+}
+
+
+private struct SWGearTrial: View {
+  let teeth:[Int]
+  @State private var driver="360"
+
+  var body:some View {
+    VStack(alignment:.leading,spacing:4) {
+      Text("固定轴转角试算").fontWeight(.medium)
+      HStack(spacing:4) {
+        Text("第一件")
+        TextField("角度",text:$driver).frame(width:59).textFieldStyle(.roundedBorder)
+        Text("° →")
+        if let d=Double(driver), d.isFinite, abs(d)<1e8 {
+          Text(String(format:"%.7g°",d*Double(teeth[0]*teeth[2])/Double(teeth[1])))
+            .monospacedDigit().foregroundStyle(teal)
+        }
+      }
+      Text("按齿形和原配合比计算第二件的相对转角。试算不转动装配。")
+        .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+    }.font(.caption)
   }
 }

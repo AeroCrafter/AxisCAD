@@ -113,6 +113,9 @@ class Plan:
         self.new = new
         self.checks = {}
         self.report = []
+        self.gears = []
+        self.required_caches = set()
+        self.written_caches = set()
         self.active = not near(old.height, new.height) or getattr(old, "centers", None) != getattr(
             new, "centers", None
         )
@@ -150,7 +153,7 @@ class Plan:
                     s[mo.MATES] = m
                     rows = table(path, True)
                     check(rows, "无法读取配合记录，未修改装配。")
-                    self.groups[owner] = read_joints(m, rows)
+                    self.groups[owner] = read_joints(m, rows, tree)
             root = ET.fromstring(tree)
             files = nd.tree_files(root)
             key = self.part.name.casefold()
@@ -292,7 +295,10 @@ class Plan:
         if ancestors and find_block(blocks, mo.MATES):
             # A mate in this parent can also constrain the nested leaf.
             # Its equations are outside the owning assembly's coordinate system.
-            for row in self.checks[local][3]:
+            for joint in self.groups.get(local, []):
+                if joint.status in ("suppressed", "inactive", "folder"):
+                    continue
+                row = joint.row
                 for operand in row[5:]:
                     chain = operand.rstrip("/").split("/")
                     if row[4] == "suppressed" or operand.rstrip("/") in self.transmitted.get(local, {}):
@@ -324,11 +330,15 @@ class Plan:
         from NativeMateGraph import read_joints
         from NativeParameters import table
 
+        check(self.required_caches <= self.written_caches, "未能验证子装配的零件显示记录。")
         check(set(self.solutions) == self.checked_poses, "部分需联动的实例没有保存。")
         for key, (sha, original, _, rows) in self.checks.items():
             source = self.paths[key]
             check(nd.digest(source.read_bytes()) == sha, "保存期间装配原件已变化。")
             if rows:
+                from NativeGears import verify
+
+                self.gears.extend(verify(key, self.paths, folder, self.groups[key]))
                 result = (folder / source.name).read_bytes()
                 if nd.digest(result) == sha:
                     continue
@@ -348,7 +358,7 @@ class Plan:
                     )
                     check(all(close(doubles(data, i, 3), target) for i in sol.positions), "配合位置未同步。")
                 check(table(folder / source.name, True) == rows, "配合标识或状态变化。")
-                after = read_joints(data, rows)
+                after = read_joints(data, rows, nd.tree_bytes(back))
                 for a, b in zip(self.groups[key], after, strict=True):
                     check(a.row == b.row and a.status == b.status, f"回读时配合「{a.name}」发生偏差。")
                     if a.status != "verified":

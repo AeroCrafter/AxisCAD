@@ -8,6 +8,8 @@ struct SWRebuildResult: Decodable {
   }
   let solved: [Solution]
   let mirrored: [String]?
+  struct GearCheck: Decodable { let owner,name:String }
+  let gearChecks:[GearCheck]?
   static func message(_ data: Data, assembly: Bool) -> String {
     guard assembly else { return "已保存原生零件并回读特征尺寸" }
     guard let result = try? JSONDecoder().decode(Self.self, from: data) else {
@@ -15,15 +17,17 @@ struct SWRebuildResult: Decodable {
     }
     let checks = result.solved.reduce(0) { $0 + $1.mates.count }
     let offsets = result.solved.map { sqrt($0.shiftMM.reduce(0) { $0 + $1*$1 }) }.filter { $0 > 1e-6 }
+    let verified = result.gearChecks?.count ?? 0
+    let gears = verified > 0 ? " · 已核对 \(verified) 对齿轮转角" : ""
     if let paired = result.mirrored, !paired.isEmpty {
-      return "已保存装配 · 同步更新 " + paired.joined(separator:"、") + " · 保留原配合位置"
+      return "已保存装配 · 同步更新 " + paired.joined(separator:"、") + " · 保留原配合位置" + gears
     }
-    if checks == 0 { return "已保存装配 · 未移动实例，保留原配合记录" }
+    if checks == 0 { return "已保存装配 · 未移动实例，保留原配合记录" + gears }
     var text = "已保存装配 · 已复算 \(checks) 条关联配合"
     if let maximum = offsets.max() {
       text += " · 移动 \(offsets.count) 个实例，最大位移 " + String(format: "%.5g mm", maximum)
     }
-    return text
+    return text + gears
   }
 }
 
@@ -31,6 +35,8 @@ struct SWFeatureList: View {
   @ObservedObject var model: NativeDocument
   let history: [SWFeatureRecord]
   var instance: Int? = nil
+  @State private var faces:NativeFaceSet?
+  @State private var pendingProfile: Project?
   @State private var showFolders = false
   @State private var folded = Set<Int>()
   @State private var query = ""
@@ -88,6 +94,10 @@ struct SWFeatureList: View {
           .foregroundStyle(model.treeInputs[field.key] == nil ? Color.primary : Color.accentColor)
         Text("mm").font(.caption).foregroundStyle(.secondary)
       }.padding(.leading, 28).padding(.vertical, 3)
+      if let center=field.coordinates {
+        Text("中心 · "+center).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          .padding(.leading,30).padding(.bottom,5)
+      }
     } else {
       HStack {
         if dim.name == "D5", row.number == "71", fields.contains(where: { $0.key == "top" }),
@@ -132,6 +142,16 @@ struct SWFeatureList: View {
         if let count = row.curves, count > 0 {
           Text("\(count) 条曲线 · \(row.relations ?? 0) 个几何关系")
             .font(.caption).foregroundStyle(.secondary).padding(.leading, 33).padding(.bottom, 4)
+          if row.editableOutline {
+            Button("编辑草图副本…") {
+              do {
+                let project=try row.sketchCopy()
+                model.owner?.book?.openNativeProfile(model,title:row.name,project:project)
+              } catch {model.problem=error.localizedDescription}
+            }.buttonStyle(.link).padding(.leading,33).padding(.vertical,3)
+              .disabled(!selectable || !model.treeInputs.isEmpty)
+              .help("保留原平面与曲线，在新标签编辑轮廓副本。不会修改源件历史。")
+          }
         }
         ForEach(row.dimensions.indices, id: \.self) { j in dimension(row.dimensions[j], row: row) }
       }
@@ -179,7 +199,14 @@ struct SWFeatureList: View {
       VStack(alignment:.leading, spacing:7) {
         if fields.isEmpty {
           if let info=model.display?.file.lineage?[key] {
-            Text(info.kind).fontWeight(.semibold)
+            HStack {
+              Text(info.kind).fontWeight(.semibold)
+              Spacer()
+              if info.kind == "导入实体" {
+                Button("识别特征…") { model.recognize(key) {faces=$0} }
+                  .buttonStyle(.borderedProminent).disabled(!selectable)
+              }
+            }
             Text(info.profiles || info.curves ? "检测到草图数据，当前无法完整解析。" : "已核对原文件的特征记录，未发现独立建模草图。")
               .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             if let path=info.path, let source=info.source {
@@ -202,12 +229,21 @@ struct SWFeatureList: View {
           } else if !history.contains(where: { ($0.curves ?? 0) > 0 }) {
             Text("未读到可驱动的原始草图。").foregroundStyle(.secondary)
           } else {
-            Text("此特征组合目前只能查看。").foregroundStyle(.secondary)
+            Text("可编辑草图副本。原实体暂不支持参数重建。").foregroundStyle(.secondary)
+              .fixedSize(horizontal:false,vertical:true)
           }
           if instance == nil && model.display?.file.lineage?[key] == nil && !model.hasNativeEdits {
             Button("检查原生矩形槽…") { model.selectParameter() }.controlSize(.small)
           }
         } else {
+          if fields.first?.key.hasPrefix("I") == true {
+            HStack {
+              Text("导入件 · 识别通孔").fontWeight(.medium)
+              Spacer()
+              Button("识别特征…") { model.recognize(key){faces=$0} }
+                .disabled(!model.treeInputs.isEmpty || !selectable)
+            }
+          }
           if !mirrors.isEmpty {
             Text("同步镜像件 · " + mirrors.joined(separator:"、")).font(.caption).foregroundStyle(teal)
               .lineLimit(2)
@@ -229,5 +265,15 @@ struct SWFeatureList: View {
         }
       }.padding(12)
     }.font(.system(size:12.5))
+      .sheet(item:$faces,onDismiss:{
+        guard let project=pendingProfile else{return}
+        pendingProfile=nil
+        DispatchQueue.main.async { model.owner?.book?.openNativeProfile(model,title:title,project:project) }
+      }) { set in
+        NativeFacePanel(set:set,title:title) { face,extrude in
+          do {pendingProfile=try face.project(extrude:extrude)}
+          catch {model.problem=error.localizedDescription}
+        }
+      }
   }
 }

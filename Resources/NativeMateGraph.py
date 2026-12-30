@@ -136,6 +136,10 @@ class Joint:
     axes: list
     normals: list
     status: str
+    detail: str = ""
+    fixed: bool = False
+    selection: tuple = ()
+    gear: tuple | None = None
 
     @property
     def name(self):
@@ -155,7 +159,9 @@ def decode(m, r, a, b):
     if r[4] == "suppressed":
         joint.status = "suppressed"
         return joint
-    if r[2] not in LINEAR:
+    from NativeGeometry import dimension, inline_size, path_distance
+
+    if r[2] not in LINEAR | {"angle", "gear", "path"}:
         return joint
     size = 4 if r[2] == "width" else 2
     ops = {}
@@ -168,7 +174,43 @@ def decode(m, r, a, b):
             continue
         if side in ops:
             return joint
-        v = doubles(m, pos + 64, 6)
+        ops[side] = pos
+    if len(ops) != size:
+        return joint
+    loc = [ops[i] for i in range(size)]
+    if r[2] == "path":
+        joint.fixed = True
+        try:
+            error = path_distance(m, *loc, b)
+            if error < EPS:
+                joint.status = "verified"
+                joint.detail = "点在保存的路径上 · 保持路径参数"
+        except (
+            ValueError,
+            IndexError,
+            KeyError,
+            RuntimeError,
+            ImportError,
+            ArithmeticError,
+            struct.error,
+            nd.zlib.error,
+        ):
+            pass
+        return joint
+    special = False
+    for side, pos in enumerate(loc):
+        extra = inline_size(m, pos, b)
+        if extra:
+            check(pos + extra + 116 <= b)
+            v = doubles(m, pos + extra + 68, 6)
+            joint.fixed = True
+            joint.detail = "已核对内嵌几何轴线"
+        else:
+            v = doubles(m, pos + 64, 6)
+            if r[2] == "coincident" and len(paths) == 1 and not abs(math.hypot(*v[3:]) - 1) < EPS:
+                # A straight line mated to the assembly plane carries no UV extents.
+                v = doubles(m, pos + 48, 6)
+                special = True
         if not (all(math.isfinite(x) and abs(x) < 100 for x in v) and abs(math.hypot(*v[3:]) - 1) < EPS):
             return joint
         ops[side] = v
@@ -177,6 +219,21 @@ def decode(m, r, a, b):
     joint.points = [ops[i][:3] for i in range(size)]
     joint.axes = [ops[i][3:] for i in range(size)]
     axis = joint.axes[0]
+    if special:
+        plane = joint.axes[1]
+        if abs(dot(axis, plane)) < EPS and abs(dot(vector(*joint.points), plane)) < EPS:
+            joint.fixed = True
+            joint.status = "verified"
+            joint.detail = "直线位于装配基准面"
+        return joint
+    if r[2] == "angle":
+        value, limits = dimension(m[a:b], "D1")
+        angle = math.acos(max(-1, min(1, dot(*joint.axes))))
+        joint.fixed = True
+        if abs(abs(value) - angle) < EPS and (not limits or limits[0] - EPS <= value <= limits[1] + EPS):
+            joint.status = "verified"
+            joint.detail = f"当前夹角 {math.degrees(value):.5g}° · 保持原方向"
+        return joint
     if not all(abs(abs(dot(ax, axis)) - 1) < EPS for ax in joint.axes):
         return joint
     x, y = joint.points[:2]
@@ -184,6 +241,20 @@ def decode(m, r, a, b):
         x = scale(add(x, y), 0.5)
         y = scale(add(*joint.points[2:]), 0.5)
     offset = vector(y, x)
+    if r[2] == "gear":
+        joint.fixed = True
+        try:
+            p, _ = dimension(m[a:b], "D1")
+            q, _ = dimension(m[a:b], "D2")
+        except (ValueError, struct.error):
+            return joint
+        separation = math.hypot(*vector(offset, scale(axis, dot(axis, offset))))
+        if p > 0 and q > 0 and separation > EPS and abs(p - float(r[3])) < EPS:
+            joint.detail = f"齿轮比 {p * 1000:.6g} ∶ {q * 1000:.6g} · 轴线平行，转角未求解"
+            joint.status = "ratio"
+            if all(i + 120 <= b for i in loc):
+                joint.selection = (p, q, tuple(doubles(m, i + 112, 1)[0] for i in loc))
+        return joint
     if r[2] == "concentric":
         joint.normals = [vector(e, scale(axis, dot(axis, e))) for e in UNIT]
     elif r[2] != "parallel":
@@ -192,16 +263,76 @@ def decode(m, r, a, b):
         if not r[3] or not math.isfinite(float(r[3])):
             return joint
         error = abs(abs(dot(offset, axis)) - abs(float(r[3])))
+        cylindrical = all(doubles(m, i + 48, 2) == (1.0, -1.0) for i in loc)
+        if error >= EPS and cylindrical:
+            value, limits = dimension(m[a:b], "D1")
+            separation = math.hypot(*vector(offset, scale(axis, dot(axis, offset))))
+            if abs(value - float(r[3])) <= EPS and (
+                (limits and limits[0] - EPS <= separation <= limits[1] + EPS)
+                or (not limits and abs(separation - value) < EPS)
+            ):
+                joint.detail = f"轴距 {separation * 1000:.6g} mm"
+                if limits:
+                    joint.detail += f" · 行程 {limits[0] * 1000:.6g} – {limits[1] * 1000:.6g} mm"
+                joint.normals = []
+                joint.fixed = True
+                error = 0.0
     else:
         error = max((abs(dot(offset, e)) for e in joint.normals), default=0)
     joint.status = "verified" if error < EPS else "offset"
     return joint
 
 
-def read_joints(m, rows):
+def compressed(tree, path):
+    models, root = tree
+    for name in path.split("/"):
+        matches = [
+            r
+            for r in models.get(root, [])
+            if r.get("swName", "") + "-" + r.get("swReferenceNumber", "") == name
+        ]
+        if len(matches) != 1:
+            return False
+        ref = matches[0]
+        if ref.get("swSuppressed") == "YES":
+            return True
+        root = ref.get("swModelRef")
+    return False
+
+
+def read_joints(m, rows, tree=None):
     try:
-        return [decode(m, *v) for v in resolve_classes(m, rows)]
-    except (ValueError, IndexError, struct.error, OverflowError, UnicodeError):
+        model = None
+        if tree is not None:
+            xml = nd.ET.fromstring(tree)
+            config = next(
+                c
+                for c in xml.findall("./{*}swConfigurationList/{*}swConfiguration")
+                if c.get("swMostRecentConfiguration") == "YES"
+            )
+            model = (
+                {
+                    n.get("id"): n.findall("{*}swReference")
+                    for n in xml.findall("./{*}swModelList/{*}swModel")
+                },
+                config.get("swModelRef"),
+            )
+        result = []
+        for row, a, b in resolve_classes(m, rows):
+            try:
+                j = decode(m, row, a, b)
+            except (ValueError, IndexError, KeyError, OverflowError, struct.error):
+                j = Joint(row, a, b, tuple(x.rstrip("/") for x in row[5:]), [], [], [], "unsupported")
+            if (
+                model
+                and j.status not in ("suppressed", "folder")
+                and any(compressed(model, path) for path in j.paths)
+            ):
+                j.status = "inactive"
+                j.detail = "参与件在当前配置已压缩"
+            result.append(j)
+        return result
+    except (ValueError, IndexError, struct.error, OverflowError, UnicodeError, StopIteration):
         return [
             Joint(
                 r,
@@ -266,9 +397,9 @@ def graph_rows(joints, refs, drivers, old, new, transmitted):
     moved_centres = {}
     for joint in joints:
         names = tuple(x.split("/")[0] for x in joint.paths)
-        if joint.status in ("suppressed", "folder"):
+        if joint.status in ("suppressed", "folder", "inactive"):
             continue
-        if joint.status != "verified" or len(names) != 2 or names[0] == names[1]:
+        if joint.status != "verified" or joint.fixed or len(names) != 2 or names[0] == names[1]:
             locked.update(names)
             check(not set(names).intersection(drivers), f"「{joint.name}」未能核对原配合的两端。")
             continue
@@ -350,7 +481,7 @@ def movement(m, refs, name, joints, delta, shift):
     positions = []
     witnesses = []
     for j in joints:
-        if name not in j.paths or j.status in ("suppressed", "folder"):
+        if name not in j.paths or j.status in ("suppressed", "folder", "inactive"):
             continue
         check(j.status == "verified" and len(j.paths) == 2, "配合端点不唯一。")
         labels.append(j.name)
@@ -362,8 +493,13 @@ def movement(m, refs, name, joints, delta, shift):
             positions.extend(loc)
         witnesses.extend((i, local) for i in pts)
     if shift != ZERO:
+        # Disabled records preserve their stored poses. They are byte-checked on reopen.
+        disabled = [
+            (j.start, j.end) for j in joints if name in j.paths and j.status in ("suppressed", "inactive")
+        ]
+        active = [i for i in position_offsets(m, pose, mo.MATES) if not any(a <= i < b for a, b in disabled)]
         check(
-            positions and sorted(positions) == position_offsets(m, pose, mo.MATES),
+            positions and sorted(positions) == active,
             f"「{name}」另有未确认的配合位置。",
         )
     return Solution(pose, shift, labels, positions, witnesses)
@@ -433,6 +569,8 @@ def digest_report(groups):
     return {
         "verified": totals["verified"],
         "suppressed": totals["suppressed"],
+        "inactive": totals["inactive"],
+        "ratio": totals["ratio"],
         "offset": totals["offset"],
         "unsupported": totals["unsupported"],
         "folders": totals["folder"],
@@ -447,7 +585,8 @@ def read_set(paths):
     for p in paths:
         if p.suffix.casefold() != ".sldasm":
             continue
-        block = find_block(read_blocks(p.read_bytes()), mo.MATES)
+        blocks = read_blocks(p.read_bytes())
+        block = find_block(blocks, mo.MATES)
         if not block:
             continue
         m = nd.unpack(block, 64 * 1024**2)
@@ -456,7 +595,12 @@ def read_set(paths):
             continue
         rows = table(p, True)
         check(rows, "存在不能解析的装配配合。")
-        groups[p.name] = read_joints(m, rows)
+        groups[p.name] = read_joints(m, rows, nd.tree_bytes(blocks))
+    from NativeGears import bind
+
+    mapped = {p.name.casefold(): p for p in paths}
+    for name, joints in groups.items():
+        bind(name.casefold(), mapped, joints)
     return groups
 
 
@@ -469,11 +613,18 @@ def overview(source, raw, info):
         groups = read_set(nd.project_files(source, raw))
         info["mateInfo"] = digest_report(groups)
         rows = []
+        details = []
+        gears = {}
         for name, joints in groups.items():
             for joint in joints:
                 if joint.status == "folder":
                     continue
                 rows.append([name, joint.name, joint.kind, joint.status, *joint.paths])
+                details.append(joint.detail)
+                if joint.gear:
+                    gears[str(len(rows) - 1)] = joint.gear
+        info["mateDetails"] = details
+        info["gearPairs"] = gears
         info["mateRows"] = rows
     except (
         ValueError,
@@ -528,7 +679,7 @@ def inherited(tree, data, joints, solutions, part):
     deltas = {}
     changes = {}
     for joint in joints:
-        if joint.status in ("folder", "suppressed"):
+        if joint.status in ("folder", "suppressed", "inactive"):
             continue
         for side, path in enumerate(joint.paths):
             chain = path.split("/")

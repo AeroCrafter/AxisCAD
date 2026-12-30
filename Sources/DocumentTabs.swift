@@ -229,3 +229,20 @@ struct DocumentTabs:View {
             .background(Color(nsColor:rgb("E6E8EB")),ignoresSafeAreaEdges:[]).overlay(alignment:.top){Divider()}
     }
 }
+
+extension DocumentBook {
+    func openNativeProfile(_ source:NativeDocument, title:String, project:Project){
+        guard current.native===source,canSwitch,!source.busy,let sketch=project.features.first else{return}
+        let tab=fresh()
+        tab.name=title+" · 轮廓副本"
+        tab.rebuild(project,mode:3,fit:true,failure:{reason in
+            self.close(tab)
+            if let previous=source.owner{self.activate(previous)}
+            source.problem=reason
+        },success:{
+            tab.dirty=true
+            if project.features.count==1{tab.editSketch(sketch)}
+            tab.show("独立草图副本 · 源件及原装配未改动")
+        })
+    }
+}

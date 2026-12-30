@@ -132,7 +132,9 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             tabCapture(book.current,dir,"assembly-tree")
             precondition(f.lineage?.count == 43 && f.lineage?.values.filter { $0.path != nil }.count == 3)
             precondition(f.mateRows?.count == 899 && f.mateInfo?.documents == 21)
-            precondition(f.mateInfo?.suppressed == 53 && f.mateInfo!.verified >= 805)
+            precondition(f.mateInfo?.suppressed == 53 && f.mateInfo!.verified == 740 && f.mateInfo?.inactive == 104)
+            precondition(f.gearPairs?.count==2 && f.mateInfo?.ratio==2)
+            if let base=env["AXIS_RECOGNITION"] {try! testNativeProfiles(f,fixtures:URL(fileURLWithPath:base),target:dir)}
             n.pane=1
         }
         work.append {
@@ -168,7 +170,8 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
         }
         work.append {
             let n=book.current.native!
-            precondition(n.source==folder.appendingPathComponent(input.lastPathComponent),n.problem)
+            let saved=folder.appendingPathComponent(input.lastPathComponent)
+            precondition(n.source.standardizedFileURL==saved.standardizedFileURL,"打开 \(n.source.path) · 预期 \(saved.path) · \(n.status) \(n.problem)")
             guard let f=n.display?.file else { preconditionFailure(n.problem) }
             let matches=f.items.indices.filter{f.items[$0].part==copy.path}
             precondition(matches.count==2 && f.items.count==608 && f.unplaced==0)
@@ -195,6 +198,29 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
             precondition(f.history?.last?.dimensions.first?.value==0.002)
             tabCapture(book.current,dir,"reopened-part")
             print("NATIVE original sketch, bore, placement and fillet readback passed")
+        }
+        if env["AXIS_RECOGNITION"] != nil {
+            var recovered:NativeFaceSet?
+            let part=input.deletingLastPathComponent().appendingPathComponent("八爪拨盘平面盘体-5.9.SLDPRT")
+            work.append { book.open([part]) }
+            work.append {
+                let document=book.current.native!
+                guard let detail=document.display?.file.editable?[part.path] else {preconditionFailure(document.problem)}
+                precondition(detail.fields?.first?.key=="I1666")
+                tabCapture(book.current,dir,"imported-holes")
+                document.recognize(part.lastPathComponent.lowercased()){recovered=$0}
+            }
+            work.append {
+                let document=book.current.native!
+                guard let face=recovered?.profiles.first else {preconditionFailure(document.problem)}
+                precondition(face.loops==18 && face.skipped==0)
+                book.openNativeProfile(document,title:"八爪拨盘平面盘体",project:try! face.project(extrude:true))
+            }
+            work.append {
+                precondition(book.current.native==nil && book.current.dirty && book.current.parts.count==1)
+                tabCapture(book.current,dir,"recognized-pad")
+                print("NATIVE imported hole recognition, reconstruction and tab passed")
+            }
         }
     }
     if let path = env["AXIS_DEPTH_PROJECT"], let name = env["AXIS_DEPTH_PART"] {

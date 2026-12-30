@@ -502,6 +502,18 @@ def edit_circle(raw, old, new, fields):
 def change(path, raw, fields):
     history = records([path]).get(str(path))
     check(history, "当前缺少可回读草图的本机特征读取器。")
+    if isinstance(fields, dict) and fields and all(k.startswith("I") for k in fields):
+        import NativeImported
+
+        check(
+            not any(row.get("curves") for row in history)
+            and any(row["type"] == "moMBimport_c" for row in history)
+        )
+        check(
+            all(type(x) in (int, float) and math.isfinite(x) and 0.001 <= x < 1000 for x in fields.values())
+        )
+        old, new, result = NativeImported.change(raw, fields)
+        return old, new, result, history
     params = discover(raw, history)["fields"]
     before = {p["key"]: p["mm"] for p in params}
     check(isinstance(fields, dict) and fields and set(fields) <= before.keys())
@@ -527,6 +539,11 @@ def change(path, raw, fields):
         for src, dst in zip(old.cuts, new.cuts):
             for item in history:
                 if item["number"] == src.param["feature"]:
+                    if isinstance(src.holes[0].witness, tuple):
+                        item["corners"] = [
+                            (-dst.radius if near(x, -src.radius) else x, y) for x, y in item["corners"]
+                        ]
+                        continue
                     item["circles"] = [
                         (
                             index,
@@ -601,6 +618,8 @@ def check_tree(copy, expected):
     check(actual is not None)
     for rows in [expected, actual]:
         for row in rows:
+            if row.get("corners"):
+                row["corners"] = [tuple(round(a, 11) for a in corner) for corner in row["corners"]]
             if row.get("circles"):
                 row["circles"] = [tuple(round(a, 11) for a in circle) for circle in row["circles"]]
             for d in row["dimensions"]:

@@ -28,6 +28,8 @@ struct NativeSWFile: Decodable {
   var lineage: [String:SWFeatureSource]? = nil
   var mateInfo: SWMateSummary? = nil
   var mateRows: [[String]]? = nil
+  var mateDetails: [String]? = nil
+  var gearPairs: [String:[Int]]? = nil
   var records: [[String]]? = nil
   let properties: [String: String]
   let configurations, missing, warnings: [String]
@@ -51,7 +53,7 @@ enum NativeSWEngine {
     let parametric = arguments.first == "parameters" || arguments.first == "features"
     let local = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/StepRelay/Native/py/bin/python").path
-    let preferred = arguments.first == "read" ? [local] : []
+    let preferred = ["read","recognize"].contains(arguments.first ?? "") ? [local] : []
     let python = (parametric ? [local] : preferred + [
       "/usr/local/bin/python3", "/opt/homebrew/bin/python3",
       "/Applications/FreeCAD.app/Contents/Resources/bin/python",
@@ -61,6 +63,7 @@ enum NativeSWEngine {
     let reader: String
     switch arguments.first {
     case "read": reader = "AssemblyReader"
+    case "recognize": reader = "NativeRecognition"
     case "parameters": reader = "NativeParameters"
     case "depth", "features": reader = "NativeDepth"
     default: reader = "StepRelayNative"

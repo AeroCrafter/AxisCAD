@@ -30,8 +30,10 @@ class Hole:
     uv: tuple
     center: tuple
     offsets: tuple
-    witness: int
+    witness: int | tuple | None
     blind: bool = False
+    outer: bool = False
+    cap_change: int | None = None
 
     def fits(self, box, radius):
         return (
@@ -172,6 +174,15 @@ def driver(data, start, end, d):
 
 
 def find(raw, history):
+    try:
+        return find_cuts(raw, history)
+    except (ValueError, struct.error):
+        from NativeRadial import radial
+
+        return radial(raw, history)
+
+
+def find_cuts(raw, history):
     check(len(raw) <= 2 * 1024**2 and len({q["config"] for q in history}) == 1)
     candidates = []
     for i, sk in enumerate(history[:-1]):
@@ -264,6 +275,8 @@ def reshape(data, old, new):
             pt = struct.unpack_from("<3f", data, start + 12 * i)
             normal = struct.unpack_from("<3f", data, normals + 12 * i)
             projection = sum(normal[j] * (pt[j] - hole.center[j]) for j in range(3) if j != hole.axis)
+            if hole.outer:
+                projection = -projection
             check(-1.001 * r < projection < -0.94 * r, "孔壁法向与实体不一致。")
             samples.add(pt)
         rims.append(samples)
@@ -318,12 +331,15 @@ def edit(raw, old, new):
             if near(doubles(s[FEATURES], src.dimension + rel, 1)[0], 2 * r):
                 put(f, src.dimension + rel, 2 * nr)
         for hole in src.holes:
-            circle_point(f, hole.witness, *hole.uv, r, *hole.uv, nr)
+            if isinstance(hole.witness, tuple):
+                expect(f, hole.witness, -r, -nr)
+            elif hole.witness is not None:
+                circle_point(f, hole.witness, *hole.uv, r, *hole.uv, nr)
             for pos in hole.offsets:
                 check(pos not in changed and near(doubles(xt, pos, 1, ">")[0], r))
                 changed.add(pos)
                 put(xt, pos, nr, endian=">")
-            delta += math.pi * (r * r - nr * nr) * (hole.end - hole.start)
+            delta += (-1 if hole.outer else 1) * math.pi * (r * r - nr * nr) * (hole.end - hole.start)
         # Diameter witness pairs associated with the selected sketch circle.
         for at in range(src.dimension + 16, src.dimension + 112, 8):
             x = doubles(s[FEATURES], at, 1)[0]
@@ -346,7 +362,10 @@ def edit(raw, old, new):
         2
         * math.pi
         * (d.radius - c.radius)
-        * ((h.end - h.start) - (0 if h.blind else c.radius + d.radius))
+        * (
+            (h.end - h.start)
+            + (h.cap_change if h.cap_change is not None else (0 if h.blind else -1)) * (c.radius + d.radius)
+        )
         * 1e6
         for c, d in zip(old.cuts, new.cuts)
         for h in c.holes

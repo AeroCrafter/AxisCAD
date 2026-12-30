@@ -89,7 +89,13 @@ class RebuildTests(unittest.TestCase):
         status = report["mateInfo"]
         self.assertEqual(status["documents"], 21)
         self.assertEqual(status["folders"], 2)
-        self.assertEqual(sum(status[key] for key in ["verified", "offset", "unsupported", "suppressed"]), 899)
+        self.assertEqual(
+            sum(
+                status[key]
+                for key in ["verified", "offset", "unsupported", "suppressed", "inactive", "ratio"]
+            ),
+            899,
+        )
         return report
 
     def test_seven_member_motion_and_reopen(self):

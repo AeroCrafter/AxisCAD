@@ -494,7 +494,14 @@ def annotate(source, info):
                     else info.get("catalog", {}).get(part.name.casefold())
                 )
                 if history and "curves" in history[0]:
-                    entry = discover(raw, history)
+                    if not any(r.get("curves") for r in history) and any(
+                        r["type"] == "moMBimport_c" for r in history
+                    ):
+                        import NativeImported
+
+                        entry = NativeImported.annotate(raw, history)
+                    else:
+                        entry = discover(raw, history)
                     if entry.get("fields"):
                         editable[str(part)] = entry
                     continue
@@ -539,6 +546,7 @@ def tree_bytes(blocks):
 def edit_assembly(raw, part, shape, new, path, plan):
     from AssemblyReader import DisplayLists
     from NativeBores import Perforated, reshape, verify_cached_faces
+    import NativeImported
     from NativeDimensions import Plate, plate_mesh
 
     blocks = read_blocks(raw)
@@ -602,7 +610,10 @@ def edit_assembly(raw, part, shape, new, path, plan):
         if isinstance(shape, Perforated):
             if verify_faces:
                 verify_cached_faces(section, shape)
-            changed_section = reshape(section, shape, new)
+            if isinstance(shape, NativeImported.SplitBody):
+                changed_section = NativeImported.reshape(section, shape, new)
+            else:
+                changed_section = reshape(section, shape, new)
         elif isinstance(shape, Plate):
             from NativeParameters import no_inversions
 
@@ -613,7 +624,29 @@ def edit_assembly(raw, part, shape, new, path, plan):
         check(len(changed_section) == b - a)
         pixels[a:b] = changed_section
         changed += 1
+    if not changed and isinstance(shape, Perforated) and not plan.active and updated == xml:
+        # Some parents only repeat short reference headers. Never rewrite these
+        # as a mesh. Require every direct owning assembly to rebuild its copy.
+        segments = display.sections.get(key, [])
+        hosts = [
+            m
+            for m in tree.findall("./{*}swModelList/{*}swModel")
+            if any(r.get("swModelRef") == model.get("id") for r in m.findall("{*}swReference"))
+        ]
+        parents = {files.get(m.get("swFileRef")) for m in hosts}
+        if (
+            segments
+            and all(0 < b - a < 1024 for a, b in segments)
+            and parents
+            and all(
+                name and name.endswith(".sldasm") and name != path.name.casefold() and name in plan.paths
+                for name in parents
+            )
+        ):
+            plan.required_caches.update((name, key) for name in parents)
+            return raw
     check(changed == 1, "装配中没有唯一的本地显示记录，未修改。")
+    plan.written_caches.add((path.name.casefold(), key))
     edits = {TREE: updated, DISPLAY: pixels}
     plan.apply(path, raw, tree, model.get("id"), display.data, edits)
     del display
@@ -743,6 +776,7 @@ def save(source, target, job):
         files=len(files),
         updated=touched,
         solved=plan.report,
+        gearChecks=plan.gears,
         mateInfo=plan.summary(),
         mirrored=[p.name for p in links],
         **summary,

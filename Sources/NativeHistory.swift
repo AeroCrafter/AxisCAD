@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct NativeDepth: Decodable {
   struct Field: Decodable {
     let key, feature, name, title: String
+    let coordinates: String?
     let mm: Double
   }
   let fields: [Field]?
@@ -13,7 +14,7 @@ struct NativeDepth: Decodable {
   let mm: Double
   var label: String {
     if fields?.contains(where: { $0.key == "fillet" }) == true { return "孔位 · 圆角" }
-    if mm == 0 { return "孔径" }
+    if mm == 0 { return fields?.first?.title ?? "直径" }
     return String(format: "%.7g mm", mm)
   }
 }
@@ -40,6 +41,9 @@ struct SWFeatureRecord: Decodable {
   let number, name, type, state, config: String
   let dimensions: [Dimension]
   let curves, relations: Int?
+  let plane, segments: [[Double]]?
+  let guides: [Bool]?
+  let partial: Bool?
   var symbol: String {
     if type.contains("Folder") { return "folder" }
     if type.contains("RefPlane") { return "square.on.square" }

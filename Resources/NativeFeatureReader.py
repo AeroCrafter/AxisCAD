@@ -50,7 +50,40 @@ def embedded_parts(raw):
     return {k: v for k, v in result.items() if v}
 
 
-def parse(text):
+def sketch_edge(row):
+    def point(index):
+        coords = [round(float(x) * 1000, 9) for x in row[index].split()]
+        if len(coords) != 2 or not all(math.isfinite(x) and abs(x) < 1e5 for x in coords):
+            raise ValueError
+        return coords
+
+    kind = row[3]
+    if kind == "line":
+        a, b = point(4), point(5)
+        if math.dist(a, b) <= 1e-6:
+            raise ValueError
+        return a + b
+    if kind == "circle":
+        center = point(4)
+        r = float(row[5]) * 1000
+        if not 0.0002 < r < 1e5:
+            raise ValueError
+        a = [center[0] + r, center[1]]
+        return a + a + center + [0]
+    if kind == "arc":
+        c, a, b = point(4), point(5), point(6)
+        if (
+            row[7] not in ("clockwise", "counterclockwise")
+            or math.dist(a, c) <= 0.0002
+            or abs(math.dist(a, c) - math.dist(b, c)) >= 1e-5
+            or math.dist(a, b) < 1e-6
+        ):
+            raise ValueError
+        return a + b + c + [int(row[7] == "clockwise")]
+    raise ValueError
+
+
+def parse(text, *, wires=False):
     result, ids = {}, {}
     config = ""
     for line in text.splitlines():
@@ -86,6 +119,12 @@ def parse(text):
                 except ValueError:
                     pass
             elif tag in ("relation", "curve"):
+                if wires and tag == "curve":
+                    try:
+                        entry.setdefault("segments", []).append(sketch_edge(row))
+                        entry.setdefault("guides", []).append(row[2] == "construction")
+                    except (ValueError, IndexError, ArithmeticError):
+                        entry["partial"] = True
                 if tag == "curve" and len(row) >= 6 and row[2:4] == ["-", "line"]:
                     for coordinate in row[4:6]:
                         try:
@@ -136,7 +175,7 @@ def parse(text):
     return result
 
 
-def records(paths):
+def records(paths, *, wires=False):
     exe = reader()
     if not exe:
         return {}
@@ -149,9 +188,9 @@ def records(paths):
             )
             if out.returncode and len(batch) > 1:
                 for p in batch:
-                    result.update(records([p]))
+                    result.update(records([p], wires=wires))
             elif not out.returncode:
-                result.update(parse(out.stdout.decode("utf8", "replace")))
+                result.update(parse(out.stdout.decode("utf8", "replace"), wires=wires))
         except (OSError, subprocess.SubprocessError):
             continue
     return result
@@ -163,7 +202,7 @@ def catalog(source, info, embedded=None):
     from NativeLinks import describe
 
     if source.suffix.lower() == ".sldprt":
-        found = records([source]).get(str(source))
+        found = records([source], wires=True).get(str(source))
         if found:
             info["history"] = found
             key = source.name.casefold()
@@ -192,6 +231,6 @@ def catalog(source, info, embedded=None):
                 local.write_bytes(data)
                 files[name] = local
                 used += len(data)
-        data = records(list(dict.fromkeys(files.values())))
+        data = records(list(dict.fromkeys(files.values())), wires=True)
         info["catalog"] = {k: data[str(v)] for k, v in files.items() if data.get(str(v))}
         info["lineage"] = describe(source, files, info["catalog"])
