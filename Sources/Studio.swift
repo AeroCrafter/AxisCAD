@@ -262,6 +262,7 @@ final class Studio:ObservableObject {
         }
     }
     func historyStep(_ forward:Bool){
+        if let native{native.historyStep(forward);return}
         if sketching{undoSketch(forward);return}
         guard !hasCommand else{notice("请先确认或取消当前操作。");return}
         if let item=forward ? future.last:history.last{rebuild(item,mode:forward ? 2:1)}}
@@ -512,6 +513,7 @@ final class Studio:ObservableObject {
         dirty=true;viewID+=1
     }
     func trigger(_ k:String){
+        if let native{native.action(k);return}
         if k=="group"{save(asCopy:true);return}
         guard modeling,!busy else{return}
         rollSelected=false

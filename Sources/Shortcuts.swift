@@ -31,6 +31,7 @@ extension Studio {
     }
     func goView(_ id:Int) {
         if let native {
+            native.mouseView?.selector?.finish(nil)
             if id==5{native.mouseView?.fitMouseView()}else{native.mouseView?.standardView(id)}
             return
         }
@@ -39,6 +40,7 @@ extension Studio {
         animateViewRequest=true;orient(id)
     }
     func rebuildCurrent(){
+        if let native{native.rebuildChanges();return}
         if sketching{
             guard sketchAnchor==nil,!slotSizing,!trimming,!adjustment.active else{show("请先结束当前绘制。");return}
             if !sketchBlank{solveDraft()}
@@ -113,6 +115,17 @@ extension Studio {
     }
     func handleKey(_ e:NSEvent,window:NSWindow)->Bool {
         if let strip=commandStrip{return strip.handle(e)}
+        if let native,panel.isEmpty,window.attachedSheet==nil,chooser==nil,
+           let field=window.firstResponder as? NSTextView,!field.hasMarkedText() {
+            let flags=e.modifierFlags.cadKeys,key=e.charactersIgnoringModifiers?.lowercased()
+            if key=="s" && (flags == .control || flags == [.control,.shift]){
+                save(asCopy:flags.contains(.shift));return true
+            }
+            if native.editor != nil{
+                if flags.isEmpty && e.keyCode==53{native.finishEdit(cancel:true);return true}
+                if flags == .control && key=="b"{native.rebuildChanges();return true}
+            }
+        }
         guard !busy,panel.isEmpty,window.attachedSheet==nil,!(window is NSPanel),
               !(window.firstResponder is NSTextView) else{return false}
         let flags=e.modifierFlags.cadKeys
@@ -140,6 +153,11 @@ extension Studio {
             if flags.isEmpty && key=="r"{presentHome(1);return true}
             return false
         }
+        if let selector=native?.mouseView?.selector ?? orbit?.selector{
+            if code==53 || code==49 {if !e.isARepeat{selector.finish(nil)};return true}
+            if code==36 || code==76 {selector.finish(selector.highlighted);return true}
+            if ![55,56,58,59,60,61,62].contains(code){selector.finish(nil)}
+        }
         if flags.isEmpty && (key=="s" || code==1) && !atStart{
             if !e.isARepeat{pointerBar(views:false)}
             return true
@@ -160,26 +178,20 @@ extension Studio {
             }
         }
         if let native,!native.original,let view=native.mouseView{
-            if flags.isEmpty && code==53{view.select([]);return true}
+            if flags.isEmpty && code==53{native.resetPicking();return true}
             if flags.isEmpty && key=="f"{view.fitMouseView();return true}
             if flags == .control,let i=Self.numberCodes.firstIndex(of:code){view.standardView(Self.directions[i]);return true}
             if flags == .control && key=="a",let display=native.display{
                 view.select(Set(display.nodes.indices.filter{!display.nodes[$0].isHidden}));return true
             }
         }
+        if let native{return nativeKeys(native,event:e,window:window)}
         if !modeling {
-            if native != nil && flags.isEmpty && code==101{treeVisible.toggle();return true}
-            if native != nil && flags.isEmpty && code==109{ribbonVisible.toggle();return true}
             if flags == .control && key=="o" {open();return true}
             if flags == .control && key=="n" {chooseDocument();return true}
             if ctrl && !flags.contains(.option) && key=="s",drawingFile != nil {saveDrawing(asCopy:shift);return true}
             if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
-        }
-        if let panel=orbit?.selector {
-            if code==53 || code==49 {if !e.isARepeat{panel.finish(nil)};return true}
-            if code==36 || code==76 {panel.finish(panel.highlighted);return true}
-            if ![55,56,58,59,60,61,62].contains(code){panel.finish(nil)}
         }
         if code==49 && (flags.isEmpty || flags == .control || flags == .option) {
             if !e.isARepeat{toggleViewSelector(palette:flags.isEmpty)}

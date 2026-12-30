@@ -118,6 +118,7 @@ def profile(path, raw):
     require(len(sketches) == len(extrusions) == 1, "未找到唯一的活动草图和拉伸。")
     return {
         "title": path.stem,
+        "path": str(path),
         "sketch": sketches[0][2],
         "number": sketches[0][1],
         "sha": sha(raw),

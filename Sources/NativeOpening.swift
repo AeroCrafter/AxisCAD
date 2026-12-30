@@ -171,6 +171,7 @@ extension Studio {
             model.openingReport = "原始特征树 · 仅已核对的尺寸可直接修改"
         }
         native = model
+        tab=model.kind == .assembly ? 3:0
         model.load()
     }
 

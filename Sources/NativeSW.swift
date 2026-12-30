@@ -153,6 +153,7 @@ final class SWDisplay {
   var variants = [Int:(SCNGeometry,SCNGeometry)]()
   var image: NSImage?
   let file: NativeSWFile
+  let openedMembers:[String:String]
   let textureCount, textureFailures: Int
 
   @_optimize(speed)
@@ -201,6 +202,7 @@ final class SWDisplay {
                              configurations:[], missing:[], warnings:[error.localizedDescription], unplaced:0, suppressed:0)
     }
     file = decoded
+    openedMembers=NativeCommit.members(source,decoded)
     image = NSImage(contentsOf: preview)
     let root = SCNNode()
     scene.rootNode.addChildNode(root)
@@ -325,6 +327,17 @@ final class NativeDocument: ObservableObject {
   let source: URL
   @Published var display: SWDisplay?
   @Published var parameters: NativeParameters?
+  @Published var selectedRow:SWFeatureRecord?
+  @Published var selectedMate=""
+  @Published var mateFilter=""
+  @Published var measuring=false
+  var firstPoint:SIMD3<Double>?
+  @Published var editor:OriginalEdit? {didSet{owner?.objectWillChange.send()}}
+  @Published var angleInput:String?
+  @Published var previewDisplay:SWDisplay?
+  var rebuilding=false,saveAfterRebuild=false
+  @Published var pendingUndo=[OriginalValues]() {didSet{owner?.objectWillChange.send()}}
+  @Published var pendingRedo=[OriginalValues]() {didSet{owner?.objectWillChange.send()}}
   @Published var parameterSelection = ""
   @Published var parameterInputs = [String:String]() { didSet { owner?.objectWillChange.send() } }
   var previewPositions = [Int:SIMD3<Float>]()
@@ -403,6 +416,7 @@ final class NativeDocument: ObservableObject {
         switch result {
         case .success(let data):
           if self.display == nil { self.fields = data.file.properties }
+          self.clearEditingState()
           self.mouseSelection=[]
           self.isolated=nil
           self.treeInstance=nil
@@ -412,6 +426,7 @@ final class NativeDocument: ObservableObject {
           self.saved=true
           self.original=data.nodes.isEmpty
           self.display = data
+          self.owner?.tab=self.kind == .assembly ? 3:0
           #if !AXIS_TEST
           RecentModels.remember(file,nativePreview:data.image)
           NSDocumentController.shared.noteNewRecentDocumentURL(file)
@@ -534,14 +549,16 @@ struct NativeContent: View {
   func workspace(_ display: SWDisplay) -> some View {
     VStack(spacing: 0) {
       if s.ribbonVisible {
-        NativeCommands(s:s,model:model,display:display,reset:$reset)
+        CommandBar(s:s)
       }
       Divider()
       HStack(spacing:0) {
         if s.treeVisible {
           VStack(spacing:0) {
-            NativeManagerTabs(model:model)
-            if model.pane == 0, let i = model.treeInstance, display.file.items.indices.contains(i),
+            NativeManagerTabs(model:model).disabled(model.editor != nil)
+            if let edit=model.editor{
+              NativePropertyManager(model:model,edit:edit).id(edit.id)
+            } else if model.pane == 0, let i = model.treeInstance, display.file.items.indices.contains(i),
                let key = display.file.items[i].component, let rows = display.file.catalog?[key] {
               SWFeatureList(model:model, history:rows, instance:i)
             } else if model.pane == 3 {
@@ -552,7 +569,7 @@ struct NativeContent: View {
                       let rows=display.file.mateRows, !rows.isEmpty {
               SWAssemblyMates(model:model, file:display.file, summary:summary, rows:rows)
             } else if model.pane == 1 {
-              SWRecords(file:display.file,assembly:isAssembly, onEdit:{ model.selectParameter($0) })
+              SWRecords(file:display.file,assembly:isAssembly,model:model)
             } else if model.pane == 2 {
               properties(display)
             } else if let tree = display.file.structure, !tree.isEmpty {
@@ -567,10 +584,14 @@ struct NativeContent: View {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
-          SWCanvas(model: model, display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
-                   featureView: model.pane == 0 && model.treeInstance != nil,gearSet:model.driveFilter).id(reset)
+          let rendered=model.previewDisplay ?? display
+          SWCanvas(model: model, display: rendered, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
+                   featureView:model.pane==0 && model.treeInstance != nil,gearSet:model.driveFilter)
+              .id(ObjectIdentifier(rendered)).id(reset)
+              .overlay(alignment:.top){HeadsUp(s:s).padding(.top,4)}
         }
       }
+      if s.showFilters{SelectionBar(s:s)}
       Divider()
       HStack {
         Button{s.treeVisible.toggle()}label:{Image(systemName:"sidebar.left")}.buttonStyle(.plain).help("切换设计树  F9")
@@ -637,7 +658,7 @@ struct NativeContent: View {
           ForEach(indices,id:\.self){i in
             let item=items[i]
             Button{
-              model.isolated=model.isolated==i ? nil:i
+              model.mouseView?.select([i])
               model.original=false
             }label:{
               HStack(spacing:7){
@@ -646,16 +667,21 @@ struct NativeContent: View {
                 Spacer(minLength:0)
               }.padding(.horizontal,12).frame(height:26).contentShape(Rectangle())
             }.buttonStyle(ToolButtonStyle(active:model.isolated==i || model.mouseSelection.contains(i))).help(item.label)
+              .overlay{
+                NativeRowClick(key:item.title,select:{model.mouseView?.select([i]);model.original=false},edit:{
+                  if isAssembly {model.inspectTree(i)}else{model.editPickedDimension()}
+                })
+              }
               .contextMenu {
                 if isAssembly, let part=item.part {
+                  Button("编辑零部件特征"){model.inspectTree(i)}
                   Button("打开零件与特征"){model.owner?.book?.open([URL(fileURLWithPath:part)])}
-                  Button("经 STEP 转为独立实体副本…"){model.editSolid(URL(fileURLWithPath:part))}.disabled(model.busy)
                 }
               }
           }
         }
       }
-      if let i=model.isolated,display.file.items.indices.contains(i) {
+      if let i=model.mouseSelection.first ?? model.isolated,display.file.items.indices.contains(i) {
         let info=display.file.items[i]
         VStack(alignment:.leading,spacing:5){
           if let m=info.material {Text(m).font(.callout)}
@@ -678,8 +704,8 @@ struct NativeContent: View {
   func properties(_ display: SWDisplay) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
-        Text("只修改副本的文件属性。几何、配合和配置保持原样。").foregroundStyle(.secondary)
-        if !display.file.warnings.isEmpty { Text("此文件版本尚未验证，请在原软件复核副本。").foregroundStyle(.orange) }
+        Text("文件属性").fontWeight(.medium)
+        if !display.file.warnings.isEmpty { Text("此文件版本尚未验证，请在原软件复核。").foregroundStyle(.orange) }
         if display.file.properties.isEmpty { Text("未找到可编辑的属性。") }
         ForEach(display.file.properties.keys.sorted(), id: \.self) { key in
           VStack(alignment: .leading, spacing: 4) {
@@ -690,6 +716,7 @@ struct NativeContent: View {
             .labelsHidden().textFieldStyle(.roundedBorder).disabled(model.busy)
           }
         }
+        Button("保存"){model.saveCurrent()}.disabled(model.busy || model.changes.isEmpty)
         Button("还原属性") { model.fields = display.file.properties }.disabled(
           model.busy || model.changes.isEmpty)
       }.padding(14)

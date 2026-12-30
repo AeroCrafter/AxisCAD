@@ -151,7 +151,25 @@ def inspect(source, output, library):
         return
     tree = find_block(blocks, "swXmlContents/COMPINSTANCETREE")
     if not tree or find_block(blocks, "FaceTessellations/Directory"):
-        return relay["inspect"](source, output, library)
+        relay["inspect"](source, output, library)
+        # Cached assemblies still have real part references. Keep the original
+        # occurrence meshes, and expose the same feature IDs as the part tree.
+        result = output / "result.json"
+        info = json.loads(result.read_bytes())
+        paths = {item["part"] for item in info["items"] if item.get("part")}
+        names = {}
+        for path in paths:
+            names.setdefault(Path(path).name.casefold(), set()).add(path)
+        for item in info["items"]:
+            if path := item.get("part"):
+                key = Path(path).name.casefold()
+                if len(names[key]) == 1:
+                    item["component"] = key
+        catalog(source, info)
+        if relay["sha"](source.read_bytes()) != info["sourceSHA256"]:
+            raise ValueError("读取期间装配文件已改变，请重新打开。")
+        result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
+        return
     if tree.expanded > 32 * 1024**2:
         raise ValueError("装配树超过读取上限")
     root = ET.fromstring(tree.inflate())

@@ -93,7 +93,7 @@ enum SWLook {
 struct SWRecords: View {
   let file: NativeSWFile
   let assembly: Bool
-  var onEdit: ((String) -> Void)? = nil
+  @ObservedObject var model:NativeDocument
   let labels = [
     "coincident": "重合", "concentric": "同心", "parallel": "平行", "perpendicular": "垂直",
     "tangent": "相切", "distance": "距离", "angle": "角度", "sketch": "草图", "lock": "锁定",
@@ -108,18 +108,18 @@ struct SWRecords: View {
       } else {
         Text(assembly ? "原装配配合 · \(rows.count)" : "原文件特征与尺寸").font(.headline).padding(
           .horizontal, 14)
-        Text(assembly ? "点选重合或同心，检查可用的轴向配合" : "点选草图，检查可编辑的原生尺寸").font(.caption).foregroundStyle(.secondary)
+        Text(assembly ? "双击配合编辑，按 J 打开配合" : "点选草图，检查可编辑的原生尺寸").font(.caption).foregroundStyle(.secondary)
           .padding(.horizontal, 14)
-        List(rows.indices, id: \.self) { i in
+        TextField(assembly ? "查找配合或零部件":"查找草图或特征",text:$model.mateFilter)
+          .textFieldStyle(.roundedBorder).padding(.horizontal,10)
+        let visible=rows.indices.filter{i in model.mateFilter.isEmpty || rows[i].contains{$0.localizedCaseInsensitiveContains(model.mateFilter)}}
+        List(visible, id: \.self) { i in
           let r = rows[i]
           if r.count >= 3 {
             VStack(alignment: .leading, spacing: 4) {
               HStack {
-                if let onEdit, ["sketch","coincident","concentric"].contains(r[1]) {
-                  Button(r[0]) { onEdit(r[0]) }.buttonStyle(.link).lineLimit(1)
-                } else {
-                  Text(r[0]).lineLimit(1).fontWeight(.medium)
-                }
+                DeskGlyph(assembly ? "mate":"sketch",assembly ? "link":"pencil.and.ruler",16)
+                Text(r[0]).lineLimit(1).fontWeight(.medium)
                 Spacer()
                 Text(labels[r[1]] ?? r[1]).foregroundStyle(.secondary)
               }
@@ -128,7 +128,18 @@ struct SWRecords: View {
                 Text(part.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lineLimit(1)
                   .font(.caption).foregroundStyle(.secondary).help(part)
               }
-            }.padding(.vertical, 3)
+            }.padding(.vertical, 3).contentShape(Rectangle())
+              .background(model.selectedMate==r[0] ? selectionBlue:Color.clear)
+              .overlay{
+                NativeRowClick(key:r[0],select:{model.selectedMate=r[0];model.selectedRow=nil},edit:{
+                  if assembly{model.editMate(r[0],type:r[1])}else{model.editPickedDimension(sketchOnly:true)}
+                })
+              }
+              .contextMenu{
+                Button(assembly ? "编辑配合":"编辑草图"){
+                  if assembly{model.editMate(r[0],type:r[1])}else{model.editPickedDimension(sketchOnly:true)}
+                }
+              }
           }
         }.listStyle(.sidebar)
       }

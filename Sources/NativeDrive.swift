@@ -197,7 +197,7 @@ struct SWDriveControls: View {
         }
         Spacer()
         Button("归零"){typing=false;preview.clear(model)}
-        Button("保存位置…"){typing=false;model.saveDrive()}.buttonStyle(.borderedProminent)
+        Button("保存位置"){typing=false;model.saveCurrent()}.buttonStyle(.borderedProminent)
           .disabled(!model.driveEdited)
       }
       Text("从已保存位置开始转动 · 联动 \(drive.members.count) 个实例")

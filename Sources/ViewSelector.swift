@@ -39,13 +39,16 @@ private struct SelectorPalette: View {
 
 @MainActor private struct ViewBookmark {
     let eye:Double, lift:Double, roll:Double, radius:Double
+    let modelCenter:SIMD3<Double>
     let center:SCNVector3, span:Double, near:Double, far:Double
-    init(_ stage:OrbitView){
+    init(_ stage:MouseViewport){
+        modelCenter=stage.modelCenter
         eye=stage.eye;lift=stage.lift;roll=stage.roll;radius=stage.radius;center=stage.focusPoint
         let camera=stage.cameraNode.camera
         span=camera?.orthographicScale ?? 1;near=camera?.zNear ?? 0.01;far=camera?.zFar ?? 1000
     }
-    func restore(_ stage:OrbitView){
+    func restore(_ stage:MouseViewport){
+        stage.modelCenter=modelCenter
         stage.eye=eye;stage.lift=lift;stage.roll=roll;stage.focusPoint=center;stage.radius=radius
         let camera=stage.cameraNode.camera
         camera?.orthographicScale=span;camera?.zNear=near;camera?.zFar=far
@@ -62,15 +65,23 @@ private struct SelectorPalette: View {
     private var cache=[String:NSImage]()
     private let center:SCNVector3
     private let radius:Double
-    init?(_ stage:OrbitView){
+    private let isNative:Bool
+    init?(_ stage:MouseViewport){
+        isNative=stage is NativeMouseView
         guard let device=stage.device ?? MTLCreateSystemDefaultDevice() else{return nil}
         renderer=SCNRenderer(device:device,options:nil)
         camera=stage.cameraNode.clone()
         camera.camera=stage.cameraNode.camera?.copy() as? SCNCamera
         camera.camera?.screenSpaceAmbientOcclusionIntensity=0
         camera.camera?.orthographicScale=stage.radius*1.06
-        scene.rootNode.addChildNode(stage.stage.clone())
-        scene.rootNode.addChildNode(stage.wires.clone())
+        if let orbit=stage as? OrbitView{
+            scene.rootNode.addChildNode(orbit.stage.clone())
+            scene.rootNode.addChildNode(orbit.wires.clone())
+        }else{
+            for node in stage.scene?.rootNode.childNodes ?? [] where node !== stage.cameraNode && !node.isHidden{
+                scene.rootNode.addChildNode(node.clone())
+            }
+        }
         scene.rootNode.addChildNode(camera)
         scene.background.contents=rgb("F6F8FB")
         scene.lightingEnvironment.contents=stage.scene?.lightingEnvironment.contents
@@ -81,7 +92,7 @@ private struct SelectorPalette: View {
     func image(for direction:ViewDirection,style:Int)->NSImage{
         let key=direction.code+String(style)
         if let cached=cache[key]{return cached}
-        let axis=direction.normal(style:style),up=direction.up
+        let (axis,up)=direction.axes(style:style,native:isNative)
         let start=SCNVector3(center.x+radius*6*axis.x,center.y+radius*6*axis.y,center.z+radius*6*axis.z)
         camera.position=start
         camera.look(at:center,up:SCNVector3(up.x,up.y,up.z),localFront:SCNVector3(0,0,-1))
@@ -91,8 +102,16 @@ private struct SelectorPalette: View {
     }
 }
 
+private extension ViewDirection {
+    // The modeling kernel is Z-up. SOLIDWORKS display caches are Y-up.
+    func axes(style:Int,native:Bool)->(SIMD3<Double>,SIMD3<Double>){
+        func mapped(_ p:SIMD3<Double>)->SIMD3<Double>{native ? SIMD3(p.x,p.z,-p.y):p}
+        return (mapped(normal(style:style)),mapped(up))
+    }
+}
+
 final class ViewSelector: NSView {
-    private weak var viewport:OrbitView?
+    private weak var viewport:MouseViewport?
     private var initial:ViewBookmark
     private var choices: NSView?
     private var rear=false
@@ -116,7 +135,7 @@ final class ViewSelector: NSView {
         let w:CGFloat=bounds.width>750 ? 180:130
         return CGRect(x:bounds.maxX-w-42,y:bounds.maxY-w*0.71-58,width:w,height:w*0.71+23)
     }
-    init(view:OrbitView,palette:Bool){
+    init(view:MouseViewport,palette:Bool){
         initial=ViewBookmark(view);viewport=view
         super.init(frame:view.bounds)
         autoresizingMask=[.width,.height]
@@ -124,7 +143,7 @@ final class ViewSelector: NSView {
             let box=NSHostingView(rootView:SelectorPalette(choose:{[weak self] index in
                 guard let self else{return}
                 if index==7 {
-                    let s=self.viewport?.studio
+                    let s=(self.viewport as? OrbitView)?.studio ?? (self.viewport as? NativeMouseView)?.model?.owner
                     self.finish(nil);s?.goView(8)
                 }else if ViewDirection.standard.indices.contains(index){self.finish(ViewDirection.standard[index])}
             },change:{[weak self] value in
@@ -137,7 +156,8 @@ final class ViewSelector: NSView {
             choices=box;addSubview(box)
         }
         view.addSubview(self,positioned:.above,relativeTo:nil)
-        view.orient(0)
+        if let view=view as? OrbitView{view.orient(0)}
+        else if let view=view as? NativeMouseView{view.standardView(0)}
         preview=DirectionPreview(view)
         fitSelector()
         view.window?.makeFirstResponder(self)
@@ -180,7 +200,7 @@ final class ViewSelector: NSView {
         guard !closed,let stage=viewport,cube.height>0 else{return}
         faces=SelectorFace.build(cube,rear:rear)
         stage.cameraNode.camera?.orthographicScale=stage.radius*2.32*Double(max(bounds.height,1)/cube.height)
-        stage.refreshEdges();stage.needsDisplay=true;needsDisplay=true
+        (stage as? OrbitView)?.refreshEdges();stage.needsDisplay=true;needsDisplay=true
     }
     override func setFrameSize(_ value:NSSize){
         super.setFrameSize(value)
@@ -213,10 +233,11 @@ final class ViewSelector: NSView {
         cleanup();removeFromSuperview()
         guard let stage=viewport else{return}
         if let selected{
-            let axis=selected.normal(style:style)
-            stage.setAxes(normal:axis,up:selected.up)
-            stage.orient(5)
-            stage.studio?.show(selected.rank==3 ? ["等轴测","二轴测","三轴测"][min(max(style,0),2)]:selected.name)
+            let (axis,up)=selected.axes(style:style,native:stage is NativeMouseView)
+            stage.setAxes(normal:axis,up:up)
+            let label=selected.rank==3 ? ["等轴测","二轴测","三轴测"][min(max(style,0),2)]:selected.name
+            if let orbit=stage as? OrbitView{orbit.orient(5);orbit.studio?.show(label)}
+            else if let native=stage as? NativeMouseView{native.fitMouseView();native.model?.status=label}
         }else{initial.restore(stage)}
         stage.window?.makeFirstResponder(stage)
     }
@@ -247,12 +268,18 @@ final class ViewSelector: NSView {
     }
 }
 
-extension OrbitView {
+extension MouseViewport {
     var selector: ViewSelector? { subviews.first(where:{ !$0.isHidden && $0 is ViewSelector }) as? ViewSelector }
 }
 
 extension Studio {
     func toggleViewSelector(palette:Bool){
+        if let view=native?.mouseView {
+            if let selector=view.selector{selector.finish(nil);return}
+            guard !working,native?.original==false else{return}
+            _=ViewSelector(view:view,palette:palette)
+            return
+        }
         if let selector=orbit?.selector {selector.finish(nil);return}
         guard let stage=orbit,!hasCommand,!busy,!sketching,!stage.renderMemo.isEmpty || !visibleSketches.isEmpty else{
             pointerBar(views:true);return

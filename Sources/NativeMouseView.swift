@@ -11,6 +11,7 @@ final class NativeMouseView:MouseViewport {
     private var hover:Int?
     private var pickedNormal:SIMD3<Double>?
     private var tracking:NSTrackingArea?
+    var mark:SIMD3<Double>? {didSet{guides.needsDisplay=true}}
     private var pressed=false
     private var controlClick=false
     private weak var display:SWDisplay?
@@ -175,6 +176,7 @@ final class NativeMouseView:MouseViewport {
         needsDisplay=true
     }
     func select(_ ids:Set<Int>){
+        if ids.isEmpty{mark=nil}
         pickedNormal=nil;model?.mouseSelection=ids;repaint()
     }
     override func cancelMouse()->Bool{
@@ -206,13 +208,19 @@ final class NativeMouseView:MouseViewport {
                 if rect.contains(extent) || (guides.crossing && rect.intersects(extent)){ids.insert(i)}
             }
         }else if let h=hit(local(e)),let i=indices[ObjectIdentifier(h.node)]{
+            guard pickPoint(h) else{return}
             ids.insert(i)
             let n=h.worldNormal;normal=SIMD3(n.x,n.y,n.z)
         }
         if e.modifierFlags.cadModifier || controlClick{ids.formSymmetricDifference(model.mouseSelection)}
         else if e.modifierFlags.contains(.shift){ids.formUnion(model.mouseSelection)}
         select(ids)
-        if ids.count==1{pickedNormal=normal}
+        if ids.count==1{
+            pickedNormal=normal
+            if !dragged && e.clickCount==2,let i=ids.first {
+                if model.kind == .assembly{model.inspectTree(i)}else{model.editPickedDimension()}
+            }
+        }
     }
     override func rightMouseDown(with e:NSEvent){
         controlClick=e.modifierFlags.contains(.control) && e.buttonNumber==0
@@ -230,6 +238,8 @@ final class NativeMouseView:MouseViewport {
         if let index=index(at:p){
             if !model.mouseSelection.contains(index){select([index])}
             if model.treeInputs.isEmpty{
+                menu.add("编辑特征"){model.editPickedDimension()}
+                menu.add("编辑草图"){model.editPickedDimension(sketchOnly:true)}
                 menu.add("隔离 · "+display.file.items[index].title){model.isolated=index}
             }
             if model.kind == .assembly,let file=display.file.items[index].part {

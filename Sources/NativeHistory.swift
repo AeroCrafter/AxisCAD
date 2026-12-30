@@ -78,6 +78,7 @@ extension NativeDocument {
       problem = "请先保存或还原当前修改，再打开其他特征树。"
       return
     }
+    selectedRow=nil;selectedMate=""
     pane=0; isolated=i; treeInstance=i; original=false; problem=""; status=""
   }
 
@@ -222,7 +223,7 @@ struct SWComponentTree: View {
           if !model.expanded.insert(i).inserted { model.expanded.remove(i) }
           if flat, let path = row.path { model.owner?.book?.open([URL(fileURLWithPath: path)]) }
         } else {
-          model.isolated = active ? nil : row.index
+          model.mouseView?.select(row.index.map{Set([$0])} ?? [])
           model.original = false
         }
       } label: {
@@ -242,6 +243,10 @@ struct SWComponentTree: View {
         }.padding(.leading, flat ? 10 : CGFloat(10 + min(5, row.depth)*12))
           .frame(height: 27).contentShape(Rectangle())
       }.buttonStyle(ToolButtonStyle(active: active || row.index.map(model.mouseSelection.contains)==true)).disabled(!row.assembly && row.index == nil)
+       .simultaneousGesture(TapGesture(count:2).onEnded{
+          if let index=row.index {model.inspectTree(index)}
+          else if let path=row.path{model.owner?.book?.open([URL(fileURLWithPath:path)])}
+       })
       if let path = row.path {
         Button { model.owner?.book?.open([URL(fileURLWithPath: path)]) } label: {
           Image(systemName: "arrow.up.right.square")
@@ -272,7 +277,7 @@ struct SWComponentTree: View {
         }
       }.padding(.horizontal, 10).padding(.bottom, 6)
       HStack {
-        Button("全部零件") { model.isolated = nil; model.original = false; model.search = ""; model.editableOnly = false }
+        Button("全部零件") { model.isolated = nil; model.mouseView?.select([]);model.original = false; model.search = ""; model.editableOnly = false }
           .buttonStyle(.plain).fontWeight(.medium)
         Spacer()
         Text("\(flat ? indices.count : file.items.count) 个实例").foregroundStyle(.secondary)
@@ -284,7 +289,7 @@ struct SWComponentTree: View {
           if indices.isEmpty { Text("没有匹配项").foregroundStyle(.secondary).padding() }
         }
       }
-      if let i = model.isolated, file.items.indices.contains(i) {
+      if let i = model.mouseSelection.first ?? model.isolated, file.items.indices.contains(i) {
         let item=file.items[i]
         Divider()
         VStack(alignment:.leading, spacing:7) {

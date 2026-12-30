@@ -191,16 +191,16 @@ struct AxisApp:App{
                 Button("SOLIDWORKS 写入设置…"){studio.panel="send"}.disabled(!studio.modeling)
             }
             CommandGroup(replacing:.undoRedo){
-                Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(!studio.modeling || (studio.sketching ? studio.sketchUndo.isEmpty:studio.history.isEmpty))
-                Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!studio.modeling || (studio.sketching ? studio.sketchRedo.isEmpty:studio.future.isEmpty))
+                Button("撤销"){studio.historyStep(false)}.keyboardShortcut("z").disabled(!studio.canUndoAction)
+                Button("重做"){studio.historyStep(true)}.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!studio.canRedoAction)
             }
-            CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling)}}
+            CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling && studio.native?.supports(item.id) != true)}}
             CommandMenu("Agent"){AgentCommands(s:studio,agent:studio.agent)}
             CommandMenu("文档"){Button("下一个文档"){book.advance(1)};Button("上一个文档"){book.advance(-1)};Divider();ForEach(book.tabs,id:\.tabID){tab in Button(tab.tabTitle){book.activate(tab)}}}
             CommandMenu("视图"){Button("适合窗口"){if let v=studio.native?.mouseView{v.fitMouseView()}else{studio.orient(5)}}.keyboardShortcut("f")
-                Menu("隐藏/显示"){PlaneCommands(s:studio)}
+                Menu("隐藏/显示"){if let model=studio.native{NativeVisibility(model:model)}else{PlaneCommands(s:studio)}}
                 Button("线框叠加"){studio.drawEdges.toggle()}
-                Button("爆炸 / 还原"){studio.trigger("explode")}}
+                if studio.native==nil{Button("爆炸 / 还原"){studio.trigger("explode")}}}
             CommandGroup(replacing:.help){Button("欢迎使用 AxisCAD"){studio.presentHome()};Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}
         }
     }

@@ -52,6 +52,10 @@
 
 参考 [SOLIDWORKS 中键操作](https://help.solidworks.com/2025/english/SolidWorks/sldworks/r_Middle_Mouse_Button.htm)、[草图绘制模式](https://help.solidworks.com/2025/english/SolidWorks/sldworks/c_Sketch_Modes.htm)、[快捷键](https://help.solidworks.com/2025/english/SolidWorks/sldworks/c_time_saving_keyboard_shortcuts.htm)和 [Mac 键盘快捷键](https://support.apple.com/zh-cn/102650)。
 
+## Windows 零件和装配体
+
+原始记录与建模文档共用命令管理器、视图定向和快捷栏设置。S 显示当前文档支持的命令。选中草图或特征后按 D（启用直接尺寸时）或 ⇧D 可改已识别的驱动尺寸。装配体按 J 查看配合，双击可验证的配合修改间隙。Enter 或 ⌘B 重建，Esc 取消，⌘Z 和 ⇧⌘Z 撤销或重做未保存的尺寸修改。⌘S 写回当前文件及实际改动的本地引用。完整轮廓绘制需要可恢复的建模历史。M 在原始显示网格上测量两点，结果受显示精度限制。
+
 ## 窗口回归
 
 先用 `bash build.sh test` 构建测试版。可用环境变量 `AXIS_MOUSE_FILE` 和 `AXIS_MOUSE_ASSEMBLY` 分别指定本地零件与装配体。省略时只检查内置工程、草图与工程图。
@@ -60,3 +64,5 @@
 mkdir -p .build/mouse-test
 AXIS_SMOKE="$PWD/.build/mouse-test" AXIS_MOUSE_TEST=1 .build/AxisCAD.app/Contents/MacOS/AxisCAD
 ```
+
+`AXIS_TABS_TEST=1 AXIS_NATIVE_UNIFIED=/path/to/fixtures bash build.sh test` 在验证窗口测试键盘、双击、重建、保存重开和文件冲突回退。测试目录包括 `feature.SLDPRT`（前装甲板垫块 22 mm）、`MiniRocket-V3.0-White-Bolt` 和原引用目录，全部写入限于自动生成的测试目录。

@@ -10,6 +10,7 @@ struct NativeParameters: Decodable {
   }
   struct Profile: Decodable, Identifiable {
     let id, title, number, sketch, sha: String
+    let path:String?
     let fields: [Field]
     func key(_ field: Field) -> String { id + ":" + field.name }
   }
@@ -84,14 +85,14 @@ extension NativeDocument {
     scanParameters()
   }
 
-  func scanParameters() {
+  func scanParameters(_ completion:(()->Void)?=nil) {
     guard parameters == nil, !busy, let sha = display?.file.sourceSHA256 else { return }
     guard changes.isEmpty else { problem = "请先保存或还原属性修改。"; return }
     let url = source
     busy = true
     problem = ""
     status = "正在核对草图、定位标注和配合…"
-    DispatchQueue.global(qos:.userInitiated).async {
+    DispatchQueue.global(qos:.userInitiated).async { [weak self] in
       let result = Result { try NativeParameters.scan(url, sha:sha) }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
@@ -101,6 +102,7 @@ extension NativeDocument {
         case .failure(let error): self.problem = error.localizedDescription
         case .success(let options):
           self.parameters = options
+          if let completion{completion();return}
           if !self.parameterSelection.isEmpty &&
              !options.slides.contains(where: { $0.name == self.parameterSelection || $0.guide == self.parameterSelection }) &&
              !options.profiles.contains(where: { $0.sketch == self.parameterSelection }) {
@@ -113,9 +115,9 @@ extension NativeDocument {
 
   func setParameter(_ key:String, _ text:String, original value:Double) {
     guard !busy else { return }
-    problem = ""
+    problem = "";previewDisplay=nil
     let number = NativeParameters.number(text)
-    if text == String(format:"%.8g",value) {
+    if number == value {
       parameterInputs.removeValue(forKey:key)
     } else {
       parameterInputs[key] = text
@@ -134,6 +136,7 @@ extension NativeDocument {
   }
 
   func resetParameters() {
+    previewDisplay=nil
     if let display {
       for (index,p) in previewPositions where display.nodes.indices.contains(index) {
         display.nodes[index].simdPosition = p
@@ -171,7 +174,7 @@ extension NativeDocument {
     busy = true
     problem = ""
     status = "正在写入原生副本并检查实体、特征和配合…"
-    DispatchQueue.global(qos:.userInitiated).async {
+    DispatchQueue.global(qos:.userInitiated).async { [weak self] in
       let result = Result {
         try NativeSWEngine.run(["parameters","write",input.path,dest.path],request:request)
       }
@@ -257,7 +260,7 @@ struct NativeParameterEditor: View {
               Text("保持同心。正值释放重合并沿轴移动，保存自由位置。输入 0 可让接触面重新贴合。")
                 .font(.caption).foregroundStyle(.secondary)
             }
-            Text("实验功能 · 仅保存新副本。请保留原件，尚未验证 SOLIDWORKS 完整重建。")
+            Text("保存前会检查原文件和关联几何。无法核对时保留原件。")
               .font(.caption).foregroundStyle(.secondary)
           } else if model.busy {
             ProgressView("识别原生参数…").controlSize(.small)
@@ -271,7 +274,7 @@ struct NativeParameterEditor: View {
       HStack {
         Button("还原") { model.resetParameters() }
         Spacer()
-        Button(model.kind == .assembly ? "保存整套装配…" : "保存 SLDPRT…") { model.saveParameters() }
+        Button("保存") { model.saveCurrent() }.help("保存到当前文件  ⌘S")
           .buttonStyle(.borderedProminent)
       }.disabled(!model.hasNativeEdits).padding(.horizontal,14).padding(.bottom,12)
     }.font(.system(size:12.5)).disabled(model.busy).onAppear { model.scanParameters() }

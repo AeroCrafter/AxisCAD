@@ -76,6 +76,7 @@ struct SWFeatureList: View {
   private func fieldValue(_ field: NativeDepth.Field) -> Binding<String> {
     let original = String(format: "%.8g", field.mm)
     return Binding(get: { model.treeInputs[field.key] ?? original }, set: { value in
+      model.previewDisplay=nil
       if original == value { model.treeInputs.removeValue(forKey:field.key) }
       else { model.treeInputs[field.key] = value }
       model.problem = ""
@@ -94,6 +95,7 @@ struct SWFeatureList: View {
         Spacer(minLength: 2)
         TextField("毫米", text: fieldValue(field)).textFieldStyle(.roundedBorder)
           .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 78)
+          .onSubmit{model.rebuildChanges()}
           .accessibilityLabel(row.name + " " + field.title + " " + dim.name)
           .disabled(!selectable)
           .foregroundStyle(model.treeInputs[field.key] == nil ? Color.primary : Color.accentColor)
@@ -120,7 +122,7 @@ struct SWFeatureList: View {
           Text(String(format: "%.6g mm", dim.value * 1000 + a.mm + b.mm - y - spacing))
           Image(systemName: "link").help("随上端边距和孔距联动")
         } else {
-          Text(dim.label).lineLimit(1)
+          Text(model.currentLabel(row,dim)).lineLimit(1).onTapGesture(count:2){model.editRecord(row)}
           Spacer()
           if dim.role == "driven" { Text("参考") }
         }
@@ -155,20 +157,25 @@ struct SWFeatureList: View {
     let expanded = !folded.contains(i)
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
-        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-          .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).opacity(details ? 1 : 0)
-          .frame(width: 10)
-        Image(systemName: row.symbol).frame(width: 16).foregroundStyle(teal)
+        Button{if !folded.insert(i).inserted{folded.remove(i)}}label:{
+          Image(systemName:expanded ? "chevron.down":"chevron.right")
+            .font(.system(size:9,weight:.semibold)).frame(width:13,height:21).contentShape(Rectangle())
+        }.buttonStyle(.plain).opacity(details ? 1:0).disabled(!details)
+        DeskGlyph(row.glyph,row.symbol,16)
         Text(row.name).lineLimit(1).truncationMode(.middle)
         Spacer()
         if row.state == "suppressed" { Text("已压缩").foregroundStyle(.secondary).font(.caption) }
         if fields.contains(where: { ($0.configuration == nil || $0.configuration == row.config) && $0.feature == row.number }) {
           Image(systemName: "pencil").foregroundStyle(teal)
         }
-      }.frame(height: 26).contentShape(Rectangle())
-        .onTapGesture {
-          if !folded.insert(i).inserted { folded.remove(i) }
-        }.help(row.name + " · ID " + row.number)
+      }.frame(height:23).contentShape(Rectangle())
+        .background(model.selectedRow?.number==row.number && model.selectedRow?.config==row.config ? selectionBlue:Color.clear)
+        .overlay{NativeRowClick(key:row.name,select:{model.selectRecord(row)},edit:{model.editRecord(row)}).padding(.leading,20)}
+        .contextMenu{
+          Button(row.type=="moProfileFeature_c" ? "编辑草图":"编辑特征"){model.editRecord(row)}
+          Button("快捷尺寸    D"){model.editRecord(row)}
+        }
+        .help(row.name+" · 双击编辑")
       if expanded && details {
         if let count = row.curves, count > 0 {
           let labels = row.texts ?? []
@@ -183,16 +190,6 @@ struct SWFeatureList: View {
             Label("\(curve.degree) 次样条 · \(curve.poles.count) 个控制点", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
               .font(.caption).padding(.leading, 33).padding(.bottom, 3)
           }
-          if row.editableOutline {
-            Button("编辑草图副本…") {
-              do {
-                let project=try row.sketchCopy()
-                model.owner?.book?.openNativeProfile(model,title:row.name,project:project)
-              } catch {model.problem=error.localizedDescription}
-            }.buttonStyle(.link).padding(.leading,33).padding(.vertical,3)
-              .disabled(!selectable || !model.treeInputs.isEmpty)
-              .help("保留原平面与曲线，在新标签编辑轮廓副本。不会修改源件历史。")
-          }
         }
         ForEach(row.dimensions.indices, id: \.self) { j in dimension(row.dimensions[j], row: row) }
         profileValues(row)
@@ -204,11 +201,11 @@ struct SWFeatureList: View {
     VStack(alignment: .leading, spacing: 0) {
       if instance != nil {
         Button {
-          model.treeInstance = nil
+          model.treeInstance = nil;model.isolated=nil;model.selectedRow=nil
           model.problem = ""
         } label: { Label("返回装配树",systemImage: "chevron.left") }
           .buttonStyle(.link).padding(.horizontal,12).padding(.bottom,7)
-          .disabled(!model.treeInputs.isEmpty || model.busy)
+          .disabled(!model.treeInputs.isEmpty || model.busy || model.hasNativeEdits)
       }
       HStack(spacing: 6) {
         Image(systemName: "cube").foregroundStyle(teal)
@@ -271,11 +268,15 @@ struct SWFeatureList: View {
           } else if !history.contains(where: { ($0.curves ?? 0) > 0 }) {
             Text("未读到可驱动的原始草图。").foregroundStyle(.secondary)
           } else {
-            Text("可编辑草图副本。原实体暂不支持参数重建。").foregroundStyle(.secondary)
+            Text("双击草图或特征检查可写入的驱动尺寸。").foregroundStyle(.secondary)
               .fixedSize(horizontal:false,vertical:true)
           }
-          if instance == nil && model.display?.file.lineage?[key] == nil && !model.hasNativeEdits {
-            Button("检查原生矩形槽…") { model.selectParameter() }.controlSize(.small)
+          if model.hasNativeEdits {
+            HStack{
+              Button("还原"){model.resetParameters();model.clearEditingState()}
+              Spacer()
+              Button("保存"){model.saveCurrent()}
+            }.disabled(model.busy)
           }
         } else {
           if fields.first?.key.hasPrefix("I") == true {
@@ -307,9 +308,9 @@ struct SWFeatureList: View {
             Text("尺寸待应用 · 保存时重建三维模型").font(.caption).foregroundStyle(teal)
           }
           HStack {
-            Button("还原") { model.driveOffset="";model.treeInputs.removeAll();model.problem = "" }
+            Button("还原") { model.driveOffset="";model.treeInputs.removeAll();model.problem="";model.clearEditingState() }
             Spacer()
-            Button(instance == nil ? "另存 SLDPRT…" : "求解并另存整套装配…") { model.saveTree() }
+            Button(instance == nil ? "保存" : "求解并保存") { model.saveCurrent() }
               .buttonStyle(.borderedProminent)
           }.disabled(!selectable || model.treeInputs.isEmpty)
         }

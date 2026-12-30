@@ -200,13 +200,15 @@ extension NativeDocument {
     /// Save to the same file only when the editor can validate the result
     /// without overwriting any referenced parts in another document.
     func saveCurrent(){
-        guard let display,!busy else{return}
+        if rebuilding {saveAfterRebuild=true;return}
+        guard let display,!busy,finishEdit() else{return}
         let edits=changes
         if edits.isEmpty && !hasNativeEdits && treeInputs.isEmpty{
             status="文件已是最新版本";return
         }
-        if !NativeSaveTarget.canUpdate(source) || (kind == .assembly && (hasNativeEdits || !treeInputs.isEmpty)){
-            save();return
+        guard NativeSaveTarget.canUpdate(source) else{problem="当前文件只读，未保存。";return}
+        if kind == .assembly && (hasNativeEdits || !treeInputs.isEmpty){
+            saveAssemblyChanges();return
         }
         let input=source,expected=display.file.sourceSHA256
         let command:String,request:Data
@@ -219,10 +221,7 @@ extension NativeDocument {
                 command="parameters";request=try parameters.request(parameterInputs)
             }else{
                 guard let depth=display.file.editable?[input.path],depth.sha==expected else{throw SWFailure("未找到可验证的原生特征。")}
-                let values=try treeInputs.mapValues{raw -> Double in
-                    guard let v=NativeParameters.number(raw),v>0 else{throw SWFailure("请输入有效的毫米数值。")}
-                    return v
-                }
+                let values=try validatedTreeValues()
                 var job:Dict=["sourceSHA":expected,"part":input.path,"partSHA":expected,"mm":depth.mm]
                 if depth.basic == true{
                     guard values.count==1,let height=values["height"] else{throw SWFailure("请核对拉伸深度。")}

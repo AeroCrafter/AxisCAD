@@ -48,11 +48,7 @@ struct SWAssemblyMates: View {
         Image(systemName: state=="verified" ? "checkmark.circle" :
           (muted ? "minus.circle" : "exclamationmark.triangle"))
           .foregroundStyle(state=="verified" ? teal : (muted ? Color.secondary : .orange))
-        if local && ["concentric","coincident"].contains(type) && state=="verified" {
-          Button(name) { model.selectParameter(name) }.buttonStyle(.link)
-        } else {
-          Text(name).fontWeight(.medium)
-        }
+        Text(name).fontWeight(.medium)
         Spacer()
         Text(Self.kind[type] ?? type).foregroundStyle(.secondary)
       }
@@ -76,7 +72,15 @@ struct SWAssemblyMates: View {
       if file.drives == nil,let gear=file.gearPairs?[String(i)],gear.count==3, gear[1]>0 {
         SWGearTrial(teeth:gear)
       }
-    }.padding(.vertical,4)
+    }.padding(.vertical,4).contentShape(Rectangle())
+      .background(model.selectedMate==name ? selectionBlue:.clear)
+      .overlay(alignment:.top){
+        NativeRowClick(key:name,select:{model.selectedMate=name;model.selectedRow=nil},edit:{
+          if let path=subassembly,!local && type != "gear" {model.owner?.book?.open([URL(fileURLWithPath:path)])}
+          else{model.editMate(name,type:type,ownerName:owner)}
+        }).frame(height:20)
+      }
+      .contextMenu{Button("编辑配合"){model.editMate(name,type:type,ownerName:owner)}}
   }
 
   var body: some View {

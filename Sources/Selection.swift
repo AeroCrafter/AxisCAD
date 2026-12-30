@@ -34,6 +34,7 @@ extension Studio{
         selectionFilter=selectionFilter==kind ? .none:kind
         if selectionFilter != .none{showFilters=true}
         show(selectionFilter == .none ? "已清除选择过滤器":selectionFilter.label+"   ·   F6 关闭")
+        native?.status=status
     }
     func filtered(_ p:Pick?,tolerance:Double)->Pick?{
         let snapToVertex=(pickingLimit && draft?.termination==3) || turnSelection == .vertex

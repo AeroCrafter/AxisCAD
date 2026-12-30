@@ -17,7 +17,7 @@ final class ViewGuides:NSView {
         if let s=(view as? OrbitView)?.studio,
            s.hasCommand || s.propertyMarker != nil || (s.showMarks && s.doc.marks?.isEmpty==false) {
             needsDisplay=true
-        }else if view.pivot != nil {
+        }else if view.pivot != nil || (view as? NativeMouseView)?.hasGuide==true {
             needsDisplay=true
         }else if showTriad {
             // No full-window Retina bitmap redraw for a bare solid.
@@ -43,6 +43,7 @@ final class ViewGuides:NSView {
             for mark in model.edgeCallouts{mark.draw()}
             model.depthHandle?.draw()
         }
+        (view as? NativeMouseView)?.drawNativeGuides()
         let c=CGPoint(x:62,y:62)
         for (i,axis) in view.displayAxes.enumerated() where showTriad{
             let dir=SCNVector3(axis.x,axis.y,axis.z)

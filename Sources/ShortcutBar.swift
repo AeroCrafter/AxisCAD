@@ -15,18 +15,25 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     private let width:CGFloat=210
     private var buttons=[NSButton]()
     private(set) var visibleIDs=[String]()
-    private var pinKey:String{"AxisSBar."+context}
+    private var pinKey:String {
+        let scope=context=="Display" ? (studio?.native?.kind == .assembly ? "Assembly":"Part"):context
+        return "AxisSBar."+scope
+    }
     private var choices:[String]{
         switch context{
         case "Sketch":return ["smart","line","rect","circle","arc","spline","centerRect","slot","polygon","trim","sketchOffset","sketchFillet","construction","addRelation","convert","pad","cut","sketch"]
         case "Assembly":return ["insert","mate","move","explode","collision","measure","isolate","bom","fix","duplicate","mass","fit"]
         case "Drawing":return ["fit","savePDF","topDXF","returnModel"]
-        case "Display":return ["fit","iso","normal","open","save","saveAs"]
+        case "Display":return studio?.native?.barIDs ?? ["fit","iso","normal","open","save","saveAs"]
         default:return ["sketch","line","rect","circle","pad","cut","hole","fillet","chamfer","linear","dim","measure"]
         }
     }
     private var catalog:[String]{
-        if context=="Drawing" || context=="Display"{return choices}
+        if context=="Drawing"{return choices}
+        if context=="Display",let model=studio?.native{
+            let extra=CommandLayout.catalog.map(\.id).filter{model.supports($0) && !choices.contains($0)}
+            return choices+extra+["saveAs","open"]
+        }
         return CommandLayout.catalog.map(\.id)+["fit","normal","iso","save","saveAs","open"]
     }
     private var pinned:[String]{
@@ -35,6 +42,7 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
         return available.isEmpty ? choices:available
     }
     private func title(_ key:String)->String{
+        if let native=NativeDocument.additional[key]{return native.title}
         if key=="sketch" && studio?.sketching==true{return "退出草图"}
         return ["fit":"整屏显示全图","iso":"等轴测","normal":"正视于","save":"保存","saveAs":"另存为","open":"打开","savePDF":"保存 PDF","topDXF":"俯视 DXF","returnModel":"返回模型"][key] ?? tool(key).title
     }
@@ -105,7 +113,7 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
             button.isBordered=false;button.tag=i;button.font=NSFont.systemFont(ofSize:12)
             button.setAccessibilityLabel(name);button.toolTip=name
             let key=(id=="sketch" && studio?.sketching==true) ? "exitSketch":id
-            let original=CommandImages.lookup(key,20) ?? NSImage(systemSymbolName:tool(id).symbol,accessibilityDescription:name)
+            let original=CommandImages.lookup(key,20) ?? NSImage(systemSymbolName:(NativeDocument.additional[id] ?? tool(id)).symbol,accessibilityDescription:name)
             let icon=original?.copy() as? NSImage
             icon?.size=NSSize(width:20,height:20)
             button.image=icon;button.imagePosition=text.isEmpty ? .imageOnly:.imageLeading
@@ -149,8 +157,9 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     @objc private func toggle(_ sender:NSButton){togglePin(visibleIDs[sender.tag])}
     private func togglePin(_ id:String){
         var list=pinned
+        let other=CommandLayout.preferences.stringArray(forKey:pinKey)?.filter{!catalog.contains($0)} ?? []
         if !list.contains(id){list.append(id)}else if list.count>1{list.removeAll{$0==id}}
-        CommandLayout.preferences.set(list,forKey:pinKey)
+        CommandLayout.preferences.set(list+other,forKey:pinKey)
         refresh()
     }
     @objc private func choose(_ sender:NSButton){perform(visibleIDs[sender.tag])}
@@ -160,8 +169,7 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
         switch id{
         case "fit","normal","iso":
             let view=id=="fit" ? 5:id=="iso" ? 0:8
-            if let native=s.native{native.mouseView?.standardView(view)}
-            else if s.drawingFile != nil{s.drawingReset+=1}
+            if s.drawingFile != nil{s.drawingReset+=1}
             else{s.goView(view)}
         case "save","savePDF":s.save()
         case "saveAs":s.save(asCopy:true)

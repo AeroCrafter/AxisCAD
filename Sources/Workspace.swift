@@ -8,11 +8,9 @@ struct ViewCommands:View {
             Button(Studio.viewNames[i]+"    ⌘"+String(i+1)){s.goView(Studio.directions[i])}
         }
         Button("整屏显示全图    F"){s.goView(5)}
-        if s.native==nil {
-            Button("视图选择器    ⌥空格"){s.toggleViewSelector(palette:false)}
-            Button("方向    空格"){s.toggleViewSelector(palette:true)}
-            Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
-        }
+        Button("视图选择器    ⌥空格"){s.toggleViewSelector(palette:false)}
+        Button("方向    空格"){s.toggleViewSelector(palette:true)}
+        if s.native==nil{Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}}
         if s.sketching {Toggle("草图网格",isOn:$s.grid)}
     }
 }
@@ -358,10 +356,10 @@ struct HeadsUp:View{
     var body:some View{
         HStack(spacing:0){
             item("fit","arrow.up.left.and.arrow.down.right","整屏显示全图  F"){s.goView(5)}
-            item("area","plus.magnifyingglass","局部放大",s.zoomBox){s.toggleZoomBox()}
+            if s.native==nil{item("area","plus.magnifyingglass","局部放大",s.zoomBox){s.toggleZoomBox()}}
             item("iso","rotate.3d","等轴测  ⌘7"){s.goView(0)}
             item("normal","viewfinder","正视于  ⌘8"){s.goView(8)}
-            item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}
+            if s.native==nil{item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}}
             Menu{ViewCommands(s:s)}label:{drop("orient","cube")}.help("视图定向  空格")
             Menu{
                 Picker("显示样式",selection:$s.displayOptions.style){
@@ -369,22 +367,26 @@ struct HeadsUp:View{
                 }.pickerStyle(.inline).labelsHidden()
             }label:{drop(s.wireframe ? "wireframe":s.drawEdges ? "shadedEdges":"shaded","cube.fill")}.help("显示样式")
             Menu{
-                PlaneCommands(s:s)
-                Divider()
-                Toggle("网格",isOn:$s.grid)
-                Button("网格线/捕捉…"){s.openOptions(.grid)}
-                Toggle("透明显示未选中实体",isOn:$s.ghost)
-                Button("显示所有实体"){s.showAll()}
-                Button("显示管理器"){s.manager=2;s.treeVisible=true}
+                if let model=s.native{
+                    NativeVisibility(model:model)
+                }else{
+                    PlaneCommands(s:s)
+                    Divider()
+                    Toggle("网格",isOn:$s.grid)
+                    Button("网格线/捕捉…"){s.openOptions(.grid)}
+                    Toggle("透明显示未选中实体",isOn:$s.ghost)
+                    Button("显示所有实体"){s.showAll()}
+                    Button("显示管理器"){s.manager=2;s.treeVisible=true}
+                }
             }label:{drop("hide","eye")}.help("隐藏/显示项目")
-            item("appearance","paintpalette","编辑外观"){s.trigger("paint")}
+            if s.native==nil{item("appearance","paintpalette","编辑外观"){s.trigger("paint")}}
             Menu{
                 Button("普通灰色"){s.sceneStyle=0}
                 Button("纯白色"){s.sceneStyle=1}
                 Button("渐变蓝色"){s.sceneStyle=2}
             }label:{drop("scene","photo")}.help("应用布景")
             Menu{
-                Toggle("上色模式中显示阴影",isOn:$s.shadows)
+                if s.native==nil{Toggle("上色模式中显示阴影",isOn:$s.shadows)}
                 Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
                 Button("显示选项…"){s.openOptions(.display)}
                 Toggle("显示边线",isOn:$s.drawEdges)

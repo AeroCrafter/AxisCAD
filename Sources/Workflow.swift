@@ -360,6 +360,7 @@ extension Studio {
         show(zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
     }
     func escapeCommand() {
+        if let native{native.resetPicking();return}
         if peekPlanes{peekPlanes=false;return}
         if transformEdit != nil{endTransform(cancel:true);return}
         if startingAssembly{manager=0;return}

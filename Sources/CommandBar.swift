@@ -32,7 +32,10 @@ struct CommandIcon:View{
     var size:CGFloat=24
     var body:some View{
         Group{
-            if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
+            if let extra=NativeDocument.additional[id]{
+                let name=["nativeTree":"tree","nativeDimensions":"smart","nativeRebuild":"rebuild","nativeProperties":"properties","nativeShowAll":"hide","editExisting":"edit"][id] ?? id
+                DeskGlyph(name,extra.symbol,size)
+            }else if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
                 Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
             }else if ["midpointLine","centerLine","perimeterCircle"].contains(id){
                 Canvas{g,sz in
@@ -169,7 +172,11 @@ struct StandardBar:View{
     @FocusState private var searching:Bool
     private var results:[Tool]{
         var seen=Set<String>()
-        return toolset.flatMap{$0}.filter{seen.insert($0.id).inserted && ($0.title.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query))}
+        var all=toolset.flatMap{$0}
+        if let native=s.native{
+            all=all.filter{native.supports($0.id)}+NativeDocument.additional.values.filter{native.supports($0.id)}.sorted{$0.id<$1.id}
+        }
+        return all.filter{seen.insert($0.id).inserted && ($0.title.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query))}
     }
     func run(_ command:String){searching=false;query="";NSApp.keyWindow?.makeFirstResponder(nil);s.trigger(command)}
     func button(_ key:String,_ symbol:String,_ title:String,_ action:@escaping()->Void)->some View{
@@ -208,16 +215,16 @@ struct StandardBar:View{
                 }label:{TriangleMenuMark()}.fixedSize()
                 if s.modeling{button("print","printer","生成可打印工程图"){s.startDrawing()}}
             }
-            if s.modeling{
+            if s.modeling || s.native != nil{
                 button("undo","arrow.uturn.backward","撤销  ⌘Z"){s.historyStep(false)}
-                    .disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
+                    .disabled(!s.canUndoAction)
                 button("redo","arrow.uturn.forward","重做  ⇧⌘Z"){s.historyStep(true)}
-                    .disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
+                    .disabled(!s.canRedoAction)
                 Divider().frame(height:21).padding(.horizontal,3)
                 button("select","cursorarrow","选择   Esc"){s.escapeCommand()}
                 button("rebuild","arrow.triangle.2.circlepath","重建  ⌘B"){s.rebuildCurrent()}
                 if wide{
-                    button("properties","list.bullet.rectangle","属性"){s.taskPane=s.taskPane=="属性" ? "":"属性"}
+                    button("properties","list.bullet.rectangle","属性"){if let native=s.native{native.action("nativeProperties")}else{s.taskPane=s.taskPane=="属性" ? "":"属性"}}
                 }
             }
             button("options","gearshape","选项"){s.openOptions()}
@@ -232,7 +239,7 @@ struct StandardBar:View{
                 Text(s.atStart || (s.welcomePage != nil && s.doc.features.isEmpty) ? "AxisCAD":s.basename+(s.unsaved ? " *":""))
                     .lineLimit(1).truncationMode(.middle).frame(minWidth:26,maxWidth:.infinity)
                     .padding(.horizontal,4).frame(height:30).overlay(TitleDrag())
-                if geo.size.width>1060 && s.native==nil && s.drawingFile==nil{search.frame(width:geo.size.width>1200 ? 172:122)}
+                if geo.size.width>1060 && s.drawingFile==nil{search.frame(width:geo.size.width>1200 ? 172:122)}
                 button("help","questionmark.circle","帮助"){s.openGuide()}
                 CaptionButtons(studio:s)
             }.frame(width:geo.size.width,height:30)
@@ -277,7 +284,7 @@ struct CommandBar:View {
         if !visible.contains(s.tab){s.tab=visible.first ?? 0}
     }
     func item(_ id:String,_ small:Bool,_ level:CGFloat)->some View{
-        let t=tool(id)
+        let t=NativeDocument.additional[id] ?? tool(id)
         let assemblyTitles=["insert":"插入\n零部件","linear":"线性零部件\n阵列","move":"移动\n零部件","duplicate":"复制零部件","fix":s.focus.map{s.isFixed($0.id) ? "浮动":"固定"} ?? "固定 / 浮动","isolate":"隔离","boolean":"组合","explode":"爆炸视图","collision":"干涉检查","bom":"材料\n明细表"]
         let title=id=="group" ? "保存为\n."+s.saveExtension:s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
         let active = (id=="mate" && s.pickingMate) || (s.draft?.kind==id && id != "sketch") || s.sketchCommand==id || (id=="smart" && s.smartDimension)
@@ -312,7 +319,7 @@ struct CommandBar:View {
             ForEach(groups.indices,id:\.self){i in
                 if i>0{Divider()}
                 ForEach(groups[i].flatMap{$0},id:\.self){id in
-                    Button(tool(id).title){s.trigger(id)}
+                    Button((NativeDocument.additional[id] ?? tool(id)).title){s.trigger(id)}
                 }
             }
         }label:{
@@ -347,11 +354,11 @@ struct CommandBar:View {
     }
     var body:some View{
         let layout=plan
-        let groups=layout.groups(s.tab)
+        let groups=s.native?.ribbonGroups(layout.groups(s.tab),tab:s.tab) ?? layout.groups(s.tab)
         let scale=CGFloat(layout.size)
         VStack(alignment:.leading,spacing:0){
             GeometryReader{bounds in
-                if s.tab==6 && !compact && layout.custom[6]==nil && bounds.size.width>=860+scale*60{
+                if s.native==nil && s.tab==6 && !compact && layout.custom[6]==nil && bounds.size.width>=860+scale*60{
                     SketchRibbon(s:s,size:scale,available:bounds.size.width)
                 }else{
                 let fit=CommandLayout.fit(groups,ends:ends,available:bounds.size.width)
@@ -371,7 +378,7 @@ struct CommandBar:View {
             .background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)
             HStack(spacing:0){
                 let pages=layout.available(sketch:s.sketching)
-                let secondary=pages.filter{($0==3 && s.doc.assembly != true || $0==5) && $0 != s.tab}
+                let secondary=pages.filter{($0==3 && s.documentKind != .assembly || $0==5) && $0 != s.tab}
                 ForEach(pages.filter{!secondary.contains($0)},id:\.self){i in
                     Button{s.tab=i}label:{
                         Text(tabs[i]).lineLimit(1).fixedSize().fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,6).frame(height:22)

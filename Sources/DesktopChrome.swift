@@ -113,8 +113,14 @@ struct DesktopMenu:View{
                     }
                     if s.drawingFile != nil{Button("俯视 DXF…"){s.saveDrawing(top:true)}}
                 }
-                if s.native==nil && s.drawingFile==nil {
+                if s.drawingFile==nil {
                     Menu("编辑"){
+                        if let native=s.native{
+                            Button("编辑特征"){native.action("editExisting")}
+                            Button("编辑草图"){native.action("sketch")}
+                            if native.kind == .assembly{Button("配合    J"){native.action("mate")}}
+                            Divider()
+                        }
                         Button("撤销     ⌘Z"){s.historyStep(false)}
                         Button("重做     ⇧⌘Z"){s.historyStep(true)}
                         if let f=s.activeFeature{Button("编辑特征"){s.edit(f)};if f.isProfile{Button("编辑草图"){s.editSketch(f)}}}
@@ -130,10 +136,9 @@ struct DesktopMenu:View{
                         if s.native==nil{Menu("隐藏/显示"){PlaneCommands(s:s);Toggle("网格",isOn:$s.grid)}}
                         Toggle("设计树   F9",isOn:$s.treeVisible)
                         Toggle("工具栏   F10",isOn:$s.ribbonVisible)
-                        if s.native==nil{
-                            Toggle("选择过滤器   F5",isOn:$s.showFilters)
-                            Toggle("阴影",isOn:$s.shadows)
-                        }
+                        Toggle("选择过滤器   F5",isOn:$s.showFilters)
+                        if let native=s.native{Menu("隐藏/显示"){NativeVisibility(model:native)}}
+                        else{Toggle("阴影",isOn:$s.shadows)}
                         Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
                         Button("显示选项…"){s.openOptions(.display)}
                     }
@@ -149,7 +154,13 @@ struct DesktopMenu:View{
                     }
                 }
                 Menu("工具"){
-                    if s.native==nil && s.drawingFile==nil{
+                    if let native=s.native{
+                        Button("智能尺寸    D"){native.action("dim")}
+                        Button("测量    M"){native.action("measure")}
+                        Button("驱动尺寸"){native.action("nativeDimensions")}
+                        Divider()
+                        Button("自定义…"){s.panel="customize"}
+                    }else if s.drawingFile==nil{
                         ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}}
                         Divider()
                         Button("快捷键"){s.taskPane="快捷键"}
