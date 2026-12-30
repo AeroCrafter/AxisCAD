@@ -24,6 +24,21 @@ final class OrbitView:MouseViewport {
     let stage=SCNNode(),floorGrid=SCNNode(),sun=SCNNode()
     let ground=SCNNode(),keyLight=SCNNode(),marker=SCNNode()
     private var lastDisplay:DisplayOptions?
+    private var strokes=[SCNNode]()
+    private var facets=[SCNNode]()
+    private var lineBytes=0
+    private(set) var reducedEdges=false
+    override func navigationChanged(){
+        if navigating && motionTimer != nil{endMotion()}
+        let quality=MouseOptions.detail
+        let heavy=partNodes.count>=60 || lineBytes>2_000_000
+        let reduce=navigating && (quality==2 || (quality==1 && heavy)) &&
+            lastDisplay?.style == .shadedEdges && studio?.hasCommand==false && studio?.ghost==false
+        guard reducedEdges != reduce else{return}
+        reducedEdges=reduce
+        cameraNode.camera?.categoryBitMask=reduce ? ~4:Int.max
+        if !reduce{refreshEdges()}
+    }
     weak var studio:Studio?
     var stateID = -1, fitID = -1
     var activeSheet:SketchPlane?
@@ -34,7 +49,8 @@ final class OrbitView:MouseViewport {
     var motionTarget:SketchViewpoint?
     var inMotionFrame=false
     private var showingChoice=false
-    var planeHover:ReferencePlane?
+    var planeNodes=[ScenePlane]()
+    var planeHover:ReferencePlane?{didSet{if oldValue != planeHover{syncPlanes()}}}
     private var extrusionID:String?
     var regionHover:Int?{didSet{if regionHover != oldValue{guides.needsDisplay=true}}}
     private var secondaryFaces=[SCNNode]()
@@ -94,7 +110,7 @@ final class OrbitView:MouseViewport {
     required init?(coder:NSCoder){fatalError()}
     private var pendingFit=false
     override func fitMouseView(){orient(5)}
-    func orient(_ i:Int){
+    func orient(_ i:Int,fitStandard:Bool=true){
         pivot=nil
         if i==8,let n=studio?.planeNormal{
             let d=simd_dot(cameraAxes.columns.2,n)>0.999999 ? -n:n
@@ -119,6 +135,7 @@ final class OrbitView:MouseViewport {
             let views:[(Double,Double)]=[(Double.pi/4,asin(1/sqrt(3.0))),(0,Double.pi*0.5),(0,0),(Double.pi/2,0),(0,-Double.pi/2),(0,0),(Double.pi,0),(-Double.pi/2,0)]
             (eye,lift)=views[min(views.count-1,max(0,i))]
         }
+        if !fitStandard && (0...7).contains(i) && i != 5 {locate();return}
         if let plane=activeSheet {
             if i==5 || i==8{fitSheet(plane,initial:i==8)}else{locate()}
             return
@@ -166,25 +183,23 @@ final class OrbitView:MouseViewport {
         let shift=cameraNode.convertVector(SCNVector3(0,0,bias),to:nil)
         let side=cameraNode.convertVector(SCNVector3(scale*0.54,scale*0.54,0),to:nil)
         let other=cameraNode.convertVector(SCNVector3(scale * -0.54,scale*0.54,0),to:nil)
-        for node in partNodes.values{
-            node.childNode(withName:"AxisCAD.Facets",recursively:false)?.position=shift
-            if let strokes=node.childNode(withName:"edges",recursively:false){
-                strokes.position=shift
-                if strokes.childNodes.count==2{
-                    strokes.childNodes[0].position=side;strokes.childNodes[1].position=other
-                }
+        for node in facets{node.position=shift}
+        if !reducedEdges {
+            for line in strokes where !line.isHidden{
+                line.position=shift
+                let wide=line.childNodes
+                if wide.count==2{wide[0].position=side;wide[1].position=other}
             }
         }
         marker.scale=SCNVector3(scale*8,scale*8,scale*8)
     }
     func centerOrigin(){focusPoint=SCNVector3();locate()}
-    override func locate(){
+    override func cameraDidMove(){
         if !inMotionFrame && motionTimer != nil{endMotion()}
-        super.locate()
         updateSheet()
+        syncPlanes()
         refreshEdges()
         if let studio{ground.isHidden=lift<0.06 || !studio.shadows || studio.sketching || !studio.displayOptions.style.shadedFaces || studio.exploded>0 || studio.ghost || renderMemo.isEmpty || replacedPreviewID != nil}
-        needsDisplay=true;guides.needsDisplay=true
     }
     private func showPreview(_ s:Studio) {
         guard let data=s.previewMesh else {preview.geometry=nil;previewOutline.geometry=nil;previewID = -1;return}
@@ -247,6 +262,7 @@ final class OrbitView:MouseViewport {
         if antialiasingMode != samples{antialiasingMode=samples}
         if isNew {
             pivot=nil;hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
+            strokes.removeAll();facets.removeAll();lineBytes=0
             renderMemo.removeAll();partNodes.removeAll();faceOffsets.removeAll();looks.removeAll()
             let displayed=s.sectionView ? s.sectionBodies:s.showing
             for p in displayed{
@@ -265,6 +281,12 @@ final class OrbitView:MouseViewport {
                             extra.renderingOrder=7;extra.castsShadow=false;line.addChildNode(extra)
                         }
                     }
+                    // Keep wire-only geometry visible at every detail level.
+                    if node.geometry != nil{
+                        line.categoryBitMask=4
+                        for child in line.childNodes{child.categoryBitMask=4}
+                    }
+                    lineBytes+=el.count;strokes.append(line)
                     node.addChildNode(line)
                 }
                 partNodes[p.id]=node;renderMemo[p.id]=p;stage.addChildNode(node)
@@ -298,7 +320,7 @@ final class OrbitView:MouseViewport {
             restoreAfterSketch=false;beforeSketch=nil
         }else if fitID != s.fitRequest || stateID==0 && isNew || lastExp==0 && s.exploded>0 || lastExp>0 && s.exploded==0 {
             fitID=s.fitRequest
-            if s.animateViewRequest{transition{orient(s.orientation)}}else{orient(s.orientation)}
+            if s.animateViewRequest{transition{orient(s.orientation,fitStandard:MouseOptions.fitStandard)}}else{orient(s.orientation)}
         }else if enteringExtrusion,let op=s.draft {
             let headOn=abs(simd_dot(op.supportNormal,projection.normal))>0.99999
             let showDepth=changed || headOn
@@ -437,7 +459,11 @@ final class OrbitView:MouseViewport {
                     arrow.geometry?.firstMaterial?.readsFromDepthBuffer=false;arrow.renderingOrder=90
                 }
             }
+            facets=s.meshLines ? partNodes.values.compactMap{$0.childNode(withName:"AxisCAD.Facets",recursively:false)}:[]
+            refreshEdges()
         }
+        if navigating{navigationChanged()}
+        syncPlanes()
         needsDisplay=true
     }
     func tintFace(_ pick:Pick?,node:SCNNode,color:String){
@@ -615,6 +641,7 @@ final class OrbitView:MouseViewport {
         }
         refreshEdges()
         updateSheet()
+        syncPlanes()
         guides.needsDisplay=true
     }
 }

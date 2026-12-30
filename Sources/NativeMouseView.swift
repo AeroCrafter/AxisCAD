@@ -103,7 +103,7 @@ final class NativeMouseView:MouseViewport {
             7:([-1,0,0],[0,1,0]),1:([0,1,0],[0,0,-1]),4:([0,-1,0],[0,0,1]),
             0:(simd_normalize(SIMD3(1,1,1)),[0,1,0])]
         if let (n,u)=views[id]{setAxes(normal:n,up:u)}
-        fitMouseView()
+        if MouseOptions.fitStandard || id==5 {fitMouseView()}else{pivot=nil;locate()}
     }
     override func invokeGesture(_ direction:Int){standardView(guides.actions[direction])}
     private func hit(_ point:CGPoint)->SCNHitTestResult?{

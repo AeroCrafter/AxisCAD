@@ -81,6 +81,12 @@ func displaySmoke(_ book:DocumentBook,_ dir:URL,capture:@escaping (Studio,URL,St
         await pause(480);panel("display")
         part.panel=""
         await pause()
+        for page in [OptionsPage.view,.performance]{
+            part.openOptions(page)
+            await pause(380);panel(page == .view ? "view":"performance")
+            part.panel=""
+            await pause()
+        }
         part.openOptions(.model)
         await pause(480);panel("model")
         part.panel=""

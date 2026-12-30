@@ -7,6 +7,17 @@ enum MouseOptions {
         let value = UserDefaults.standard.double(forKey:"AxisRotationSpeed")
         return 0.008 * (value > 0 ? min(3,max(0.2,value)) : 1)
     }
+    static var arrowDegrees:Double {
+        let value=UserDefaults.standard.double(forKey:"AxisArrowDegrees")
+        return value.isFinite && value>0 ? min(180,max(0.1,value)):15
+    }
+    static var fitStandard:Bool { !UserDefaults.standard.bool(forKey:"AxisKeepViewScale") }
+    static var detail:Int { min(2,max(0,UserDefaults.standard.object(forKey:"AxisMotionDetail") as? Int ?? 1)) }
+    static var transition:Int {
+        let u=UserDefaults.standard
+        if u.object(forKey:"AxisViewAnimation") as? Bool == false{return 0}
+        return min(6,max(1,u.object(forKey:"AxisTransitionSpeed") as? Int ?? 4))
+    }
     static var centerZoom:Bool { UserDefaults.standard.bool(forKey:"AxisCenterZoom") }
     static var dragComponents:Bool { !UserDefaults.standard.bool(forKey:"AxisDisableComponentDrag") }
 
@@ -38,6 +49,60 @@ class MouseViewport:SCNView {
     var last=CGPoint.zero,dragged=false
     private var middle:CGPoint?
     private var rotatingAbout:OrbitPivot?
+    private var dragSpeed=0.008
+    private var scrollEnd:Timer?
+    private(set) var navigating=false
+    func navigationChanged(){}
+    private func setNavigating(_ active:Bool){
+        guard active != navigating else{return}
+        navigating=active
+        navigationChanged()
+        if !active {
+            frameLink?.invalidate();frameLink=nil
+            if pendingFrame{locate()}
+            needsDisplay=true;guides.needsDisplay=true
+        }
+    }
+
+    // Integrate every input delta, but touch the scene graph only once per
+    // screen refresh. Mouse-up and cancellation flush the last pose inline.
+    private var frameLink:CADisplayLink?
+    private var pendingFrame=false
+    private func presentDrag(){
+        guard rotatingAbout != nil,window != nil else{locate();return}
+        if frameLink==nil {
+            let link=displayLink(target:self,selector:#selector(renderDrag))
+            let rate=Float(max(1,window?.screen?.maximumFramesPerSecond ?? 60))
+            link.preferredFrameRateRange=CAFrameRateRange(minimum:rate,maximum:rate,preferred:rate)
+            link.add(to:.main,forMode:.common)
+            frameLink=link
+        }
+        pendingFrame=true
+        if frameLink?.isPaused==true{frameLink?.isPaused=false}
+    }
+    @objc private func renderDrag(){
+        if pendingFrame{locate()}else{frameLink?.isPaused=true}
+    }
+    private func scrollActivity(){
+        setNavigating(true)
+        let deadline=Date(timeIntervalSinceNow:0.14)
+        if let scrollEnd {scrollEnd.fireDate=deadline;return}
+        let timer=Timer(fire:deadline,interval:0,repeats:false){[weak self] _ in
+            guard let self else{return}
+            self.scrollEnd=nil
+            if self.rotatingAbout==nil {self.setNavigating(false)}
+        }
+        scrollEnd=timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+    override func viewDidMoveToWindow(){
+        super.viewDidMoveToWindow()
+        if window==nil{
+            scrollEnd?.invalidate();scrollEnd=nil
+            middle=nil;rotatingAbout=nil;right=nil;pivot=nil
+            setNavigating(false)
+        }
+    }
     private var right:CGPoint?
     private var gesturing=false
     private var fired=false
@@ -47,18 +112,26 @@ class MouseViewport:SCNView {
     override init(frame:CGRect,options:[String:Any]?=nil){
         super.init(frame:frame,options:options)
         allowsCameraControl=false
+        guides.wantsLayer=true
         guides.viewport=self;guides.frame=bounds;guides.autoresizingMask=[.width,.height]
         addSubview(guides)
     }
     required init?(coder:NSCoder){fatalError()}
     func local(_ e:NSEvent)->CGPoint{convert(e.locationInWindow,from:nil)}
     func locate(){
+        pendingFrame=false
+        SCNTransaction.begin()
+        SCNTransaction.disableActions=true
         let axes=cameraAxes
         let offset=axes.columns.2 * (radius*6)
         cameraNode.position=SCNVector3(focusPoint.x+offset.x,focusPoint.y+offset.y,focusPoint.z+offset.z)
         cameraNode.simdOrientation=simd_quatf(vector:SIMD4<Float>(simd_quatd(axes).vector))
-        needsDisplay=true;guides.needsDisplay=true
+        cameraDidMove()
+        SCNTransaction.commit()
+        needsDisplay=true
+        guides.cameraMoved()
     }
+    func cameraDidMove(){}
     func fitMouseView(){}
     func clearHover(){}
     func entityPivot(at point:CGPoint)->OrbitPivot?{nil}
@@ -87,6 +160,7 @@ class MouseViewport:SCNView {
     override func scrollWheel(with e:NSEvent){
         let amount=MouseOptions.wheel(e)
         guard amount != 0 else{return}
+        scrollActivity()
         clearHover()
         let p=local(e)
         guard amount>0,!MouseOptions.centerZoom,bounds.contains(p) else{zoom(amount);return}
@@ -98,10 +172,10 @@ class MouseViewport:SCNView {
         pan((p.x-bounds.midX)*factor,(p.y-bounds.midY)*factor)
         locate()
     }
-    override func magnify(with e:NSEvent){anchoredZoom(e.magnification,local(e))}
+    override func magnify(with e:NSEvent){scrollActivity();anchoredZoom(e.magnification,local(e))}
 
     func rotate(about center:OrbitPivot,dx:Double,dy:Double,rollOnly:Bool=false){
-        let axes=cameraAxes,step=MouseOptions.speed
+        let axes=cameraAxes,step=navigating ? dragSpeed:MouseOptions.speed
         let offset=axes.transpose*(projection.focus-center.point)
         if rollOnly{
             roll+=dx*step
@@ -114,7 +188,7 @@ class MouseViewport:SCNView {
         }else{tumble(dx*step,dy*step)}
         let focus=center.point+cameraAxes*offset
         focusPoint=SCNVector3(focus.x,focus.y,focus.z)
-        locate()
+        presentDrag()
     }
     override func otherMouseDown(with e:NSEvent){
         guard e.buttonNumber==2,right==nil else{return}
@@ -138,18 +212,20 @@ class MouseViewport:SCNView {
                 }
             }
             rotatingAbout=anchor ?? OrbitPivot(point:modelCenter)
+            dragSpeed=MouseOptions.speed
+            setNavigating(true)
         }
         middle=point
-        if e.modifierFlags.contains(.shift){zoom(dy*0.012)}
-        else if e.modifierFlags.cadModifier{pan(dx,dy);locate()}
+        if e.modifierFlags.contains(.shift){scaleCamera(dy*0.012);presentDrag()}
+        else if e.modifierFlags.cadModifier{pan(dx,dy);presentDrag()}
         else if let anchor=rotatingAbout{
-            if anchor.point != modelCenter{pivot=anchor}
+            if anchor.point != modelCenter && pivot==nil{pivot=anchor}
             rotate(about:anchor,dx:dx,dy:dy,rollOnly:e.modifierFlags.contains(.option))
         }
     }
     override func otherMouseUp(with e:NSEvent){
         guard e.buttonNumber==2,middle != nil else{return}
-        defer{middle=nil;rotatingAbout=nil}
+        defer{middle=nil;rotatingAbout=nil;setNavigating(false)}
         pivot=nil
         guard rotatingAbout==nil else{return}
         if e.clickCount==2{fitMouseView()}
@@ -192,7 +268,7 @@ class MouseViewport:SCNView {
     }
     @discardableResult func cancelMouse()->Bool {
         guard pivot != nil || middle != nil || right != nil || guides.rect != nil else{return false}
-        pivot=nil;middle=nil;rotatingAbout=nil;right=nil;hideWheel();clearWindow()
+        pivot=nil;middle=nil;rotatingAbout=nil;right=nil;setNavigating(false);hideWheel();clearWindow()
         return true
     }
 }
@@ -205,7 +281,7 @@ extension MouseViewport {
             let q=cameraNode.convertVector(SCNVector3(-dx*u,-dy*u,0),to:nil)
             focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
         }else{
-            let step=Double.pi/(quarter ? 2:12)
+            let step=(quarter ? 90:MouseOptions.arrowDegrees)*Double.pi/180
             tumble(dx*step,dy*step)
         }
         locate()
@@ -232,6 +308,7 @@ extension MouseViewport {
     }
     // Use the same projected endpoints that are drawn by ViewGuides.
     func selectTriad(_ p:CGPoint,flags:NSEvent.ModifierFlags)->Bool{
+        guard guides.showTriad else{return false}
         let q=UV(p)-UV(62,62)
         guard q.mag<56 else{return false}
         let axes=cameraAxes
@@ -243,7 +320,7 @@ extension MouseViewport {
         guard let i=distances.indices.min(by:{distances[$0]<distances[$1]}),distances[i]<8 else{return false}
         let axis=displayAxes[i]
         if !flags.intersection([.option,.shift]).isEmpty{
-            let angle=(flags.cadModifier ? 1.0 : -1.0)*Double.pi/(flags.contains(.shift) ? 2:12)
+            let angle=(flags.cadModifier ? 1.0 : -1.0)*(flags.contains(.shift) ? 90:MouseOptions.arrowDegrees)*Double.pi/180
             let next=simd_double3x3(simd_quatd(angle:angle,axis:axis))*axes
             setAxes(normal:next.columns.2,up:next.columns.1)
             locate()

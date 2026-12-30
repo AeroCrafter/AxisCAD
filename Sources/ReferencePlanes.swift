@@ -5,6 +5,8 @@ import simd
 /// Guides and picking share exactly the same projected quad and label.
 struct ProjectedPlane {
     let id: ReferencePlane
+    let sheet:SketchPlane
+    let unit:Double
     let corners: [CGPoint]
     let label: CGRect
     let anchor: CGPoint
@@ -38,36 +40,6 @@ struct ProjectedPlane {
             result=min(result,simd_length(v-d*t))
         }
         return result
-    }
-
-    func draw(active: Bool,editing:Bool=false) {
-        let ink=rgb(active ? "F09313":editing ? "466DAD":"546EBA")
-        let outline=path
-        if editing{
-            ink.withAlphaComponent(0.045).setFill()
-            outline.fill()
-        }
-        ink.setStroke()
-        outline.lineWidth=active ? 1.8:0.85
-        outline.stroke()
-        if active && !editing{
-            let guide=NSBezierPath()
-            for i in 0...1{
-                func mid(_ j:Int)->CGPoint{((UV(corners[j])+UV(corners[(j+1)%4]))/2).cg}
-                guide.move(to:mid(i));guide.line(to:mid(i+2))
-            }
-            guide.lineWidth=0.7;guide.setLineDash([4,3],count:2,phase:0)
-            rgb("737373").setStroke();guide.stroke()
-        }
-        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:15,weight:.medium),.foregroundColor:ink]
-        let title=(name ?? id.title) as NSString,size=title.size(withAttributes:attrs)
-        NSGraphicsContext.saveGraphicsState()
-        defer{NSGraphicsContext.restoreGraphicsState()}
-        let t=NSAffineTransform()
-        t.transformStruct=NSAffineTransformStruct(m11:baseline.x/size.width,m12:baseline.y/size.width,
-            m21:vertical.x/size.height,m22:vertical.y/size.height,tX:anchor.x,tY:anchor.y)
-        t.concat()
-        title.draw(at:.zero,withAttributes:attrs)
     }
 }
 
@@ -128,9 +100,12 @@ extension OrbitView {
                 base=base.mag<1 ? UV(66,0):base/base.mag*max(66,base.mag)
                 height=base.turn/base.mag*15
             }
-            let start=simd_dot(base,across)<0 ? UV(corners[2]):top
+            // Keep text upright from the underside as well. Rotate the label
+            // around its own centre so reading direction never swaps corners.
+            let start=simd_dot(base,across)<0 ? top-base*1.06:top
             var a=start+base*0.03-height*1.10
             if simd_dot(height,down)>0{a=start+base*0.03+height*0.10}
+            if base.x<0 {a+=base+height;base = -base;height = -height}
             let mid=a+(base+height)*0.5
             var clamped=UV(min(bounds.width-40,max(40,mid.x)),min(bounds.height-42,max(22,mid.y)))
             for previous in result where (clamped-UV(previous.label.midX,previous.label.midY)).mag<34 {
@@ -146,7 +121,7 @@ extension OrbitView {
                 clamped=a+(base+height)*0.5
             }
             let label=CGRect(x:clamped.x-9,y:clamped.y-7,width:18,height:14)
-            result.append(ProjectedPlane(id:id,corners:corners,label:label,anchor:a.cg,baseline:base.cg,vertical:height.cg,name:name))
+            result.append(ProjectedPlane(id:id,sheet:plane,unit:unit,corners:corners,label:label,anchor:a.cg,baseline:base.cg,vertical:height.cg,name:name))
         }
         return result
     }
@@ -173,18 +148,7 @@ extension OrbitView {
         }
         return hit
     }
-    func drawPlanes() {
-        let planes=referencePlanes
-        guard !planes.isEmpty else{return}
-        if let s=studio,s.sketching{
-            for plane in planes {
-                plane.draw(active:plane.name==nil && planeHover==plane.id,editing:plane.name != nil || plane.id==s.sketchDatum)
-            }
-            return
-        }
-        let active=planeHover ?? studio?.selectedPlane
-        for plane in planes where plane.id != active { plane.draw(active:false) }
-        planes.first{$0.id==active}?.draw(active:true)
+    func drawPlaneViewName(){
         if studio?.choosingPlane==true && renderMemo.isEmpty{
             let label=abs(eye-atan(0.525))<0.001 && abs(lift-0.542)<0.001 && abs(roll)<0.001 ? "*三轴测":""
             (label as NSString).draw(at:CGPoint(x:7,y:5),withAttributes:[.font:NSFont.systemFont(ofSize:11.5,weight:.medium),.foregroundColor:rgb("222222")])

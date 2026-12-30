@@ -9,6 +9,7 @@ func mouseSmoke(_ book:DocumentBook,folder:String){
     let env=ProcessInfo.processInfo.environment
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     let files=["AXIS_MOUSE_FILE","AXIS_MOUSE_ASSEMBLY"].compactMap{env[$0]}.map{URL(fileURLWithPath:$0)}
+    if env["AXIS_ORBIT_TEST"]=="1"{orbitSmoke(book,dir);return}
     var step=0
     func find<T:NSView>(_ type:T.Type,_ root:NSView)->T?{
         if let target=root as? T{return target}
@@ -196,15 +197,24 @@ func mouseSmoke(_ book:DocumentBook,folder:String){
                 event(v,.otherMouseDown,p,[],2);event(v,.otherMouseUp,p,[],2)
                 precondition(v.position.wrappedValue.offset == .zero && v.position.wrappedValue.zoom==1)
                 print("PASS drawing middle pan, shift zoom and double-middle fit")
-                if let file=files.first{book.open([file])}
+                if let file=files.first{book.open([file],original:true)}
             default:
                 let i=step-14
                 if i<files.count{
-                    let view=s.native!.mouseView!
+                    guard let view=s.native?.mouseView else{preconditionFailure("No native viewport")}
                     let center=CGPoint(x:view.bounds.midX,y:view.bounds.midY)
                     precondition(!view.allowsCameraControl)
                     var candidates=[center]
-                    for y in -4...4{for x in -4...4{candidates.append(CGPoint(x:center.x+CGFloat(x*20),y:center.y+CGFloat(y*20)))}}
+                    // A bearing can have an opening larger than the old 160 pt
+                    // sampling square. Search outward, including the outer rim.
+                    for ring in 1...12 {
+                        for y in -ring...ring {
+                            for x in -ring...ring where max(abs(x),abs(y))==ring {
+                                candidates.append(CGPoint(x:center.x+CGFloat(x)*view.bounds.width/26,
+                                                          y:center.y+CGFloat(y)*view.bounds.height/26))
+                            }
+                        }
+                    }
                     guard let point=candidates.first(where:{view.entityPivot(at:$0) != nil}) else{preconditionFailure("No visible native part")}
                     click(view,point);precondition(s.native?.mouseSelection.count==1)
                     key("8",28,.command)
@@ -218,7 +228,7 @@ func mouseSmoke(_ book:DocumentBook,folder:String){
                     let hash=try! NativeRequest.hash(files[i])
                     precondition(hash==s.native?.display?.file.sourceSHA256 && s.native?.hasNativeEdits==false)
                     print("PASS native display pick, pan, roll, rotation, zoom, fit, original file unchanged",files[i].lastPathComponent)
-                    if i+1<files.count{book.open([files[i+1]])}
+                    if i+1<files.count{book.open([files[i+1]],original:true)}
                 }else{
                     print("MOUSE PASS",files.count,"native files");fflush(stdout);exit(0)
                 }

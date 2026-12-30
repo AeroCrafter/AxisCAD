@@ -169,7 +169,11 @@ struct DesktopPreferences:Equatable {
     var centered=false
     var rotation=1.0
     var drag=true
-    var motion=true
+    var arrowDegrees=15.0
+    var fitStandard=true
+    var transition=4
+    var motionDetail=1
+    var delayPreview=false
     var autoNormal=true
     var recentCount=12
     var display=DisplayOptions()
@@ -186,7 +190,11 @@ struct DesktopPreferences:Equatable {
         directD=u.bool(forKey:"AxisDirectD")
         reverse=u.bool(forKey:"AxisReverseWheel")
         centered=u.bool(forKey:"AxisCenterZoom")
-        motion=u.object(forKey:"AxisViewAnimation") as? Bool ?? true
+        arrowDegrees=MouseOptions.arrowDegrees
+        fitStandard=MouseOptions.fitStandard
+        transition=MouseOptions.transition
+        motionDetail=MouseOptions.detail
+        delayPreview=u.bool(forKey:"AxisDelayPreview")
         autoNormal=u.object(forKey:"AxisAutoNormal") as? Bool ?? true
         drag = !u.bool(forKey:"AxisDisableComponentDrag")
         rotation=MouseOptions.speed/0.008
@@ -209,7 +217,14 @@ struct DesktopPreferences:Equatable {
         if reverse != old.reverse{u.set(reverse,forKey:"AxisReverseWheel")}
         if centered != old.centered{u.set(centered,forKey:"AxisCenterZoom")}
         if rotation != old.rotation{u.set(rotation,forKey:"AxisRotationSpeed")}
-        if motion != old.motion{u.set(motion,forKey:"AxisViewAnimation")}
+        if arrowDegrees != old.arrowDegrees{u.set(arrowDegrees,forKey:"AxisArrowDegrees")}
+        if fitStandard != old.fitStandard{u.set(!fitStandard,forKey:"AxisKeepViewScale")}
+        if transition != old.transition{
+            u.set(transition>0,forKey:"AxisViewAnimation")
+            if transition>0{u.set(transition,forKey:"AxisTransitionSpeed")}
+        }
+        if motionDetail != old.motionDetail{u.set(motionDetail,forKey:"AxisMotionDetail")}
+        if delayPreview != old.delayPreview{u.set(delayPreview,forKey:"AxisDelayPreview")}
         if autoNormal != old.autoNormal{u.set(autoNormal,forKey:"AxisAutoNormal")}
         if drag != old.drag{u.set(!drag,forKey:"AxisDisableComponentDrag")}
         if recentCount != old.recentCount{u.set(recentCount,forKey:"AxisRecentCount")}

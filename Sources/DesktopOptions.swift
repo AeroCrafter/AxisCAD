@@ -126,7 +126,7 @@ struct DesktopOptions:View {
             Button("确定"){
                 if searching && !query.isEmpty{if let match=results.first{select(match)}}
                 else{draft.commit(s)}
-            }.keyboardShortcut(.defaultAction).disabled(!draft.document.valid || s.working)
+            }.keyboardShortcut(.defaultAction).disabled(!draft.valid || s.working)
                 .buttonStyle(FileDialogButton(primary:true))
             Button("取消"){s.panel=""}.keyboardShortcut(.cancelAction).buttonStyle(FileDialogButton(primary:false))
             Button("帮助"){s.openGuide()}.buttonStyle(FileDialogButton(primary:false))
@@ -225,6 +225,63 @@ private struct OptionControls:View{
             if canEdit{Button("查看文档颜色…"){jump(.model)}}
         }
     }
+    private func speedControl(_ label:String,_ value:Binding<Double>,range:ClosedRange<Double>,
+                              step:Double,left:String,right:String,reading:String,off:Bool=false)->some View{
+        HStack(alignment:.bottom,spacing:13){
+            Text(label).frame(width:115,alignment:.leading).padding(.bottom,4)
+            VStack(spacing:0){
+                HStack(spacing:24){
+                    if off{Text("关")}
+                    Text(left)
+                    Spacer()
+                    Text(right)
+                }.font(.system(size:11)).foregroundStyle(.secondary).padding(.horizontal,3)
+                Slider(value:value,in:range,step:step).accessibilityLabel(label).accessibilityValue(reading)
+            }.frame(width:218)
+            Text(reading).monospacedDigit().frame(width:80,alignment:.leading).padding(.bottom,4)
+        }
+    }
+    private var viewOptions:some View{
+        VStack(alignment:.leading,spacing:10){
+            Toggle("反转鼠标滚轮缩放方向",isOn:$draft.system.reverse)
+            Toggle("在更改到标准视图时整屏显示全图",isOn:$draft.system.fitStandard)
+            Toggle("绕屏幕中心缩放",isOn:$draft.system.centered)
+            group("视图旋转")
+            HStack(spacing:8){
+                Text("方向键").frame(width:120,alignment:.leading)
+                TextField("角度",value:$draft.system.arrowDegrees,format:.number.precision(.fractionLength(0...2)))
+                    .frame(width:72).multilineTextAlignment(.trailing)
+                Stepper("方向键旋转角度",value:$draft.system.arrowDegrees,in:0.1...180,step:1).labelsHidden()
+                Text("度")
+                if !(0.1...180).contains(draft.system.arrowDegrees){
+                    Text("请输入 0.1 至 180 之间的角度").foregroundStyle(.red)
+                }
+            }
+            speedControl("鼠标速度",$draft.system.rotation,range:0.2...3,step:0.1,left:"慢",right:"快",
+                         reading:draft.system.rotation.formatted(.percent.precision(.fractionLength(0))))
+            group("过渡")
+            let level=draft.system.transition
+            speedControl("视图过渡",Binding(get:{Double(draft.system.transition)},set:{draft.system.transition=Int($0)}),
+                         range:0...6,step:1,left:"慢",right:"快",reading:level==0 ? "关":"\((7-level)*80) ms",off:true)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion{
+                hint("macOS 已开启“减弱动态效果”，视图将直接切换。")
+            }
+            Toggle("显示参考三重轴",isOn:$draft.system.display.triad)
+        }
+    }
+    private var performance:some View{
+        VStack(alignment:.leading,spacing:12){
+            group("动态视图")
+            let level=draft.system.motionDetail
+            speedControl("细节层次",Binding(get:{Double(draft.system.motionDetail)},set:{draft.system.motionDetail=Int($0)}),
+                         range:0...2,step:1,left:"更多（更慢）",right:"更少（更快）",reading:["完整","自动","精简"][level])
+            hint(["旋转、平移和缩放时保留全部边线。","仅在复杂模型上，移动视图时暂时隐藏上色实体的边线。","移动视图时暂时隐藏上色实体的边线，停下后恢复。"][level])
+            if canEdit{Button("查看图像品质…"){jump(.quality)}}
+            group("特征预览")
+            Toggle("为编辑特征延缓更新",isOn:$draft.system.delayPreview)
+            hint("连续输入尺寸时，暂停输入后再计算预览。拖动深度和圆角手柄时仍会实时更新。")
+        }
+    }
     private var display:some View{
         VStack(alignment:.leading,spacing:12){
             group("显示样式")
@@ -312,18 +369,8 @@ private struct OptionControls:View{
             case .tree:
                 group("FeatureManager 设计树")
                 Toggle("显示设计树过滤器",isOn:$draft.system.display.treeFilter)
-            case .view:
-                group("旋转、缩放")
-                Toggle("反转鼠标滚轮缩放方向",isOn:$draft.system.reverse)
-                Toggle("绕屏幕中心缩放",isOn:$draft.system.centered)
-                HStack{
-                    Text("旋转速度")
-                    Slider(value:$draft.system.rotation,in:0.2...3,step:0.1).frame(width:214)
-                    Text(draft.system.rotation,format:.percent.precision(.fractionLength(0))).monospacedDigit().frame(width:45)
-                }
-                group("视图")
-                Toggle("视图切换动画",isOn:$draft.system.motion)
-                Toggle("显示参考三重轴",isOn:$draft.system.display.triad)
+            case .view:viewOptions
+            case .performance:performance
             case .controls:
                 group("菜单和工具栏")
                 Toggle("固定菜单栏",isOn:$draft.system.pinned)

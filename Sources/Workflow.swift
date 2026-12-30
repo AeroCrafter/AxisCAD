@@ -405,6 +405,10 @@ extension Studio {
             }
         }
         previewJob=job
-        queue.asyncAfter(deadline:.now()+0.08,execute:job)
+        // Debounce repeated feature edits only. Picking source edges and
+        // dragging the depth or radius handle still need immediate feedback.
+        let delayed=UserDefaults.standard.bool(forKey:"AxisDelayPreview") && !choosingEdges &&
+            orbit?.depthDrag==nil && orbit?.blendDrag==nil
+        queue.asyncAfter(deadline:.now()+(delayed ? 0.32:0.08),execute:job)
     }
 }

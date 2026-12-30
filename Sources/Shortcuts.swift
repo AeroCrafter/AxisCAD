@@ -140,7 +140,7 @@ extension Studio {
         if flags.isEmpty && code==53,view?.cancelMouse()==true{return true}
         if let view,drawingFile==nil,native?.original != true{
             if flags == .option && (code==123 || code==124){
-                view.roll+=(code==123 ? 1.0:-1.0) * .pi/12
+                view.roll+=(code==123 ? 1.0:-1.0) * MouseOptions.arrowDegrees * .pi/180
                 view.locate();return true
             }
             if !flags.contains(.option),(123...126).contains(code){

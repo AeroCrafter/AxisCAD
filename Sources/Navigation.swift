@@ -12,6 +12,18 @@ final class ViewGuides:NSView {
     let actions=[3,1,7,4]
     let sketchActions=["circle","smart","line","rect"]
     override func hitTest(_ point:NSPoint)->NSView?{nil}
+    func cameraMoved(){
+        guard let view=viewport else{return}
+        if let s=(view as? OrbitView)?.studio,
+           s.hasCommand || s.propertyMarker != nil || (s.showMarks && s.doc.marks?.isEmpty==false) {
+            needsDisplay=true
+        }else if view.pivot != nil {
+            needsDisplay=true
+        }else if showTriad {
+            // No full-window Retina bitmap redraw for a bare solid.
+            setNeedsDisplay(NSRect(x:0,y:0,width:128,height:128))
+        }
+    }
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
         guard let view=viewport else{return}
@@ -20,8 +32,9 @@ final class ViewGuides:NSView {
             let s=string as NSString,sz=s.size(withAttributes:a)
             s.draw(at:CGPoint(x:pos.x-sz.width/2,y:pos.y-sz.height/2),withAttributes:a)
         }
-        if let model=view as? OrbitView{
-            model.drawPlanes()
+        if let model=view as? OrbitView,let s=model.studio,
+           s.hasCommand || s.propertyMarker != nil || (s.showMarks && s.doc.marks?.isEmpty==false){
+            model.drawPlaneViewName()
             model.drawRegionChoices()
             model.drawPartAnnotations()
             model.drawPropertyMarker()
@@ -78,7 +91,7 @@ final class ViewGuides:NSView {
 extension OrbitView {
     func hit(_ point:CGPoint)->Pick?{
         if studio?.sectionView==true{return nil}
-        let hits=hitTest(point,options:[.backFaceCulling:false,.searchMode:SCNHitTestSearchMode.all.rawValue])
+        let hits=hitTest(point,options:[.categoryBitMask:1,.backFaceCulling:false,.searchMode:SCNHitTestSearchMode.all.rawValue])
         if let studio,studio.sourceEdgeMode{
             guard let mesh=studio.previewMesh,mesh["edgeSource"] as? Bool==true,
                   let ends=mesh["ends"] as? [Int],let id=studio.draft?.target,

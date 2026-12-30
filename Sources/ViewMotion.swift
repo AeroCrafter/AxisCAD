@@ -14,17 +14,19 @@ extension OrbitView {
         endMotion()
         let from=SketchViewpoint(self),a=simd_quatd(cameraAxes)
         action()
-        guard window != nil,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              UserDefaults.standard.object(forKey:"AxisViewAnimation") as? Bool != false else{return}
+        let speed=MouseOptions.transition
+        guard let window,speed>0,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else{return}
+        let duration=Double(7-speed)*0.08
         let to=SketchViewpoint(self),b=simd_quatd(cameraAxes)
         let p=SIMD3<Double>(from.focus.x,from.focus.y,from.focus.z),q=SIMD3<Double>(to.focus.x,to.focus.y,to.focus.z)
         guard abs(simd_dot(a.vector,b.vector))<0.999999 || simd_distance(p,q)>1e-6 || abs(from.span-to.span)>1e-6 else{return}
         from.restore(self)
         motionTarget=to
         let start=ProcessInfo.processInfo.systemUptime
-        let timer=Timer(timeInterval:1/60.0,repeats:true){[weak self] timer in
+        let fps=Double(max(60,window.screen?.maximumFramesPerSecond ?? 60))
+        let timer=Timer(timeInterval:1/fps,repeats:true){[weak self] timer in
             guard let self,self.motionTimer===timer else{timer.invalidate();return}
-            let elapsed=(ProcessInfo.processInfo.systemUptime-start)/0.24
+            let elapsed=(ProcessInfo.processInfo.systemUptime-start)/duration
             if elapsed>=1 || self.window==nil{self.endMotion(finish:true);return}
             let t=elapsed*elapsed*(3-2*elapsed)
             let axes=simd_double3x3(simd_slerp(a,b,t))
