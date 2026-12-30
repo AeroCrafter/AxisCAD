@@ -609,12 +609,16 @@ def edit_assembly(raw, part, shape, new, path, plan):
     else:
         check(len(original) == 6, "装配没有保存可核验的零件边界，无法更新引用。")
         expected = shape.box(shape.height)
+        # The part can intentionally hide a clearance solid while an assembly
+        # stores all of its faces. Keep the original scope of the XML box.
+        visible = getattr(shape, "visible", ())
+        visible_only = bool(visible) and similar(tuple(map(float, original)), visible[6:9] + visible[3:6])
         check(
-            similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。"
+            visible_only or similar(tuple(map(float, original)), expected[6:9] + expected[3:6]), "装配中的零件尺寸已经不同。"
         )
         # Keep all literal XML including namespaces, unrelated attributes and order.
         # Change this part's envelope and only the instances selected by the solver.
-        box = new.box(new.height)
+        box = new.visible if visible_only else new.box(new.height)
         extents = [v if near(float(v), q) else repr(q) for v, q in zip(original, box[6:9] + box[3:6])]
         hits = 0
 
@@ -684,6 +688,13 @@ def edit_assembly(raw, part, shape, new, path, plan):
                 return sorted(entries)
 
             original_print = fingerprint(part_data)
+
+            def matches_display(section):
+                actual = fingerprint(section)
+                if hasattr(shape, "match_cache"):
+                    return shape.match_cache(original_print, actual)
+                return original_print == actual
+
             matches = [
                 (a, b)
                 for k, pairs in display.sections.items()
@@ -695,7 +706,7 @@ def edit_assembly(raw, part, shape, new, path, plan):
                     config == "0"
                     or any(name == shape.name for _, _, name in strings(display.data, a, min(b, a + 2048)))
                 )
-                and fingerprint(display.data[a:b]) == original_print
+                and matches_display(display.data[a:b])
             ]
             if len(matches) == 1:
                 regions = matches

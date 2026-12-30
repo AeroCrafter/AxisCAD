@@ -38,7 +38,7 @@ if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];th
 fi
 cp "$R/AxisCAD.icns" "$RES"
 cp Resources/{NativeParameters,SWProfile,SWMotion}.py "$RES/"
-cp Resources/{NativeDepth,NativeFeatureReader,NativeDimensions,NativeSolve,NativeBores,NativeLinks,NativeMateGraph,NativeGeometry,NativeDrive,NativeStreams,NativeGears,NativeRecognition,NativeRadial,NativeImported,NativeBodyEdit,NativeImportCache,NativeInline,NativeDetached,NativeExtruded,NativeBoss,NativeStation,NativeOriginal,NativeEndFace,NativeMidpoint,NativeShank,NativeChamfer,NativeBlend,NativeTurn}.py "$RES/"
+cp Resources/{NativeDepth,NativeFeatureReader,NativeDimensions,NativeSolve,NativeBores,NativeLinks,NativeMateGraph,NativeGeometry,NativeDrive,NativeStreams,NativeGears,NativeRecognition,NativeRadial,NativeImported,NativeBodyEdit,NativeImportCache,NativeInline,NativeDetached,NativeExtruded,NativeBoss,NativeStation,NativeOriginal,NativeEndFace,NativeMidpoint,NativeShank,NativeChamfer,NativeBlend,NativeTurn,NativeShell,NativeOptics}.py "$RES/"
 KIT="${AXIS_FEATURE_READER:-"$HOME/Library/Application Support/studio.aerocrafter.AxisCAD/FeatureReader/82a1ac8"}"
 if [ -x "$KIT/AxisFeatureReader" ]; then
     mkdir -p "$APP/Contents/Helpers"

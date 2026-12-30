@@ -204,6 +204,17 @@ def candidates(s, history, source, *, verify=True):
 
 
 def extra_controls(s, history, source):
+    if any(q["type"] == "moShell_c" and q["state"] == "active" for q in history):
+        import NativeShell
+
+        return [NativeShell.layout(s, history, source)]
+    if history[-1]["type"] == "moICE_c" and any(q["type"] == "moMBimport_c" for q in history):
+        import NativeOptics
+
+        try:
+            return [NativeOptics.describe(s, history, source)]
+        except ValueError:
+            pass
     import NativeChamfer
 
     try:
@@ -254,6 +265,14 @@ def change(path, raw, fields, history):
         return NativeShank.change(raw, history, sources, fields)
     check(len(sources) == 1 and sources[0].index == 0)
     s = payload(raw)
+    if all(k.startswith("EV") for k in fields):
+        import NativeOptics
+
+        return NativeOptics.change(s, raw, fields, history, sources[0])
+    if all(k.startswith("EH") for k in fields):
+        import NativeShell
+
+        return NativeShell.change(s, raw, fields, history, sources[0])
     if all(k.startswith("ER") for k in fields):
         import NativeTurn
 
