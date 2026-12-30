@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).with_name("StepRelayNative.pyz")))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
+import SWDesign2025
 import SWBody2025
 import SWComponents2025
 import SWFeatures2025
@@ -973,12 +974,18 @@ def write(folder, dest, filename, job):
     )
     version = job.get("targetVersion", 2025)
     check_target(version, is_set, items[0])
+    # Establish source identity and dependency order before resolving geometry.
+    design = SWDesign2025.Plan.compile(job)
     items, contacts = SWFeatures2025.plan(sys.modules[__name__], folder, job)
+    if design:
+        contacts = design.connections(contacts)
     labels = ["P%05d.SLDPRT" % (i + 1) for i in range(len(items))] if is_set else [filename]
     parts = [part(folder, item, is_set, name, version) for item, name in zip(items, labels)]
     files = {name: part_info[0] for name, part_info in zip(labels, parts)}
     if is_set:
         files[filename] = assembly(folder, items, parts, filename, contacts)
+    if design:
+        design.publish(sys.modules[__name__], files, labels, filename, folder, contacts)
     if job.get("history"):
         embed(files, filename, job["history"], is_set)
     if job.get("links"):

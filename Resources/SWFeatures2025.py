@@ -91,7 +91,7 @@ def plan(w, folder, job):
         w.require(not job.get("links"), "原生记录检查不允许宏。")
         w.require(
             all(item["kind"] != "polyhedron" for item in items),
-            "当前形状需要导入实体。请检查 SP5 样件，或取消「拒绝」选项以保留几何。",
+            "当前形状需要导入实体。请检查 SP5 样件，或取消特征树检查以保留几何。",
         )
         w.require(
             count == len(contacts),

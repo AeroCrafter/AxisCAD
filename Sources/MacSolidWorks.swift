@@ -117,6 +117,31 @@ enum MacSolidWorks {
     }
 }
 
+extension Project {
+    // This is the ordered input to the native writer even when private history
+    // is disabled. Never pass the asset dictionary or paths into this graph.
+    func nativeDesign(keys:[String],complete:Bool)throws->Dict {
+        var nodes=[Dict]()
+        for f in activeFeatures {
+            var node:Dict=["id":f.id,"kind":f.kind,"name":f.name,"target":f.target,
+                           "other":f.other,"parameters":f.p,"suppressed":f.skip]
+            node["sketch"]=f.sketchID
+            node["support"]=f.supportID
+            node["plane"]=f.planeID
+            node["relations"]=(f.relations ?? []).map(\.item)
+            node["networkRules"]=f.net?.relationCount ?? 0
+            if f.p["positions"]==1 {node["positionCount"]=f.points.count}
+            if let data=f.componentDesign,f.kind=="import" {
+                node["component"]=try JSONSerialization.jsonObject(with:data)
+            }
+            nodes.append(node)
+        }
+        return ["version":1,"bodies":keys,"nodes":nodes,"complete":complete,"assembly":assembly==true,
+                "equations":equations?.contains(where:{!$0.disabled}) ?? false,
+                "rolledBack":rollbackBefore != nil]
+    }
+}
+
 extension Studio {
     func chooseLocal2025(asCopy:Bool=false) {
         let assembly=doc.assembly==true
@@ -127,9 +152,9 @@ extension Studio {
         history.toolTip=allVisible ? "可在 AxisCAD 中继续编辑，包含源特征和引用资产。":"只导出部分组件时，不内嵌完整模型。"
         let facets=NSButton(checkboxWithTitle:"取消上项后，可将其他曲面分面（不适用于加工）",target:nil,action:nil)
         facets.state = .off
-        let strict=NSButton(checkboxWithTitle:assembly ? "拒绝导入实体或缺少原生配合的导出":"拒绝将零件写成导入实体",target:nil,action:nil)
+        let strict=NSButton(checkboxWithTitle:assembly ? "检查特征树与配合，缺失时停止":"检查特征树，缺失时停止",target:nil,action:nil)
         strict.state = .on
-        strict.toolTip="支持闭合直线轮廓拉伸、矩形板通孔及水平端面重合、平行和距离。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
+        strict.toolTip="2025 按设计顺序核对特征、草图及配合。不能对应的操作将显示名称。取消此选项可仅保留几何。原版重建尚未验证。"
         let options=NSStackView(views:[history,strict,facets])
         let version = !assembly && !MacSolidWorks.profiles2024.isEmpty ? MacSolidWorks.versionMenu(previous:nativeTarget?.version) : nil
         if let version {
@@ -150,15 +175,23 @@ extension Studio {
     }
 
     func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,targetVersion:Int?=nil,previous:NativeSaveTarget?=nil,snapshot:Project?=nil,completion:((Result<URL,Error>)->Void)?=nil) {
-        let assembly=doc.assembly==true,keys=(previous==nil ? showing:parts).map(\.id),ext=doc.nativeExtension
+        let source=snapshot ?? doc
+        let assembly=source.assembly==true,ext=source.nativeExtension
+        let visibleKeys=(previous==nil ? showing:parts).map(\.id)
+        // Kernel iteration order can change across rebuilds. Keep the authoring
+        // order and pass the same keys to the geometry and mate extractors.
+        let visible=Set(visibleKeys)
+        let ordered=source.activeFeatures.map(\.id).filter{visible.contains($0)}
+        let registered=Set(ordered)
+        let keys=ordered+visibleKeys.filter{!registered.contains($0)}
         guard modeling,!busy,(!hasCommand || snapshot != nil),waiting==nil,!keys.isEmpty else{
             let message="请先完成操作并显示需要保存的实体。"
             if let completion{completion(.failure(StatusError(message)))}else{notice(message)}
             return
         }
-        let model=includeHistory && keys.count==parts.count ? (snapshot ?? doc):nil
-        let visible=Set(keys)
-        let activeMates=doc.activeFeatures.filter{
+        let complete=keys.count==parts.count
+        let model=includeHistory && complete ? source:nil
+        let activeMates=source.activeFeatures.filter{
             $0.kind=="mate" && !$0.skip && (keys.count==parts.count || visible.contains($0.target) || visible.contains($0.other))
         }
         let mateCount=assembly ? activeMates.count:0
@@ -194,6 +227,9 @@ extension Studio {
                 request["strict"]=strict
                 let version = MacSolidWorks.outputVersion(request,assembly:assembly,selected:targetVersion,previous:previous)
                 request["targetVersion"] = version
+                if version==2025 {
+                    request["design"]=try source.nativeDesign(keys:keys,complete:complete)
+                }
                 if let model {
                     let bytes=try model.archiveData()
                     guard bytes.count<=24*1024*1024 else{throw StatusError("设计历史超过内嵌容量。请单独存储工程，另存时取消内嵌历史。")}

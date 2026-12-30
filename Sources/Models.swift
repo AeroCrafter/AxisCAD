@@ -49,6 +49,8 @@ struct Feature: Codable, Identifiable, Equatable {
     var id=UUID().uuidString, kind:String, name:String, p:Params
     var finish:Finish?
     var sourcePose:[Double]?
+    // Assembly inserts keep their editable operation graph alongside the kernel solid.
+    var componentDesign:Data?
     var draftFaces:[Int]?
     var shapeLinks:[String:ShapeLink]?
     var blendPoints:[FilletStation]?

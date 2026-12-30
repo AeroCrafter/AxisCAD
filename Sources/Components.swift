@@ -43,7 +43,7 @@ extension Project {
     }
     // Rebuild in an independent kernel. A missing reference or invalid source cannot
     // replace the active assembly. Embed only the active configuration's visible bodies.
-    static func snapshot(_ file:URL,in temp:URL)throws->Data {
+    static func snapshot(_ file:URL,in temp:URL,design:((Data)->Void)?=nil)throws->Data {
         var source:Project
         if NativeSWEngine.formats.contains(file.pathExtension.lowercased()) {
             source=try MacSolidWorks.restore(file)
@@ -63,7 +63,12 @@ extension Project {
         let brep=folder.appendingPathComponent("shape.brep")
         let exported=kernel.request(["action":"export","format":"brep","keys":ids,"file":brep.path])
         if let why=exported["error"] as? String {throw StatusError(why)}
-        return try Data(contentsOf:brep)
+        let shape=try Data(contentsOf:brep)
+        if ids.count==1,source.assembly != true,let design {
+            let recipe=try source.nativeDesign(keys:ids,complete:source.hidden.isEmpty)
+            design(try JSONSerialization.data(withJSONObject:recipe,options:[.sortedKeys]))
+        }
+        return shape
     }
 }
 
@@ -88,7 +93,7 @@ extension Studio {
                     let kind:String, data:Data
                     if native || ext=="axis" {
                         do {
-                            data=try Project.snapshot(file,in:temp)
+                            data=try Project.snapshot(file,in:temp){part.componentDesign=$0}
                             kind="brep"
                         } catch {
                             // Legacy models without embedded history still use the paired STEP.

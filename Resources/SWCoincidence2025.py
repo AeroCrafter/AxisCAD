@@ -17,12 +17,15 @@ class PlaneMate:
     faces: tuple
     kind: int
     gap: float
+    caption: str = ""
 
     @property
     def record(self):
         return {0: "moMateCoincident", 3: "moMateParallel", 5: "moMateDistanceDim_c"}[self.kind]
 
     def title(self, i):
+        if self.caption:
+            return self.caption
         return {0: "Coincident", 3: "Parallel", 5: "Distance"}[self.kind] + str(i + 1)
 
 

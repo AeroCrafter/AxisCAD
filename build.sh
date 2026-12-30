@@ -31,7 +31,7 @@ if [ "${1:-}" = test ]; then
 elif [ -n "${AXIS_LOCAL_REVISION:-}" ]; then
     plutil -insert AxisCADRevision -string "$AXIS_LOCAL_REVISION" "$PLIST"
 fi
-cp LICENSE NOTICE Resources/{StepRelayNative.pyz,Native2025.py,SWArchive2025.py,SWComponents2025.py,SWBody2025.py,SWMates2025.py,SWFeatures2025.py,SWPrism2025.py,SWDrill2025.py,SWCoincidence2025.py,Guide.txt,Part.png,Assembly.png,Drawing.pdf} "$R"/{LICENSE_LGPL_21,OCCT_LGPL_EXCEPTION}.txt "$RES/"
+cp LICENSE NOTICE Resources/{StepRelayNative.pyz,Native2025.py,SWArchive2025.py,SWComponents2025.py,SWBody2025.py,SWMates2025.py,SWFeatures2025.py,SWPrism2025.py,SWDesign2025.py,SWDrill2025.py,SWCoincidence2025.py,Guide.txt,Part.png,Assembly.png,Drawing.pdf} "$R"/{LICENSE_LGPL_21,OCCT_LGPL_EXCEPTION}.txt "$RES/"
 if [ ! -f "$R/AxisCAD.icns" ] || [ scripts/Icon.swift -nt "$R/AxisCAD.icns" ];then
     swift -module-cache-path "$R/cache" scripts/Icon.swift "$R/AxisCAD.iconset"
     iconutil --convert icns "$R/AxisCAD.iconset" -o "$R/AxisCAD.icns"
