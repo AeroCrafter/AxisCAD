@@ -29,7 +29,7 @@ static Axis axisFrom(D p,D ref,const Model *model,const Plane &pl,const Shape &s
         P a=curve.Value(curve.FirstParameter()),b=curve.Value(curve.LastParameter());
         need(a.Distance(b)>1.e-6,"旋转轴长度为零。");
         along=V(a,b).Normalized();
-        if(edge.Orientation()==TopAbs_REVERSED)along.Reverse();
+        if((edge.Orientation()==TopAbs_REVERSED)!=[ref[@"axisReverse"] boolValue])along.Reverse();
         need(abs(along.Dot(pl.n))<1.e-7 && abs(V(pl.o,a).Dot(pl.n))<1.e-5,
              "所选直线边必须在草图平面内。");
         // Keep the pivot close to the sketch even when the driving edge is far away.

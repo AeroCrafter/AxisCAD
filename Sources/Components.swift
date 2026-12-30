@@ -39,7 +39,7 @@ extension Project {
             }
             records.append(try op.buildRecord(in:self,file:path))
         }
-        return ["action":"build","features":records,"fixed":fixed ?? [:]]
+        return ["action":"build","features":records,"fixed":fixed ?? [:],"trackSelections":true]
     }
     // Rebuild in an independent kernel. A missing reference or invalid source cannot
     // replace the active assembly. Embed only the active configuration's visible bodies.

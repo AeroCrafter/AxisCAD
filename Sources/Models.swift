@@ -50,6 +50,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var finish:Finish?
     var sourcePose:[Double]?
     var draftFaces:[Int]?
+    var shapeLinks:[String:ShapeLink]?
     var blendPoints:[FilletStation]?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
@@ -81,6 +82,7 @@ struct Feature: Codable, Identifiable, Equatable {
         out["other"]=other;out["skip"]=skip;out["color"]=color
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
+        out["shapeLinks"]=try shapeLinkRecords()
         if variableBlend,let points=blendPoints,!points.isEmpty{
             if let error=blendError{throw StatusError(error)}
             out["blendPoints"]=points.map{["percent":$0.percent,"radius":$0.radius]}

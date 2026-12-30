@@ -176,6 +176,7 @@ final class Studio:ObservableObject {
                 let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
                 let geometry=rows.map(Piece.init)
                 if sectionView{endSection()}
+                let reconnected=next.acceptLinks(res)
                 doc=next
                 outlines=geometry.filter{sketches.contains($0.id)}
                 parts=geometry.filter{!sketches.contains($0.id)}.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
@@ -191,7 +192,7 @@ final class Studio:ObservableObject {
                     if id != nil,op.kind != "sketch"{selectedFeature=op.id}
                     if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
                 }
-                show("重建完成")
+                show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
                 if fit || parts.count==1 && next.features.count<=2 || parts.isEmpty{orient(0)}
                 viewID += 1;success?()
             }
@@ -215,7 +216,8 @@ final class Studio:ObservableObject {
         ("方程式安装板","equations",Project.equationPlate),
         ("斜顶板支座","pad",Project.inclinedSupport),
         ("双向旋转弯座","revolve",Project.returnBend),
-        ("变半径握柄","fillet",Project.variableGrip)
+        ("变半径握柄","fillet",Project.variableGrip),
+        ("定位夹板","fillet",Project.locatingPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}

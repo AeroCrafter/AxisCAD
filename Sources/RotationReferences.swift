@@ -63,6 +63,8 @@ extension Feature{
             let suffix=key=="back" ? "2":""
             data[key]=["kind":ref.kind.rawValue,"body":ref.body,"edge":ref.edge,"face":ref.face,"vertex":ref.vertex,
                        "gap":p["revGap"+suffix] ?? 0,"reverse":p["reverseGap"+suffix]==1] as Dict
+            if key=="axis",let mark=shapeLinks?["axis.edge"],mark.owner==ref.body,mark.index==ref.edge,
+               var axis=data[key] as? Dict{axis["axisReverse"]=mark.reversed;data[key]=axis}
         }
         return data
     }

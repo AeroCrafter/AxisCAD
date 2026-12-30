@@ -13,7 +13,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 - **装配**。选择装配体，点左侧「开始装配体 → 浏览…」或按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
 - **参数化建模**。打开设计库里的「方程式安装板」，在[方程式](Docs/EQUATIONS.md)中修改板宽，或用[回退栏](Docs/ROLLBACK.md)在已有特征前插入新操作。
 - 在「变半径握柄」中双击[变半径圆角](Docs/VARIABLE_FILLET.md)。拖动蓝点，或输入沿边的位置和半径。
-- **特征参考**。用「斜顶板支座」检查[拉伸终止](Docs/END_CONDITIONS.md)，用「双向旋转弯座」试用[旋转轴与两侧终止](Docs/REVOLVE_STOPS.md)。也可按实体指定材料并计算[质心和截面惯性矩](Docs/PHYSICAL.md)。
+- **特征参考**。解除「定位夹板」中定位孔的压缩，检查[面、顶点和圆角边的重新识别](Docs/SHAPE_LINKS.md)。用「斜顶板支座」检查[拉伸终止](Docs/END_CONDITIONS.md)，用「双向旋转弯座」试用[旋转轴与两侧终止](Docs/REVOLVE_STOPS.md)。也可按实体指定材料并计算[质心和截面惯性矩](Docs/PHYSICAL.md)。
 - **外观**。点选零部件或一个面，在视图工具栏选择「编辑外观」。调节颜色、金属度、粗糙度和纹理方向，点绿色勾应用。密度在「编辑材质」中独立设置。
 - **[Agent 建模](Docs/AGENT.md)**。点底部的 Agent，开启「允许本机控制」，复制 MCP 配置或 CLI 命令。在模型和设计树中逐步查看草图、拉伸、孔和阵列，点击右侧操作记录定位特征。
 - **工程图**。从当前模型或打开的文件生成 A4 三视图，保存 PDF 或俯视 DXF。

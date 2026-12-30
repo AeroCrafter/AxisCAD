@@ -1027,6 +1027,7 @@ static D flow(const Shape&body,D args){
     return @{@"pixels":[NSData dataWithBytes:pix.data() length:pix.size()],@"speed":[NSData dataWithBytes:speed.data() length:speed.size()*4],@"width":@(nx),@"height":@(ny),@"peak":@(peak),@"delta":@(change),@"cell":@(dx),@"occupied":@(occupied)};
 }
 #include "PhysicalProperties.hpp"
+#include "ShapeLinks.hpp"
 #include "Constraints.hpp"
 #include "VolumeFlow.hpp"
 @implementation AxisKernel {
@@ -1092,16 +1093,31 @@ static D flow(const Shape&body,D args){
             if([action isEqual:@"build"]){
                 NSArray*fs=args[@"features"];
                 vector<string> k;vector<Model> steps;size_t i=0;
-                bool same=true;
-                for(D f in fs){
-                    NSData*js=[NSJSONSerialization dataWithJSONObject:f options:NSJSONWritingSortedKeys error:nullptr];
-                    need(js!=nil,"特征参数无效");string code((const char*)js.bytes,js.length);k.push_back(code);
+                bool same=true,capture=[args[@"trackSelections"] boolValue];
+                NSMutableDictionary *links=[NSMutableDictionary dictionary];
+                auto serialized=[&](D feature){
+                    NSData *js=[NSJSONSerialization dataWithJSONObject:feature options:NSJSONWritingSortedKeys error:nullptr];
+                    need(js!=nil,"特征参数无效");
+                    return string(capture ? "L":"U")+string((const char*)js.bytes,js.length);
+                };
+                for(D submitted in fs){
+                    D f=submitted;
+                    auto code=serialized(f);
                     same=same&&i<_keys.size()&&_keys[i]==code;
                     if(same)steps.push_back(_steps[i]);else{
                         Model m=i?steps.back():Model{};
+                        if(capture || f[@"shapeLinks"]){
+                            try{f=linkedShape::bind(m,submitted);}
+                            catch(const runtime_error &error){
+                                throw runtime_error(str(submitted[@"name"])+" · "+error.what());
+                            }
+                            if(f!=submitted)code=serialized(f);
+                        }
                         if(![f[@"kind"] isEqual:@"mate"])build(m,f);
                         steps.push_back(std::move(m));
-                    }i++;
+                    }
+                    if(f[@"shapeLinks"] && f[@"id"])links[f[@"id"]]=f[@"shapeLinks"];
+                    k.push_back(std::move(code));i++;
                 }
                 NSMutableArray* bodies=[NSMutableArray array];
                 map<string,pair<Shape,NSDictionary*>> next;
@@ -1128,7 +1144,7 @@ static D flow(const Shape&body,D args){
                     [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
                 }
                 _steps.swap(steps);_keys.swap(k);_mesh.swap(next);_current.swap(adjusted);
-                return @{@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
+                return @{@"shapeLinks":links,@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
             }
             need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
             if([action isEqual:@"export"])return writeOut(m,args);

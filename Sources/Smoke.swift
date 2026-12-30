@@ -298,7 +298,9 @@ func smoke(_ s:Studio,folder:String){
     }
     let rotationOnly=ProcessInfo.processInfo.environment["AXIS_REVOLVE_TEST"]==folder
     let filletOnly=ProcessInfo.processInfo.environment["AXIS_FILLET_TEST"]==folder
-    var i = filletOnly ? 153:(rotationOnly ? 145:-24)
+    let referencesOnly=ProcessInfo.processInfo.environment["AXIS_LINKS_TEST"]==folder
+    var i = referencesOnly ? 164:(filletOnly ? 153:(rotationOnly ? 145:-24))
+    if referencesOnly{s.openSample(19)}
     if filletOnly{s.openSample(18)}
     if rotationOnly{s.openSample(17)}
     let source=dir.appendingPathComponent("Mount.axis")
@@ -1478,6 +1480,56 @@ func smoke(_ s:Studio,folder:String){
                 precondition(findView(window!.contentView!)!.cameraNode.camera?.screenSpaceAmbientOcclusionIntensity==0)
                 print("PASS optional ambient occlusion and unoccluded edge previews")
                 print("PASS control point fillet, model drag, reversing, formulas by ID, undo, save, reopen, upstream width, validation and edge pick")
+                s.dirty=false;s.openSample(19)
+            case 164:
+                let fields=s.doc.features
+                precondition(fields[1].skip && fields[2].shapeLinks?["endFace"]?.index==5)
+                precondition(fields[3].shapeLinks?["endVertex"]?.index==6 && fields[4].shapeLinks?["edge"]?.index==10)
+                record(dir,"links-suppressed")
+                s.url=dir.appendingPathComponent("Stops.axis");s.archive()
+                s.roll(to:2)
+            case 165:
+                precondition(s.doc.activeCount==2 && s.parts.count==1)
+                s.change(1)
+            case 166:
+                precondition(!s.doc.features[1].skip && s.doc.features[4].shapeLinks?["edge"]?.index==10)
+                s.url=dir.appendingPathComponent("StopsRolled.axis");s.archive()
+                s.open(s.url)
+            case 167:
+                precondition(s.doc.activeCount==2 && s.parts.count==1)
+                s.roll(to:s.doc.features.count)
+            case 168:
+                let features=s.doc.features
+                precondition(features[2].p["endFace"]==4 && features[3].p["endFace"]==4)
+                precondition(features[3].p["endVertex"]==8 && features[4].p["edge"]==13)
+                let volume=s.kernel.request(["action":"mass","keys":["plate"]])["volume"] as! Double
+                precondition(abs(volume-(80*40*12-Double.pi*16*12-80*9*(1-Double.pi/4)))<1e-4)
+                s.url=dir.appendingPathComponent("StopsDrilled.axis");s.archive()
+                let result=s.kernel.request(["action":"export","format":"step","keys":s.parts.map(\.id),"file":dir.appendingPathComponent("StopsDrilled.step").path])
+                precondition(result["error"]==nil)
+                record(dir,"links-drilled")
+                s.change(1)
+            case 169:
+                precondition(s.doc.features[1].skip && s.doc.features[4].p["edge"]==10 && s.doc.features[3].p["endVertex"]==6)
+                s.historyStep(false)
+            case 170:
+                precondition(!s.doc.features[1].skip && s.doc.features[4].p["edge"]==13)
+                s.dirty=false;s.open(dir.appendingPathComponent("StopsDrilled.axis"))
+            case 171:
+                var raised=s.doc
+                raised.features[0].p["depth"]=17
+                s.rebuild(raised)
+            case 172:
+                for id in ["right","left"]{
+                    let v=s.kernel.request(["action":"mass","keys":[id]])["volume"] as! Double
+                    precondition(abs(v-16*16*17)<1e-5)
+                }
+                s.url=dir.appendingPathComponent("StopsRaised.axis")
+                s.archive()
+                let result=s.kernel.request(["action":"export","format":"step","keys":s.parts.map(\.id),"file":dir.appendingPathComponent("StopsRaised.step").path])
+                precondition(result["error"]==nil)
+                record(dir,"links-raised")
+                print("PASS persistent vertex, plane and edge references across rollback, suppress, undo, save and upstream resizing")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

@@ -1,0 +1,210 @@
+#pragma once
+#include <array>
+
+// A face in TopExp's traversal is zero-based in the UI. Vertices and edges
+// use OCCT's one-based indexed map. Never assume either numbering is stable.
+namespace linkedShape {
+enum Kind { Vertex, Edge, Face };
+struct Bounds {
+    P lo,hi;
+    explicit Bounds(const Shape &s) {
+        const auto b=boxOf(s);
+        lo=b.CornerMin(); hi=b.CornerMax();
+    }
+    Bounds(P a,P b):lo(a),hi(b){}
+    P center()const{return P((lo.XYZ()+hi.XYZ())*.5);}
+    P map(const P &p,const Bounds &to)const{
+        P q;
+        for(int i=1;i<=3;++i){
+            double span=hi.Coord(i)-lo.Coord(i);
+            double pos=abs(span)>1.e-8 ? (p.Coord(i)-lo.Coord(i))/span : .5;
+            q.SetCoord(i,to.lo.Coord(i)+pos*(to.hi.Coord(i)-to.lo.Coord(i)));
+        }
+        return q;
+    }
+};
+struct Description {
+    int type=0;
+    V direction{0,0,0};
+    Bounds parent,part;
+    P anchor;
+    double radius=0;
+    static P position(NSArray *data,int offset) {
+        return P([data[offset] doubleValue],[data[offset+1] doubleValue],[data[offset+2] doubleValue]);
+    }
+    explicit Description(NSArray *data):type([data[0] intValue]),direction(position(data,1).XYZ()),
+        parent(position(data,4),position(data,7)),part(position(data,10),position(data,13)),
+        anchor(position(data,16)),radius([data[19] doubleValue]){}
+    Description(const Shape &s,Kind what,const Bounds &whole):parent(whole),part(s),anchor(part.center()){
+        if(what==Vertex)return;
+        if(what==Edge){
+            auto e=TopoDS::Edge(s);
+            BRepAdaptor_Curve curve(e);
+            type=1+int(curve.GetType());
+            if(curve.GetType()==GeomAbs_Line){
+                direction=curve.Line().Direction();
+                if(e.Orientation()==TopAbs_REVERSED)direction.Reverse();
+            }else if(curve.GetType()==GeomAbs_Circle){
+                auto circle=curve.Circle();
+                direction=circle.Axis().Direction();anchor=circle.Location();radius=circle.Radius();
+            }
+            return;
+        }
+        auto face=TopoDS::Face(s); BRepAdaptor_Surface surface(face);
+        type=32+int(surface.GetType());
+        if(surface.GetType()==GeomAbs_Plane){
+            const gp_Pln plane=surface.Plane();
+            direction=plane.Axis().Direction();
+            if(face.Orientation()==TopAbs_REVERSED)direction.Reverse();
+            anchor.Translate(direction*V(anchor,plane.Location()).Dot(direction));
+        }else if(surface.GetType()==GeomAbs_Cylinder){
+            auto cylinder=surface.Cylinder();
+            direction=cylinder.Axis().Direction();radius=cylinder.Radius();
+            auto center=cylinder.Location();
+            anchor=center.Translated(direction*V(center,anchor).Dot(direction));
+            if(face.Orientation()==TopAbs_REVERSED)radius=-radius;
+        }else if(surface.GetType()==GeomAbs_Sphere){
+            anchor=surface.Sphere().Location();radius=surface.Sphere().Radius();
+        }
+    }
+    NSArray *record()const {
+        NSMutableArray *a=[NSMutableArray arrayWithObject:@(type)];
+        for(P p:{P(direction.XYZ()),parent.lo,parent.hi,part.lo,part.hi,anchor})[a addObjectsFromArray:vec(p)];
+        [a addObject:@(radius)];
+        return a;
+    }
+    // Exact old geometry has priority over the same geometry in resized stock.
+    // A trimmed face is eligible only when the old support and anchor survive.
+    int match(const Description &now,const Shape &candidate)const {
+        if(type!=now.type)return 0;
+        const bool plane=type==32+GeomAbs_Plane,line=type==1+GeomAbs_Line;
+        const bool cylindrical=type==32+GeomAbs_Cylinder,circular=type==1+GeomAbs_Circle;
+        if(direction.SquareMagnitude()>.5){
+            const double dot=direction.Dot(now.direction);
+            if((plane ? dot:abs(dot))<1.-1.e-8)return 0;
+        }
+        if(cylindrical && radius*now.radius<=0)return 0;
+        double tol=max(2.e-6,now.parent.lo.Distance(now.parent.hi)*1.e-8);
+        int best=0;
+        for(bool resized:{false,true}){
+            auto project=[&](const P &p){return resized ? parent.map(p,now.parent):p;};
+            auto a=project(anchor),lo=project(part.lo),hi=project(part.hi);
+            if(a.Distance(now.anchor)<tol && lo.Distance(now.part.lo)<tol && hi.Distance(now.part.hi)<tol){
+                if(!resized && abs(now.radius-radius)>tol)continue;
+                return resized ? 4:5;
+            }
+            if(plane || line){
+                if(plane && abs(V(a,now.anchor).Dot(now.direction))>tol)continue;
+                if(line && V(a,now.anchor).Crossed(now.direction).Magnitude()>tol)continue;
+                BRepExtrema_DistShapeShape dist(BRepBuilderAPI_MakeVertex(a).Vertex(),candidate);
+                if(dist.IsDone() && dist.Value()<tol)best=max(best,resized ? 1:2);
+            }
+            if(cylindrical || circular){
+                if(a.Distance(now.anchor)<tol && abs(radius-now.radius)<tol)best=max(best,3);
+            }
+        }
+        return best;
+    }
+};
+struct Resolver {
+    const Model &model;
+    D stored;
+    NSMutableDictionary *next;
+    map<string,Bounds> sizes;
+    Resolver(const Model &m,D f):model(m),stored(f[@"shapeLinks"]),next([NSMutableDictionary dictionary]){}
+    int resolve(NSString *key,NSString *owner,Kind kind,int requested){
+        auto bodyKey=str(owner);
+        auto s=get(model,bodyKey).s;
+        auto body=sizes.try_emplace(bodyKey,s).first;
+        const auto &bounds=body->second;
+        D link=stored[key];
+        bool linked=link && [link[@"owner"] isEqual:owner] && [link[@"index"] intValue]==requested;
+        NSArray *v=link[@"signature"];
+        if(linked){
+            need([v isKindOfClass:NSArray.class] && v.count==20,"损坏的几何参考，请重新选取。");
+            for(id value in v)need([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]),"几何参考数据无效。");
+        }
+        Shape picked;
+        int found=-1,best=0;
+        bool ambiguous=false;
+        auto attempt=[&](const Shape &part,int index){
+            if(!linked){
+                if(index==requested){found=index;picked=part;}
+                return;
+            }
+            if(kind==Edge && BRep_Tool::Degenerated(TopoDS::Edge(part)))return;
+            const Description old(v),candidate(part,kind,bounds);
+            int score=old.match(candidate,part);
+            if(score>best){picked=part;found=index;ambiguous=false;best=score;}
+            else if(score && score==best && !part.IsSame(picked)){ambiguous=true;}
+        };
+        if(kind==Face){
+            int i=0;
+            for(TopExp_Explorer ex(s,TopAbs_FACE);ex.More();ex.Next(),++i)attempt(ex.Current(),i);
+        }else{
+            TopTools_IndexedMapOfShape shapes;
+            TopExp::MapShapes(s,kind==Vertex ? TopAbs_VERTEX:TopAbs_EDGE,shapes);
+            for(int i=1;i<=shapes.Extent();++i)attempt(shapes(i),i);
+        }
+        need(!ambiguous,"有多个匹配的几何参考，请回退到此特征前并重新选取。");
+        need(found>=0 && !picked.IsNull(),kind==Face ? "所选面已改变或消失，请重新选取。" :
+             kind==Edge ? "所选边线已改变或消失，请重新选取。" : "所选顶点已改变或消失，请重新选取。");
+        Description current(picked,kind,bounds);
+        bool flip=linked && [link[@"reversed"] boolValue];
+        if(linked && kind==Edge && current.type==1+GeomAbs_Line &&
+           current.direction.Dot(Description(v).direction)<0)flip=!flip;
+        next[key]=@{@"index":@(found),@"owner":owner,@"signature":current.record(),@"reversed":@(flip)};
+        return found;
+    }
+};
+static D bind(const Model &m,D f){
+    if([f[@"skip"] boolValue])return f;
+    NSString *kind=f[@"kind"],*target=f[@"target"];
+    D input=f[@"p"];
+    Resolver r(m,f);
+    NSMutableDictionary *p=[input mutableCopy],*out=[f mutableCopy];
+    auto param=[&](NSString *name,NSString *owner,Kind type){
+        int n=int(val(input,name,type==Face ? -1:0));
+        if(n>=(type==Face ? 0:1))p[name]=@(r.resolve(name,owner,type,n));
+    };
+    if([kind isEqual:@"fillet"] || [kind isEqual:@"chamfer"]){
+        int selector=int(val(input,@"edges"));
+        if(selector==0)param(@"edge",target,Edge);
+        if(selector==2 || (selector==0 && val(input,@"chamferMode")))param(@"face",target,Face);
+    }else if([kind isEqual:@"pad"] || [kind isEqual:@"surface"] || [kind isEqual:@"cut"]){
+        int end=int(val(input,@"limitPlane"));
+        if(end>=1 && end<=3)param(@"endFace",f[@"other"],Face);
+        if(end==3)param(@"endVertex",f[@"other"],Vertex);
+    }else if([kind isEqual:@"revolve"] && f[@"revolveRefs"]){
+        NSMutableDictionary *all=[f[@"revolveRefs"] mutableCopy];
+        for(NSString *side in [all allKeys]){
+            NSMutableDictionary *ref=[all[side] mutableCopy];
+            bool axis=[side isEqual:@"axis"],vertex=[ref[@"kind"] isEqual:@"vertex"];
+            for(NSString *field in (axis ? @[@"edge"]:(vertex ? @[@"vertex",@"face"]:@[@"face"]))){
+                int n=int(val(ref,field,-1));
+                if(n<0)continue;
+                NSString *key=[NSString stringWithFormat:@"%@.%@",side,field];
+                ref[field]=@(r.resolve(key,ref[@"body"],axis ? Edge:[field isEqual:@"face"] ? Face:Vertex,n));
+                if(axis)ref[@"axisReverse"]=r.next[key][@"reversed"];
+            }
+            all[side]=ref;
+        }
+        out[@"revolveRefs"]=all;
+    }else if([kind isEqual:@"draft"]){
+        if(!val(input,@"useBasePlane"))param(@"neutralFace",target,Face);
+        if(!val(input,@"allSides")){
+            NSMutableArray *faces=[NSMutableArray array];
+            for(NSNumber *n in f[@"draftFaces"]){
+                NSString *key=[NSString stringWithFormat:@"draft.%lu",(unsigned long)faces.count];
+                [faces addObject:@(r.resolve(key,target,Face,n.intValue))];
+            }
+            out[@"draftFaces"]=faces;
+        }
+    }else if([kind isEqual:@"shell"] || [kind isEqual:@"dome"] || [kind isEqual:@"push"] ||
+             [kind isEqual:@"resize"] || [kind isEqual:@"heal"] ||
+             ([kind isEqual:@"paint"] && val(input,@"faceOnly")))param(@"face",target,Face);
+    if(r.next.count==0 && !f[@"shapeLinks"])return f;
+    out[@"p"]=p;out[@"shapeLinks"]=r.next;
+    return out;
+}
+}
