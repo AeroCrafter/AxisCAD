@@ -193,7 +193,7 @@ struct SWComponentTree: View {
           }
         }.padding(.leading, flat ? 10 : CGFloat(10 + min(5, row.depth)*12))
           .frame(height: 27).contentShape(Rectangle())
-      }.buttonStyle(ToolButtonStyle(active: active)).disabled(!row.assembly && row.index == nil)
+      }.buttonStyle(ToolButtonStyle(active: active || row.index.map(model.mouseSelection.contains)==true)).disabled(!row.assembly && row.index == nil)
       if let path = row.path {
         Button { model.owner?.book?.open([URL(fileURLWithPath: path)]) } label: {
           Image(systemName: "arrow.up.right.square")

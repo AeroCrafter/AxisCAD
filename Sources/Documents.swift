@@ -86,9 +86,9 @@ struct DrawingWorkspace: View {
         VStack(spacing:0) {
             HStack(spacing:8){
                 Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
-                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  Ctrl+N")
-                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  Ctrl+O")
-                Button{s.saveDrawing()}label:{DeskGlyph("save","externaldrive",18)}.help("保存 PDF  Ctrl+S")
+                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  ⌘N")
+                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  ⌘O")
+                Button{s.saveDrawing()}label:{DeskGlyph("save","externaldrive",18)}.help("保存 PDF  ⌘S")
                 Text(s.basename+" — 工程图").frame(maxWidth:.infinity).overlay(TitleDrag())
                 CaptionButtons(studio:s)
             }.buttonStyle(.plain).frame(height:31).background(barColor)

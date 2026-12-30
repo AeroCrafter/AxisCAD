@@ -25,7 +25,7 @@ private struct SelectorPalette: View {
                             DeskGlyph(icons[i],i==7 ? "viewfinder":"cube",18)
                             Text(i==7 ? "正视于":Studio.viewNames[i]).lineLimit(1)
                         }.frame(width:70,height:29)
-                    }.buttonStyle(ToolButtonStyle()).help(Studio.viewNames[i] + "    Ctrl+" + String(i+1))
+                    }.buttonStyle(ToolButtonStyle()).help(Studio.viewNames[i] + "    ⌘" + String(i+1))
                 }
             }.padding(4)
             Divider()

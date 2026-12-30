@@ -60,7 +60,7 @@ extension Studio {
     var activeFeature:Feature? { doc.activeFeatures.first{$0.id==selectedFeature} }
     var selectedSketch:Feature? { activeFeature.flatMap{$0.kind=="sketch" && !$0.skip ? $0:nil} }
     var selectedBodies:Set<String> {
-        boxIDs.union([focus?.id,second?.id].compactMap{$0})
+        boxIDs.union([focus?.id,second?.id].compactMap{$0}).union(morePicks.map(\.id))
     }
     var visibleSketches:[Piece]{
         var hidden=doc.absorbed.union(doc.hidden)
@@ -317,7 +317,7 @@ extension Studio {
         if pickingMate{clearSelection();show("已取消配合");return}
         if trimming{finishTrim(cancel:true);return}
         if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
-        if sketching && !curves.picks.isEmpty{curves.picks=[];return}
+        if sketching && !curves.picks.isEmpty{clearSketchSelection();return}
         if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}

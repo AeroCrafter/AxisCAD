@@ -31,7 +31,7 @@ extension Studio {
     }
     func goView(_ id:Int) {
         orbit?.selector?.finish(nil)
-        if id==8 && planeNormal==nil {notice("请先选择一个平面，再按 Ctrl + 8。");return}
+        if id==8 && planeNormal==nil {orbit?.alignNormal(nil);return}
         orient(id)
     }
     func rebuildCurrent(){
@@ -54,7 +54,7 @@ extension Studio {
         switch kind {
         case "views":
             for (index,title) in Self.viewNames.enumerated() {
-                m.add(title+"    Ctrl + \(index+1)"){[self] in goView(Self.directions[index])}
+                m.add(title+"    ⌘\(index+1)"){[self] in goView(Self.directions[index])}
             }
             m.add("适合窗口    F"){[self] in goView(5)}
         case "recent":
@@ -62,7 +62,7 @@ extension Studio {
                 m.add(url.lastPathComponent){[self] in open(url)}
                 m.items.last?.toolTip=url.path
             }
-            m.add("打开…    Ctrl + O"){[self] in open()}
+            m.add("打开…    ⌘O"){[self] in open()}
         case "context":
             if let d=draft {
                 m.add("✓  确认 · "+d.name){[self] in apply()}
@@ -104,17 +104,48 @@ extension Studio {
     func handleKey(_ e:NSEvent,window:NSWindow)->Bool {
         guard !busy,panel.isEmpty,window.attachedSheet==nil,!(window is NSPanel),
               !(window.firstResponder is NSTextView) else{return false}
-        let flags=e.modifierFlags.intersection([.command,.control,.option,.shift])
+        let flags=e.modifierFlags.cadKeys
         let ctrl=flags.contains(.control),shift=flags.contains(.shift)
         let code=e.keyCode,key=e.charactersIgnoringModifiers?.lowercased() ?? ""
-        if chooser != nil{return false}
+        guard chooser==nil,!flags.contains(.command) else{return false}
+        if e.modifierFlags.contains(.command) && key=="q"{return false}
+        if (flags == .control || flags == [.control,.shift]) && code==48 ||
+            flags == [.control,.shift] && (code==30 || code==33){
+            guard let book else{return false}
+            book.advance(code==33 || (code==48 && shift) ? -1:1);return true
+        }
+        if flags == .control && key=="w",let book{book.close(self);return true}
+        if native != nil,ctrl,!flags.contains(.option),key=="s"{save(asCopy:shift);return true}
         if welcomePage != nil{
             if code==53{welcomePage=nil;return true}
             if code==36 && welcomePage==0{newDocument(false);return true}
-            if ctrl && key=="o"{open();return true}
-            if ctrl && key=="n"{chooseDocument();return true}
+            if flags == .control && key=="o"{open();return true}
+            if flags == .control && key=="n"{chooseDocument();return true}
             if flags.isEmpty && key=="r"{presentHome(1);return true}
             return false
+        }
+        if modeling && flags.isEmpty && rollKey(code){return true}
+        let view:MouseViewport?=native?.mouseView ?? orbit
+        if flags.isEmpty && code==53,view?.cancelMouse()==true{return true}
+        if let view,drawingFile==nil,native?.original != true{
+            if flags == .option && (code==123 || code==124){
+                view.roll+=(code==123 ? 1.0:-1.0) * .pi/12
+                view.locate();return true
+            }
+            if !flags.contains(.option),(123...126).contains(code){
+                view.nudge(code,pan:ctrl,quarter:shift);return true
+            }
+            if key=="z" && (flags.isEmpty || flags == .shift){
+                view.zoom(shift ? 0.2:-0.2);return true
+            }
+        }
+        if let native,!native.original,let view=native.mouseView{
+            if flags.isEmpty && code==53{view.select([]);return true}
+            if flags.isEmpty && key=="f"{view.fitMouseView();return true}
+            if flags == .control,let i=Self.numberCodes.firstIndex(of:code){view.standardView(Self.directions[i]);return true}
+            if flags == .control && key=="a",let display=native.display{
+                view.select(Set(display.nodes.indices.filter{!display.nodes[$0].isHidden}));return true
+            }
         }
         if !modeling {
             if flags == .control && key=="o" {open();return true}
@@ -123,33 +154,30 @@ extension Studio {
             if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
         }
-        if flags.isEmpty && rollKey(code){return true}
         if let panel=orbit?.selector {
             if code==53 || code==49 {if !e.isARepeat{panel.finish(nil)};return true}
             if code==36 || code==76 {panel.finish(panel.highlighted);return true}
             if ![55,56,58,59,60,61,62].contains(code){panel.finish(nil)}
         }
-        if code==49 && (flags.isEmpty || flags == .control) {
+        if code==49 && (flags.isEmpty || flags == .control || flags == .option) {
             if !e.isARepeat{toggleViewSelector(palette:flags.isEmpty)}
             return true
         }
-        if (flags == .control || flags == .command),let i=Self.numberCodes.firstIndex(of:code){
+        if flags == .control,let i=Self.numberCodes.firstIndex(of:code){
             if !e.isARepeat{goView(Self.directions[i])};return true
         }
-        guard flags.intersection([.option,.command]).isEmpty else{return false}
-        if (123...126).contains(code) {
-            orbit?.nudge(code,pan:ctrl,quarter:shift);return true
-        }
-        if key=="z" && !ctrl{
-            orbit?.zoom(shift ? 0.2:-0.2)
-            return true
-        }
+        guard !flags.contains(.option) else{return false}
         guard !e.isARepeat else{return false}
         if ctrl {
             if code==116 || code==121 {
                 tab=CommandLayout.current.adjacent(to:tab,back:code==116,sketch:sketching);return true
             }
             switch key{
+            case "a" where !shift && sketching && selectingInSketch:
+                sketchWindow(CGRect(x:-1e15,y:-1e15,width:2e15,height:2e15),crossing:false,adding:false)
+            case "a" where !shift && !hasCommand:
+                select(showing.first.map{Pick(id:$0.id)});boxIDs=Set(showing.map(\.id))
+                show("已选 \(boxIDs.count) 个实体")
             case "n" where !shift:chooseDocument()
             case "o" where !shift:open()
             case "s":save(asCopy:shift)
@@ -178,7 +206,7 @@ extension Studio {
         case 109:ribbonVisible.toggle()
         case 103:window.toggleFullScreen(nil)
         case 117,51:
-            if sketching,draft?.net != nil,!trimming,!pickingLinks{modifySelectedCurve(delete:true);return true}
+            if sketching,draft?.net != nil || curves.selection != nil,!trimming,!pickingLinks{modifySelectedCurve(delete:true);return true}
             if !hasCommand,let i=doc.features.firstIndex(where:{$0.id==selectedFeature}){change(i,delete:true)}
             else if draft==nil && focus != nil{trigger("delete")}else{return false}
         default:
@@ -229,7 +257,7 @@ private struct ShortcutPanel:View {
                                     Image(systemName:i==6 ? "cube":"square").foregroundStyle(blueInk)
                                     Text(Studio.viewNames[i]);Spacer(minLength:1)
                                 }.padding(5).frame(width:98)
-                            }.help("Ctrl + "+String(i+1))
+                            }.help("⌘"+String(i+1))
                         }
                     }.frame(width:206)
                     Button("整屏显示全图   F"){close();s.goView(5)}.padding(.vertical,4)

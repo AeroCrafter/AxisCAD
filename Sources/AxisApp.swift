@@ -72,16 +72,6 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
             guard let book=self?.book,let w=NSApp.keyWindow,w===(book.current.ownerWindow ?? NSApp.mainWindow),
                   e.window==nil || e.window===w,NSApp.modalWindow==nil else{return e}
             let s=book.current
-            let flags=e.modifierFlags.intersection([.control,.command,.shift,.option])
-            if e.keyCode==48 && (flags == .control || flags == [.control,.shift]){
-                book.advance(flags.contains(.shift) ? -1:1);return nil
-            }
-            if e.charactersIgnoringModifiers?.lowercased()=="w",flags == .control || flags == .command{
-                book.close(s);return nil
-            }
-            if s.native != nil,e.charactersIgnoringModifiers?.lowercased()=="s",flags == .control || flags == .command{
-                s.save();return nil
-            }
             return s.handleKey(e,window:w) ? nil:e
         }
         // The initial Project is already empty. An asynchronous empty rebuild
@@ -89,6 +79,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
         if !pending.isEmpty{book.open(pending);pending=[];return}
         #if AXIS_TEST
         if let folder=ProcessInfo.processInfo.environment["AXIS_SMOKE"]{
+            if ProcessInfo.processInfo.environment["AXIS_MOUSE_TEST"] != nil{mouseSmoke(book,folder:folder);return}
             if ProcessInfo.processInfo.environment["AXIS_SAVE_DIALOG_TEST"]=="1"{saveDialogSmoke(book,folder:folder);return}
             if ProcessInfo.processInfo.environment["AXIS_TABS_TEST"] != nil{tabsSmoke(book,folder:folder);return}
             // The legacy regression driver deliberately reuses a single Studio.
@@ -144,7 +135,7 @@ struct AxisApp:App{
             CommandMenu("设计"){Toggle("D 直接打开快捷尺寸",isOn:$directD);Divider();ForEach(toolset[0]+toolset[1]){item in Button(item.title+"   "+item.key){studio.trigger(item.id)}.disabled(!studio.modeling)}}
             CommandMenu("Agent"){AgentCommands(s:studio,agent:studio.agent)}
             CommandMenu("文档"){Button("下一个文档"){book.advance(1)};Button("上一个文档"){book.advance(-1)};Divider();ForEach(book.tabs,id:\.tabID){tab in Button(tab.tabTitle){book.activate(tab)}}}
-            CommandMenu("视图"){Button("适合窗口"){studio.orient(5)}.keyboardShortcut("f")
+            CommandMenu("视图"){Button("适合窗口"){if let v=studio.native?.mouseView{v.fitMouseView()}else{studio.orient(5)}}.keyboardShortcut("f")
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}
             CommandGroup(replacing:.help){Button("欢迎使用 AxisCAD"){studio.presentHome()};Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}

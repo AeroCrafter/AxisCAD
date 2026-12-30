@@ -140,7 +140,8 @@ func sketchNavigationSmoke(_ s: Studio,_ dir: URL, input: @escaping (NSView)->Sk
                 let end=CGPoint(x:start.x+31,y:start.y+43)
                 print("BLANK DRAG",canvas.bounds.size,start,end,"first candidate",sheet.screen(starts[0]))
                 drag(start,end)
-                precondition(s.sketchCamera.projection != sheet && s.draft==save)
+                precondition(s.sketchCamera.projection==sheet && s.draft==save && stage.guides.rect==nil)
+                print("PASS blank sketch drag is a selection box, never a rotation")
                 s.trigger("solve");precondition(s.sketchFreedom==nil)
                 s.trigger("relations");precondition(s.floatingBar=="relations");s.escapeCommand()
                 let rect=s.draft!

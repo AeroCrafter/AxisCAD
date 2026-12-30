@@ -57,25 +57,24 @@ struct FlowPanel:View{
 struct PreviewPDF:View{
     let url:URL
     @State private var page:NSImage?
-    @State private var zoom:CGFloat=1
+    @State private var position=DrawingPosition()
     var body:some View{
         GeometryReader{geo in
             ZStack{
                 Color(nsColor:rgb("D2D4D7"))
                 if let page{
                     let fit=min((geo.size.width-52)/page.size.width,(geo.size.height-46)/page.size.height)
-                    ScrollView([.horizontal,.vertical]){
-                        Image(nsImage:page).resizable().interpolation(.high)
-                            .frame(width:page.size.width*fit*zoom,height:page.size.height*fit*zoom)
-                            .background(.white).shadow(color:.black.opacity(0.18),radius:5,y:2)
-                            .padding(12).frame(minWidth:geo.size.width,minHeight:geo.size.height)
-                    }.defaultScrollAnchor(.center)
+                    Image(nsImage:page).resizable().interpolation(.high)
+                        .frame(width:page.size.width*fit*position.zoom,height:page.size.height*fit*position.zoom)
+                        .background(.white).shadow(color:.black.opacity(0.18),radius:5,y:2)
+                        .offset(position.offset).frame(width:geo.size.width,height:geo.size.height).clipped()
+                    DrawingMouse(position:$position).frame(width:geo.size.width,height:geo.size.height)
                     VStack{
                         Spacer()
                         HStack(spacing:6){
-                            Button{zoom=max(1,zoom-0.25)}label:{Image(systemName:"minus.magnifyingglass")}.disabled(zoom<=1).help("缩小")
-                            Button("适合窗口"){zoom=1}
-                            Button{zoom=min(4,zoom+0.25)}label:{Image(systemName:"plus.magnifyingglass")}.disabled(zoom>=4).help("放大")
+                            Button{position.scale(to:position.zoom/1.25)}label:{Image(systemName:"minus.magnifyingglass")}.disabled(position.zoom<=0.12).help("缩小")
+                            Button("适合窗口"){position=DrawingPosition()}.keyboardShortcut("f",modifiers:[])
+                            Button{position.scale(to:position.zoom*1.25)}label:{Image(systemName:"plus.magnifyingglass")}.disabled(position.zoom>=24).help("放大")
                         }.controlSize(.small).padding(5).background(.regularMaterial,in:RoundedRectangle(cornerRadius:6))
                     }.padding(.bottom,6)
                 }else{

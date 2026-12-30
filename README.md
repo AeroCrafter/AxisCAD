@@ -6,7 +6,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 
 ## 0.7.0 · 从零件到装配体
 
-启动时，在独立的「新建 AxisCAD 文件」窗口选择零件、装配体或工程图。双击模板直接创建，也可用方向键选择后按回车。Esc 取消。⌘N 或 Ctrl+N 再次打开。双击已有工程或交换文件可直接打开。新建、打开或多选文件会在同一窗口顶部生成独立标签。按 Ctrl+Tab 切换，按住 Shift 反向切换，⌘W 只关闭当前文档。
+启动时，在独立的「新建 AxisCAD 文件」窗口选择零件、装配体或工程图。双击模板直接创建，也可用方向键选择后按回车。Esc 取消。⌘N 或 Ctrl+N 再次打开。双击已有工程或交换文件可直接打开。新建、打开或多选文件会在同一窗口顶部生成独立标签。按 ⇧⌘] 或 ⇧⌘[ 切换，⌘W 只关闭当前文档。
 
 ![AxisCAD document chooser with part, assembly and drawing templates](Docs/new-file.png)
 
@@ -49,7 +49,7 @@ open .build/AxisCAD.app
 1. 在新建窗口选择 **零件** 并点确定。选左侧的前视基准面，点 **草图 → 草图绘制 → 中心矩形**。单击原点和角点。选智能尺寸，点水平边或竖直边，输入宽和高。
 2. 在矩形内部画两个圆，退出草图。选中树中的草图，点 **特征 → 拉伸凸台/基体**。拖动预览箭头或输入深度，点绿色勾。
 3. 右键凸台选择 **编辑草图**。更改直径后退出，下游特征会重建。用「存储可编辑工程副本」保留参数和草图。
-4. 点右侧的书本图标可打开示例。用中键旋转，Ctrl + 中键平移，滚轮缩放，双击中键适合窗口。按 S 调出快捷栏，空格选择方向，D 调出上下文操作。若之前已开启 D 快捷尺寸，会沿用你的选择。
+4. 点右侧的书本图标可打开示例。用中键旋转，⌘ 或 Control 加中键平移，滚轮缩放，双击中键适合窗口。按 S 调出快捷栏，空格选择方向，D 调出上下文操作。若之前已开启 D 快捷尺寸，会沿用你的选择。[Mac 键盘与鼠标对照](Docs/MAC_INPUT.md)
 
 [特征、基准面和截面](Docs/MODELING_06.md) · [工作流与差距清单](Docs/WORKFLOWS.md) · [使用手册](Resources/Guide.txt) · [贡献指南](CONTRIBUTING.md) · [提交可复现问题](https://github.com/AeroCrafter/AxisCAD/issues/new/choose)
 

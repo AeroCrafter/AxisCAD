@@ -96,24 +96,24 @@ struct DesktopMenu:View{
             }.buttonStyle(.plain).focusable(false).help("菜单栏")
             if pinned || over || expanded{
                 Menu("文件"){
-                    Button("新建…     Ctrl+N"){s.chooseDocument()}
-                    Button("打开…     Ctrl+O"){s.open()}
+                    Button("新建…     ⌘N"){s.chooseDocument()}
+                    Button("打开…     ⌘O"){s.open()}
                     Menu("打开最近"){
                         ForEach(s.recentFiles.prefix(12),id:\.self){url in Button(url.lastPathComponent){s.open(url)}}
                         Divider()
                         Button("浏览最近文档…    R"){s.presentHome(1)}
                     }
                     Divider()
-                    Button("保存为 ."+s.saveExtension+"…     Ctrl+S"){s.save()};Button("另存为…"){s.save(asCopy:true)}
+                    Button("保存为 ."+s.saveExtension+"…     ⌘S"){s.save()};Button("另存为…     ⇧⌘S"){s.save(asCopy:true)}
                     Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
                     Menu("导出"){ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
                     Button("从零件或装配体制作工程图…"){s.startDrawing()}
                 }
                 Menu("编辑"){
-                    Button("撤销     Ctrl+Z"){s.historyStep(false)}
-                    Button("重做     Ctrl+Y"){s.historyStep(true)}
+                    Button("撤销     ⌘Z"){s.historyStep(false)}
+                    Button("重做     ⇧⌘Z"){s.historyStep(true)}
                     if let f=s.activeFeature{Button("编辑特征"){s.edit(f)};if f.isProfile{Button("编辑草图"){s.editSketch(f)}}}
-                    Button("重建模型    Ctrl+B"){s.rebuildCurrent()}
+                    Button("重建模型    ⌘B"){s.rebuildCurrent()}
                 }
                 Menu("视图"){
                     ViewCommands(s:s);Divider()
@@ -169,7 +169,7 @@ struct DesktopOptions:View{
     @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) private var compact=false
     @AppStorage("AxisDirectD") private var direct=false
     var body:some View{
-        VStack(alignment:.leading,spacing:11){
+        VStack(alignment:.leading,spacing:8){
             Text("系统选项").font(.headline);Divider()
             Picker("启动时",selection:Binding(get:{initialPage==1 && skip ? 2:initialPage},set:{value in
                 initialPage=value
@@ -188,6 +188,8 @@ struct DesktopOptions:View{
             Toggle("上色模式中显示阴影",isOn:$s.shadows)
             Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
             Toggle("显示选择过滤器",isOn:$s.showFilters)
+            Divider()
+            MousePreferences()
             Divider()
             HStack{Spacer();Button("确定"){s.panel=""}.keyboardShortcut(.defaultAction)}
         }.padding(20).frame(width:390).toggleStyle(.checkbox)

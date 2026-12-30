@@ -249,6 +249,7 @@ final class SWDisplay {
 }
 
 private struct SWCanvas: NSViewRepresentable {
+  let model: NativeDocument
   let display: SWDisplay
   let isolated: Int?
   let hidden: Bool
@@ -264,25 +265,21 @@ private struct SWCanvas: NSViewRepresentable {
     state.visible = display.nodes.map { !$0.isHidden }
     return state
   }
-  func makeNSView(context: Context) -> SCNView {
-    let v = SCNView()
-    v.scene = display.scene
-    v.pointOfView = display.camera
-    v.backgroundColor = rgb("E8EBEF")
-    v.antialiasingMode = .multisampling4X
-    v.allowsCameraControl = true
-    v.defaultCameraController.worldUp = display.viewUp
-    v.defaultCameraController.target = display.center
-    v.defaultCameraController.automaticTarget = false
-    v.defaultCameraController.interactionMode = .orbitTurntable
+  func makeNSView(context: Context) -> NativeMouseView {
+    let v = NativeMouseView(frame:.zero)
+    v.attach(model,display)
     return v
   }
-  func updateNSView(_ view: SCNView, context: Context) {
+  static func dismantleNSView(_ view:NativeMouseView, coordinator:Coordinator) {
+    view.restoreAppearance()
+  }
+  func updateNSView(_ view: NativeMouseView, context: Context) {
     let flags = display.nodes.indices.map { i in
       isolated.map { $0 == i } ?? (!display.file.items[i].hidden || hidden)
     }
     let changed = context.coordinator.saved != saved && !display.variants.isEmpty
     guard flags != context.coordinator.visible || changed || featureView != context.coordinator.featureView else { return }
+    view.restoreAppearance()
     context.coordinator.featureView = featureView
     if changed {
       context.coordinator.saved = saved
@@ -300,12 +297,8 @@ private struct SWCanvas: NSViewRepresentable {
       let range = Float(display.camera.camera?.orthographicScale ?? 1)
       display.camera.simdPosition = SIMD3<Float>(display.center) + forward * (range*5)
       display.camera.look(at:display.center, up:SCNVector3(up), localFront:SCNVector3(0,0,-1))
-      view.defaultCameraController.worldUp = SCNVector3(up)
-    } else {
-      view.defaultCameraController.worldUp = display.viewUp
     }
-    view.defaultCameraController.target = display.center
-    view.pointOfView = display.camera
+    view.adoptCamera()
   }
 }
 
@@ -323,7 +316,9 @@ final class NativeDocument: ObservableObject {
   @Published var status = ""
   @Published var search = ""
   @Published var original = false
-  @Published var isolated: Int?
+  weak var mouseView:NativeMouseView?
+  @Published var mouseSelection=Set<Int>()
+  @Published var isolated: Int? { didSet { if oldValue != isolated {mouseSelection=[]} } }
   @Published var showHidden = false
   @Published var pane = 0
   @Published var editableOnly = false
@@ -396,6 +391,7 @@ final class NativeDocument: ObservableObject {
         switch result {
         case .success(let data):
           if self.display == nil { self.fields = data.file.properties }
+          self.mouseSelection=[]
           self.isolated=nil
           self.treeInstance=nil
           self.status = self.openingReport
@@ -595,7 +591,7 @@ private struct SWInspector: View {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
         } else {
-          SWCanvas(display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
+          SWCanvas(model: model, display: display, isolated: model.isolated, hidden: model.showHidden, saved: model.saved,
                    featureView: model.pane == 0 && model.treeInstance != nil).id(reset)
         }
       }
@@ -611,7 +607,9 @@ private struct SWInspector: View {
         } else if model.original {
           Text("文件内嵌的 SOLIDWORKS 预览")
         } else {
-          if let index=model.isolated,display.file.items.indices.contains(index){
+          if let i=model.mouseSelection.first,display.file.items.indices.contains(i){
+            Text(model.mouseSelection.count==1 ? "已选  ·  "+display.file.items[i].title : "已选 \(model.mouseSelection.count) 个零部件")
+          }else if let index=model.isolated,display.file.items.indices.contains(index){
             Text("单独显示  ·  "+display.file.items[index].title)
           }else{
             let visible=model.showHidden ? display.file.items.count:display.file.visible
@@ -675,7 +673,7 @@ private struct SWInspector: View {
                 Text(item.title).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength:0)
               }.padding(.horizontal,12).frame(height:26).contentShape(Rectangle())
-            }.buttonStyle(ToolButtonStyle(active:model.isolated==i)).help(item.label)
+            }.buttonStyle(ToolButtonStyle(active:model.isolated==i || model.mouseSelection.contains(i))).help(item.label)
               .contextMenu {
                 if isAssembly, let part=item.part {
                   Button("打开零件与特征"){model.owner?.book?.open([URL(fileURLWithPath:part)])}
@@ -735,9 +733,9 @@ struct NativeWorkspace:View {
         VStack(spacing:0){
             HStack(spacing:10){
                 Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
-                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  Ctrl+N")
-                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  Ctrl+O")
-                Button{model.save()}label:{DeskGlyph("save","externaldrive",18)}.help("另存原生副本  Ctrl+S")
+                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  ⌘N")
+                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  ⌘O")
+                Button{model.save()}label:{DeskGlyph("save","externaldrive",18)}.help("另存原生副本  ⌘S")
                     .disabled(model.display==nil || model.busy)
                 Text(s.tabTitle).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity).overlay(TitleDrag())
                 CaptionButtons(studio:s)

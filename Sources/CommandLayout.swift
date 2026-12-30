@@ -181,7 +181,7 @@ struct CustomizeCommands:View {
                 Divider()
                 Text("预览").foregroundStyle(infoGray)
                 preview
-                Text("按 Ctrl + Page Up 或 Page Down 切换可见选项卡。编辑草图时会临时显示草图选项卡。")
+                Text("按 ⌘ fn ↑ 或 ⌘ fn ↓ 切换可见选项卡。编辑草图时会临时显示草图选项卡。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
         }

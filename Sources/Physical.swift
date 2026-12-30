@@ -81,7 +81,7 @@ extension Studio {
     func sectionProperties(){
         guard !hasCommand,!busy else{return}
         guard let first=focus,first.face>=0,boxIDs.isEmpty else{
-            notice("请选择一个平面，或按住 Ctrl 再选择一个共面的平面。");return
+            notice("请选择一个平面，或按住 ⌘ 再选择一个共面的平面。");return
         }
         var request:Dict=["action":"faceSection","id":first.id,"face":first.face]
         if let second,second.id != first.id || second.face != first.face {

@@ -9,6 +9,27 @@ enum SelectionFilter:Int,CaseIterable,Identifiable {
     var symbol:String{["xmark","circle.fill","line.diagonal","square.fill","cube.fill"][rawValue]}
 }
 extension Studio{
+    func selectPointer(_ hit:Pick?,adding:Bool){
+        guard adding,!hasCommand,!pickingMate,!pickingPair,let first=focus else{select(hit);return}
+        guard let hit else{return}
+        if !boxIDs.isEmpty{
+            var ids=selectedBodies
+            if !ids.insert(hit.id).inserted{ids.remove(hit.id)}
+            select(ids.sorted().first.map{Pick(id:$0)})
+            boxIDs=ids
+            if ids.count==2{second=Pick(id:ids.sorted()[1])}
+        }else{
+            var picks=[first]+[second].compactMap{$0}+morePicks
+            if let index=picks.firstIndex(where:{$0.id==hit.id && ($0.face==hit.face || hit.vertex>0 || hit.edge>0) && $0.vertex==hit.vertex && $0.edge==hit.edge}){
+                picks.remove(at:index)
+            }else{picks.append(hit)}
+            select(picks.first)
+            if picks.count>=2{second=picks[1]}
+            morePicks=Array(picks.dropFirst(2))
+        }
+        let count=boxIDs.isEmpty ? [focus,second].compactMap{$0}.count+morePicks.count:boxIDs.count
+        show(count==0 ? "已清除选择":"已选 \(count) 个对象")
+    }
     func toggleFilter(_ kind:SelectionFilter){
         selectionFilter=selectionFilter==kind ? .none:kind
         if selectionFilter != .none{showFilters=true}

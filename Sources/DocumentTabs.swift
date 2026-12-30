@@ -224,7 +224,7 @@ struct DocumentTabs:View {
                     }
                 }
             }label:{Image(systemName:"chevron.down").frame(width:25,height:26)}
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("所有文档  Ctrl+Tab")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("切换文档  ⇧⌘[ / ⇧⌘]")
         }.buttonStyle(.plain).font(.system(size:12)).frame(height:29)
             .background(Color(nsColor:rgb("E6E8EB")),ignoresSafeAreaEdges:[]).overlay(alignment:.top){Divider()}
     }

@@ -155,6 +155,7 @@ extension SketchView {
         }
     }
     func overlayCurves(_ ctx:inout GraphicsContext){
+        drawSelectedCurves(&ctx)
         let points=s.curves.placing
         if s.drawingCurve,let a=points.first{
             if let hover=s.curves.cursor {

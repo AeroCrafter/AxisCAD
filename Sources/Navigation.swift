@@ -3,13 +3,13 @@ import AppKit
 
 // This layer never intercepts clicks. Selection boxes use AppKit's y-up points.
 final class ViewGuides:NSView {
-    weak var viewport:OrbitView?
+    weak var viewport:MouseViewport?
     var rect:CGRect?
     var crossing=false
     var wheel:CGPoint?
     var active:Int?
-    let names=["右","上","左","前"]
-    let actions=[3,1,7,2]
+    let actions=[3,1,7,4]
+    let sketchActions=["circle","smart","line","rect"]
     override func hitTest(_ point:NSPoint)->NSView?{nil}
     override func draw(_ dirtyRect:NSRect){
         super.draw(dirtyRect)
@@ -19,9 +19,12 @@ final class ViewGuides:NSView {
             let s=string as NSString,sz=s.size(withAttributes:a)
             s.draw(at:CGPoint(x:pos.x-sz.width/2,y:pos.y-sz.height/2),withAttributes:a)
         }
-        view.drawPlanes()
-        view.drawPropertyMarker()
-        view.drawFilletMarkers()
+        if let model=view as? OrbitView{
+            model.drawPlanes()
+            model.drawPropertyMarker()
+            model.drawFilletMarkers()
+            model.depthHandle?.draw()
+        }
         let c=CGPoint(x:62,y:62)
         for (i,dir) in [SCNVector3(1,0,0),SCNVector3(0,1,0),SCNVector3(0,0,1)].enumerated(){
             let d=view.cameraNode.convertVector(dir,from:nil)
@@ -33,7 +36,16 @@ final class ViewGuides:NSView {
             NSBezierPath(ovalIn:CGRect(x:p.x-2.4,y:p.y-2.4,width:5,height:5)).fill()
             text(["X","Y","Z"][i],CGPoint(x:c.x+d.x*47,y:c.y+d.y*47),color,11)
         }
-        view.depthHandle?.draw()
+        if let anchor=view.pivot{
+            let p=view.projection.project(anchor.point)
+            let ring=NSBezierPath(ovalIn:CGRect(x:p.x-6,y:p.y-6,width:12,height:12))
+            NSColor.white.setStroke();ring.lineWidth=4;ring.stroke()
+            rgb("D700A4").setStroke();ring.lineWidth=2;ring.stroke()
+            if let axis=anchor.axis {
+                let q=view.projection.project(anchor.point+axis*34/view.projection.scale)
+                NSBezierPath.strokeLine(from:CGPoint(x:2*p.x-q.x,y:2*p.y-q.y),to:q)
+            }
+        }
         if let rect{
             let c=crossing ? rgb("27A352"):rgb("1973CA")
             let box=NSBezierPath(rect:rect)
@@ -42,6 +54,9 @@ final class ViewGuides:NSView {
             c.setStroke();box.stroke()
         }
         if let p=wheel{
+            let names=view.sketchGestures ? ["圆","尺寸","直线","矩形"] : ["右","上","左","下"]
+            let ring=NSBezierPath(ovalIn:CGRect(x:p.x-47,y:p.y-47,width:94,height:94))
+            NSColor.white.withAlphaComponent(0.74).setStroke();ring.lineWidth=35;ring.stroke()
             for i in names.indices{
                 let angle=CGFloat(i)*CGFloat.pi/2
                 let center=CGPoint(x:p.x+cos(angle)*47,y:p.y+sin(angle)*47)
@@ -67,11 +82,6 @@ extension OrbitView {
             return Pick(id:id,face:face,point:h.localCoordinates.array)
         }
         return nil
-    }
-    func beginWindow(_ pt:CGPoint) {
-        guides.crossing=pt.x<last.x
-        guides.rect=CGRect(x:min(pt.x,last.x),y:min(pt.y,last.y),width:abs(pt.x-last.x),height:abs(pt.y-last.y))
-        guides.needsDisplay=true
     }
     func windowHits(_ rect:CGRect,crossing:Bool)->[String] {
         var hits=[String]()
@@ -116,19 +126,11 @@ extension OrbitView {
         let ids=windowHits(rect,crossing:guides.crossing)
         guides.rect=nil;guides.needsDisplay=true
         let kept=adding ? s.selectedBodies:Set<String>()
-        let selected=kept.union(ids)
+        let selected=adding && s.doc.assembly==true ? kept.symmetricDifference(ids):kept.union(ids)
         s.select(selected.sorted().first.map{Pick(id:$0)})
         s.boxIDs=selected
         if selected.count==2{ s.second=Pick(id:selected.sorted()[1]) }
         s.show("已框选 \(selected.count) 个实体")
-    }
-    func anchoredZoom(_ amount:Double,_ p:CGPoint){
-        let before=cameraNode.camera?.orthographicScale ?? 1
-        zoom(amount)
-        let delta=2*(before-(cameraNode.camera?.orthographicScale ?? before))/max(1,bounds.height)
-        let q=cameraNode.convertVector(SCNVector3((p.x-bounds.midX)*delta,(p.y-bounds.midY)*delta,0),to:nil)
-        focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
-        locate()
     }
 }
 struct SIMD3Packed { var x,y,z:Float }

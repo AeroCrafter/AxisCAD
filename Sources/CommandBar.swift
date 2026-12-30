@@ -166,9 +166,9 @@ struct StandardBar:View{
     private func buttons(_ wide:Bool)->some View{
         HStack(spacing:1){
             button("home","house","欢迎使用 AxisCAD"){s.presentHome()}
-            button("new","doc","新建  Ctrl+N"){s.chooseDocument()}
-            button("open","folder","打开  Ctrl+O"){s.open()}
-            button("save","externaldrive","保存为 ."+s.saveExtension+"  Ctrl+S"){s.save()}
+            button("new","doc","新建  ⌘N"){s.chooseDocument()}
+            button("open","folder","打开  ⌘O"){s.open()}
+            button("save","externaldrive","保存为 ."+s.saveExtension+"  ⌘S"){s.save()}
             if wide{
                 Menu{
                     Button("另存为…"){s.save(asCopy:true)}
@@ -176,13 +176,13 @@ struct StandardBar:View{
                 }label:{TriangleMenuMark()}.fixedSize()
                 button("print","printer","生成可打印工程图"){s.startDrawing()}
             }
-            button("undo","arrow.uturn.backward","撤销  Ctrl+Z"){s.historyStep(false)}
+            button("undo","arrow.uturn.backward","撤销  ⌘Z"){s.historyStep(false)}
                 .disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
-            button("redo","arrow.uturn.forward","重做  Ctrl+Y"){s.historyStep(true)}
+            button("redo","arrow.uturn.forward","重做  ⇧⌘Z"){s.historyStep(true)}
                 .disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
             Divider().frame(height:21).padding(.horizontal,3)
             button("select","cursorarrow","选择   Esc"){s.escapeCommand()}
-            button("rebuild","arrow.triangle.2.circlepath","重建  Ctrl+B"){s.rebuildCurrent()}
+            button("rebuild","arrow.triangle.2.circlepath","重建  ⌘B"){s.rebuildCurrent()}
             if wide{
                 button("properties","list.bullet.rectangle","属性"){s.taskPane=s.taskPane=="属性" ? "":"属性"}
                 button("options","gearshape","选项"){s.panel="options"}

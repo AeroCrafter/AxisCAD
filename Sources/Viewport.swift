@@ -20,20 +20,21 @@ extension SCNVector3 {
     init(_ v:[Double]){self.init(v[0],v[1],v[2])}
     var array:[Double]{[Double(x),Double(y),Double(z)]}
 }
-final class OrbitView:SCNView {
-    let cameraNode=SCNNode(),stage=SCNNode(),floorGrid=SCNNode(),sun=SCNNode()
+final class OrbitView:MouseViewport {
+    let stage=SCNNode(),floorGrid=SCNNode(),sun=SCNNode()
     let ground=SCNNode(),keyLight=SCNNode(),marker=SCNNode()
     var currentStyle = -1
     weak var studio:Studio?
     var stateID = -1, fitID = -1
-    var eye=0.66,lift=0.65,radius=90.0,focusPoint=SCNVector3(),last=NSPoint.zero,dragged=false
-    var roll=0.0
     var activeSheet:SketchPlane?
     var planeHover:ReferencePlane?
-    var didPan=false, lastShow="",lastExp = -1.0
+    private var secondaryFaces=[SCNNode]()
+    var componentDrag:ComponentMouseDrag?
+    private var controlClick=false
+    private var leftDown=false
+    var lastShow="",lastExp = -1.0
     var partNodes=[String:SCNNode](),renderMemo=[String:Piece]()
     let arrow=SCNNode(),highlight=SCNNode(),hoverNode=SCNNode(),preview=SCNNode(),wires=SCNNode()
-    let guides=ViewGuides()
     var wireKey="",previewID = -1
     var depthDrag:DepthHandle?
     var blendDrag:FilletDrag?
@@ -51,7 +52,6 @@ final class OrbitView:SCNView {
         let area=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect],owner:self,userInfo:nil)
         addTrackingArea(area);tracking=area
     }
-    override var acceptsFirstResponder:Bool{true}
     override init(frame:CGRect,options:[String:Any]?=nil){
         super.init(frame:frame,options:options)
         let s=SCNScene();scene=s
@@ -63,8 +63,7 @@ final class OrbitView:SCNView {
         sky.unlockFocus()
         s.background.contents=sky
         backgroundColor=rgb("E6EBF1");antialiasingMode = .multisampling4X
-        guides.viewport=self;guides.frame=bounds;guides.autoresizingMask=[.width,.height];addSubview(guides)
-        allowsCameraControl=false;autoenablesDefaultLighting=false;isPlaying=false
+        autoenablesDefaultLighting=false;isPlaying=false
         cameraNode.camera=SCNCamera();cameraNode.camera?.usesOrthographicProjection=true
         cameraNode.camera?.projectionDirection = .vertical
         cameraNode.camera?.automaticallyAdjustsZRange=false
@@ -86,7 +85,9 @@ final class OrbitView:SCNView {
         let main=SCNLight();main.type = .directional;main.intensity=270;sun.light=main;sun.eulerAngles=SCNVector3(-0.32,-0.5,0.25);cameraNode.addChildNode(sun)
     }
     required init?(coder:NSCoder){fatalError()}
+    override func fitMouseView(){orient(5)}
     func orient(_ i:Int){
+        pivot=nil
         if i==8,let n=studio?.planeNormal{
             let d=simd_dot(cameraAxes.columns.2,n)>0.999999 ? -n:n
             if let frame=activeSheet ?? studio?.selectedSketch.map(SketchPlane.init) {
@@ -110,6 +111,7 @@ final class OrbitView:SCNView {
         for p in pieces{for i in 0...2{low[i]=min(low[i],p.lo[i]);high[i]=max(high[i],p.hi[i])}}
         if pieces.isEmpty{low=[-50,-40,0];high=[50,40,5]}
         focusPoint=SCNVector3(zip(low,high).map{($0+$1)*0.5})
+        modelCenter=SIMD3(focusPoint.x,focusPoint.y,focusPoint.z)
         radius=max(1,sqrt(zip(low,high).map{($0-$1)*($0-$1)}.reduce(0,+))/2)
         let span=radius*1.04*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
         cameraNode.camera?.orthographicScale=span
@@ -145,12 +147,8 @@ final class OrbitView:SCNView {
         marker.scale=SCNVector3(scale*8,scale*8,scale*8)
     }
     func centerOrigin(){focusPoint=SCNVector3();locate()}
-    func locate(){
-        let dist=radius*6
-        let axes=cameraAxes
-        let offset=axes.columns.2 * dist
-        cameraNode.position=SCNVector3(focusPoint.x+offset.x,focusPoint.y+offset.y,focusPoint.z+offset.z)
-        cameraNode.simdOrientation=simd_quatf(vector:SIMD4<Float>(simd_quatd(axes).vector))
+    override func locate(){
+        super.locate()
         updateSheet()
         refreshEdges()
         if let studio{ground.isHidden=lift<0.06 || !studio.shadows || studio.wireframe || studio.exploded>0 || studio.ghost || renderMemo.isEmpty || replacedPreviewID != nil}
@@ -202,7 +200,7 @@ final class OrbitView:SCNView {
             }
         }
         if isNew {
-            hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
+            pivot=nil;hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
             renderMemo.removeAll();partNodes.removeAll();faceOffsets.removeAll();looks.removeAll()
             let displayed=s.sectionView ? s.sectionBodies:s.showing
             for p in displayed{
@@ -290,17 +288,26 @@ final class OrbitView:SCNView {
             camera.screenSpaceAmbientOcclusionBias=max(0.002,radius*0.003)
         }
         floorGrid.isHidden = !s.grid || s.sketching
-        let key="\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
+        let key="\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
         if key + (draftFocus ?? "") != lastShow || isNew || s.exploded != lastExp || painting {
             lastShow=key + (draftFocus ?? "");lastExp=s.exploded
             arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
+            secondaryFaces.forEach{$0.removeFromParentNode()};secondaryFaces=[]
+            if !painting && !s.sketching{
+                for hit in [s.second].compactMap({$0})+s.morePicks where hit.face>=0{
+                    let node=SCNNode()
+                    node.castsShadow=false
+                    tintFace(hit,node:node,color:"348AFF")
+                    node.opacity=0.87;secondaryFaces.append(node);stage.addChildNode(node)
+                }
+            }
             if let selected=s.focus,selected.vertex>0{
                 marker.position=SCNVector3(selected.point);marker.isHidden=false
             }
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
-                let on = !s.sketching && s.focus?.id==id && s.draft?.usesCutter != true && !painting,other=s.second?.id==id && !painting
+                let on = !s.sketching && s.focus?.id==id && s.draft?.usesCutter != true && !painting,other=s.second?.id==id && s.second?.face == -1 && !painting
                 let lo=p.lo,hi=p.hi
                 var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}
                 if s.exploded != 0{
@@ -322,7 +329,7 @@ final class OrbitView:SCNView {
                     e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"0C0D10")
                     e.opacity = 1
                 }
-                if on,let data=s.info["edgeData"] as? Data,!data.isEmpty{
+                if on,(s.focus?.edge ?? 0)>0 || s.draft?.edgeTreatment==true,let data=s.info["edgeData"] as? Data,!data.isEmpty{
                     arrow.geometry=surface(data,nil,rgb("FF8122"));arrow.position=n.position
                     arrow.geometry?.firstMaterial?.readsFromDepthBuffer=false;arrow.renderingOrder=90
                 }
@@ -330,7 +337,6 @@ final class OrbitView:SCNView {
         }
         needsDisplay=true
     }
-    func local(_ e:NSEvent)->NSPoint{convert(e.locationInWindow,from:nil)}
     func tintFace(_ pick:Pick?,node:SCNNode,color:String){
         node.geometry=nil
         guard let pick,let p=renderMemo[pick.id],let ends=p.surf["ends"] as? [Int],ends.indices.contains(pick.face),
@@ -355,27 +361,34 @@ final class OrbitView:SCNView {
     }
     override func mouseExited(with e:NSEvent){hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true}
     override func mouseDown(with e:NSEvent){
-        window?.makeFirstResponder(self);last=local(e);dragged=false;didPan=e.modifierFlags.contains(.option) || (studio?.choosingPlane==true && renderMemo.isEmpty && studio?.zoomBox != true)
-        hover=nil;hoverNode.geometry=nil
-        blendDrag=didPan ? nil:filletHandle(at:last)
+        guard studio?.busy==false else{return}
+        window?.makeFirstResponder(self)
+        last=local(e);dragged=false;leftDown=true;pivot=nil;clearHover()
+        if studio?.zoomBox==true{return}
+        blendDrag=filletHandle(at:last)
         if blendDrag != nil{return}
-        if !didPan,let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
+        if let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
+        componentDrag=component(at:last,rotate:false,flags:e.modifierFlags)
         if let h=depthHandle,hypot(last.x-h.tip.x,last.y-h.tip.y)<18 {depthDrag=h}
     }
     override func mouseUp(with e:NSEvent){
+        guard leftDown else{return}
+        leftDown=false
+        if endComponentDrag(local(e)){return}
         if moveStart != nil {moveStart=nil;return}
         if blendDrag != nil{blendDrag=nil;return}
         if depthDrag != nil{depthDrag=nil;return}
         guard let s=studio else{return}
-        let adding = !e.modifierFlags.intersection([.shift,.control]).isEmpty
+        let adding = controlClick || !e.modifierFlags.intersection([.shift,.control,.command]).isEmpty
         if dragged {
             if s.zoomBox{finishZoomBox();return}
             completeWindow(adding:adding);return
         }
+        if selectTriad(local(e),flags:e.modifierFlags){return}
         if let plane=planeAt(local(e)){s.choosePlane(plane);return}
-        let tolerance=18*(cameraNode.camera?.orthographicScale ?? 1)/max(1,bounds.height)
+        let tolerance=9/projection.scale
         let p=s.filtered(hit(local(e)),tolerance:tolerance)
-        s.select(p,pair:adding)
+        s.selectPointer(p,adding:adding)
         if e.clickCount>=2,p != nil,!s.hasCommand{s.trigger("dim")}
     }
     func finishZoomBox(){
@@ -385,21 +398,10 @@ final class OrbitView:SCNView {
         let q=cameraNode.convertVector(SCNVector3((rect.midX-bounds.midX)*scale,(rect.midY-bounds.midY)*scale,0),to:nil)
         focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
         zoom(log(min(bounds.width/rect.width,bounds.height/rect.height)))
-        locate()
         studio?.show("已放大选中区域")
     }
-    func drag(_ e:NSEvent,pan:Bool){
-        let pt=local(e),dx=Double(pt.x-last.x),dy=Double(pt.y-last.y)
-        if !dragged && abs(dx)+abs(dy)<2{return}
-        dragged=true;last=pt
-        if pan{
-            let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(bounds.height,1)
-            let q=cameraNode.convertVector(SCNVector3(-dx*scale,-dy*scale,0),to:nil)
-            focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
-        }else{tumble(dx*0.01,dy*0.01)}
-        locate()
-    }
     override func mouseDragged(with e:NSEvent){
+        guard leftDown,!dragComponent(to:local(e)) else{return}
         if let initial=moveStart,let s=studio,s.draft?.kind=="move",!s.busy {
             let pt=local(e)
             let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(bounds.height,1)
@@ -415,59 +417,83 @@ final class OrbitView:SCNView {
         if let h=depthDrag{
             studio?.draft?.p["depth"]=h.depth(local(e));guides.needsDisplay=true;return
         }
-        if didPan{drag(e,pan:false);return}
         let point=local(e)
         if hypot(point.x-last.x,point.y-last.y)>3{dragged=true}
         if dragged{beginWindow(point)}
     }
     override func rightMouseDown(with e:NSEvent){
-        last=local(e);dragged=false;window?.makeFirstResponder(self)
-    }
-    override func rightMouseUp(with e:NSEvent){
-        defer{guides.wheel=nil;guides.active=nil;guides.needsDisplay=true}
-        guard let s=studio else{return}
-        if dragged {
-            if let i=guides.active{s.goView(guides.actions[i])}
-            return
+        controlClick=e.modifierFlags.contains(.control) && e.buttonNumber==0 && !sketchGestures
+        if controlClick{mouseDown(with:e);return}
+        componentDrag=component(at:local(e),rotate:true,flags:e.modifierFlags)
+        if componentDrag != nil{
+            window?.makeFirstResponder(self);clearHover();dragged=false;return
         }
-        if e.modifierFlags.contains(.control){mouseUp(with:e);return}
-        if let p=hit(last),!s.hasCommand,!s.boxIDs.contains(p.id){s.select(p)}
-        s.popup("context")
+        super.rightMouseDown(with:e)
     }
     override func rightMouseDragged(with e:NSEvent){
-        let p=local(e),dx=p.x-last.x,dy=p.y-last.y
-        let distance=hypot(dx,dy)
-        if distance>6{dragged=true;guides.wheel=last}
-        guides.active=distance<26 ? nil:(abs(dx)>abs(dy) ? (dx>0 ? 0:2):(dy>0 ? 1:3))
-        guides.needsDisplay=true
+        if controlClick{mouseDragged(with:e);return}
+        if !dragComponent(to:local(e)){super.rightMouseDragged(with:e)}
     }
-    override func otherMouseDown(with e:NSEvent){
-        guard e.buttonNumber==2 else{return}
-        last=local(e);dragged=false;hover=nil;hoverNode.geometry=nil;planeHover=nil
+    override func rightMouseUp(with e:NSEvent){
+        if controlClick{mouseUp(with:e);controlClick=false;return}
+        if componentDrag != nil{
+            if !endComponentDrag(local(e)){contextClick(e)}
+        }else{super.rightMouseUp(with:e)}
     }
-    override func otherMouseUp(with e:NSEvent){if e.buttonNumber==2 && e.clickCount==2 && !dragged{orient(5)}}
-    override func otherMouseDragged(with e:NSEvent){
-        guard e.buttonNumber==2 else{return}
-        if e.modifierFlags.contains(.shift){
-            let p=local(e);zoom(Double(p.y-last.y)*0.012);last=p;dragged=true
-        }else{drag(e,pan:e.modifierFlags.contains(.control))}
+    override func cancelMouse()->Bool{
+        let active=componentDrag != nil || leftDown
+        componentDrag?.finish(self,commit:false);componentDrag=nil;leftDown=false
+        moveStart=nil;blendDrag=nil;depthDrag=nil
+        return super.cancelMouse() || active
     }
-    func nudge(_ code:UInt16,pan:Bool,quarter:Bool){
-        let dx:Double=code==123 ? -1:code==124 ? 1:0,dy:Double=code==125 ? -1:code==126 ? 1:0
-        if pan{
-            let u=(cameraNode.camera?.orthographicScale ?? 1)*0.08
-            let q=cameraNode.convertVector(SCNVector3(-dx*u,-dy*u,0),to:nil)
-            focusPoint=SCNVector3(focusPoint.x+q.x,focusPoint.y+q.y,focusPoint.z+q.z)
-        }else{
-            let step=Double.pi/(quarter ? 2:12)
-            tumble(dx*step,dy*step)
+    override var sketchGestures:Bool{studio?.sketching==true}
+    override func clearHover(){
+        hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true
+    }
+    override func surfacePivot(at point:CGPoint)->OrbitPivot?{
+        guard let pick=hit(point),let node=partNodes[pick.id] else{return nil}
+        let p=node.convertPosition(SCNVector3(pick.point),to:nil)
+        return OrbitPivot(point:SIMD3(p.x,p.y,p.z))
+    }
+    override func entityPivot(at point:CGPoint)->OrbitPivot?{
+        guard let s=studio,!s.busy,let pick=hit(point) else{return nil}
+        let node=partNodes[pick.id]
+        func world(_ point:[Double])->SIMD3<Double>{
+            let p=node?.convertPosition(SCNVector3(point),to:nil) ?? SCNVector3(point)
+            return SIMD3(p.x,p.y,p.z)
         }
-        locate()
+        let tolerance=7/projection.scale
+        for vertex in [true,false] {
+            let result=s.kernel.request(["action":"nearest","id":pick.id,"face":pick.face,"point":pick.point,"vertex":vertex])
+            guard let d=result["distance"] as? Double,d<tolerance,let q=result["point"] as? [Double] else{continue}
+            var anchor=OrbitPivot(point:world(q))
+            if !vertex,let data=s.kernel.request(["action":"info","id":pick.id,"face":pick.face,"point":q])["edgeData"] as? Data,data.count==24{
+                let direction=data.withUnsafeBytes{buf -> SIMD3<Double> in
+                    let a=buf.loadUnaligned(as:SIMD3Packed.self)
+                    let b=buf.loadUnaligned(fromByteOffset:12,as:SIMD3Packed.self)
+                    return SIMD3(Double(b.x-a.x),Double(b.y-a.y),Double(b.z-a.z))
+                }
+                if simd_length(direction)>1e-9{anchor.axis=simd_normalize(direction)}
+            }
+            return anchor
+        }
+        return OrbitPivot(point:world(pick.point))
     }
-    func zoom(_ amount:Double){
-        if let c=cameraNode.camera{c.orthographicScale=min(radius*100,max(radius/500,c.orthographicScale*exp(-amount)))}
-        refreshEdges();updateSheet()
-        needsDisplay=true;guides.needsDisplay=true
+    override func invokeGesture(_ direction:Int){
+        guard let s=studio,!s.busy else{return}
+        if s.sketching{s.sketchGesture(guides.sketchActions[direction])}
+        else{s.goView(guides.actions[direction])}
+    }
+    override func contextClick(_ e:NSEvent){
+        guard let s=studio,!s.busy else{return}
+        if s.sketching{s.sketchContextMenu().popUp(positioning:nil,at:local(e),in:self);return}
+        if !s.hasCommand{
+            let p=s.filtered(hit(local(e)),tolerance:9/projection.scale)
+            if let p {
+                if !s.selectedBodies.contains(p.id) || (s.second==nil && s.boxIDs.isEmpty){s.select(p)}
+            }else{s.clearSelection()}
+        }
+        s.popup("context")
     }
     override func layout(){
         super.layout()
@@ -475,8 +501,6 @@ final class OrbitView:SCNView {
         updateSheet()
         guides.needsDisplay=true
     }
-    override func scrollWheel(with e:NSEvent){anchoredZoom(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 0.011:0.08),local(e))}
-    override func magnify(with e:NSEvent){anchoredZoom(e.magnification,local(e))}
 }
 struct Stage:NSViewRepresentable{
     @ObservedObject var studio:Studio

@@ -54,7 +54,7 @@ final class Studio:ObservableObject {
     @Published var zoomBox=false
     @Published var instant3D=true
     @Published var parts=[Piece]()
-    @Published var draft:Feature? { didSet { refreshPreview() } }
+    @Published var draft:Feature? { didSet { if curves.selection != nil{clearSketchSelection()};refreshPreview() } }
     @Published var manager=0
     @Published var taskPane=""
     @Published var floatingBar=""
@@ -85,6 +85,7 @@ final class Studio:ObservableObject {
     @Published var tab=0
     @Published var focus:Pick?
     @Published var second:Pick?
+    @Published var morePicks=[Pick]()
     @Published var info=Dict()
     @Published var url:URL?
     @Published var name="零件1"
@@ -137,7 +138,7 @@ final class Studio:ObservableObject {
     var basename:String {url?.deletingPathExtension().lastPathComponent ?? name}
     init(){try? FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)}
     func notice(_ s:String){problem=s;status="请检查输入"}
-    func clearSelection(){rollSelected=false;selectedFeature=nil;selectedPlane=nil;boxIDs=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
+    func clearSelection(){rollSelected=false;selectedFeature=nil;selectedPlane=nil;boxIDs=[];morePicks=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
     func show(_ s:String){status=s;problem=""}
     func run(_ req:Dict, _ message:String,failure:((String)->Void)?=nil,_ completion:@escaping(Dict)->Void){
         guard !busy else{return}
@@ -344,9 +345,9 @@ final class Studio:ObservableObject {
         if let a=focus,(pair||pickingPair),hit != a{
             second=hit;pickingPair=false;measurePair();return
         }
-        boxIDs=[];selectedPlane=nil;selectedFeature=nil;focus=hit;second=nil;measure="";info=[:]
+        boxIDs=[];morePicks=[];selectedPlane=nil;selectedFeature=nil;focus=hit;second=nil;measure="";info=[:]
         let r=kernel.request(["action":"info","id":hit.id,"face":hit.face,"point":hit.point])
-        if let e=r["error"] as? String{notice(e)}else{info=r;status=hit.face>=0 ? "已选面 · Ctrl 加选":"已选实体"}
+        if let e=r["error"] as? String{notice(e)}else{info=r;status=hit.face>=0 ? "已选面 · ⌘ 加选":"已选实体"}
         if hit.edge>0{
             info["edge"]=hit.edge;status="已选边线 \(hit.edge)  ·  长度 "+fmt(info["length"] as? Double ?? 0)+" mm"
         }else if hit.vertex>0{
@@ -459,7 +460,7 @@ final class Studio:ObservableObject {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}
             manager=1;treeVisible=true;quick=false
-            if k=="smart" {sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
+            if k=="smart" {clearSketchSelection();sketchTool="";smartDimension.toggle();show("选择矩形边、圆或线段以输入尺寸。")}
             if k=="relations" || k=="addRelation" {
                 smartDimension=false;sketchTool=""
                 if sketchBlank,let last=draft?.contours?.indices.last{activateContour(last)}

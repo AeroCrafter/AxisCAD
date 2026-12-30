@@ -5,9 +5,9 @@ struct ViewCommands:View {
     @ObservedObject var s:Studio
     var body:some View{
         ForEach(Studio.directions.indices,id:\.self){i in
-            Button(Studio.viewNames[i]+"    Ctrl+"+String(i+1)){s.goView(Studio.directions[i])}
+            Button(Studio.viewNames[i]+"    ⌘"+String(i+1)){s.goView(Studio.directions[i])}
         }
-        Button("视图选择器    Ctrl+空格"){s.toggleViewSelector(palette:false)}
+        Button("视图选择器    ⌥空格"){s.toggleViewSelector(palette:false)}
         Button("方向    空格"){s.toggleViewSelector(palette:true)}
         Button("整屏显示全图    F"){s.goView(5)}
         Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
@@ -165,7 +165,7 @@ struct Tree:View {
                                 ForEach(s.parts){p in
                                     if matches(p.name){
                                         row((s.isFixed(p.id) ? "(固定) ":"")+p.name+(s.doc.bodyMaterials?[p.id].map{" <"+$0.name+">"} ?? ""),s.doc.hidden.contains(p.id) ? ".eye.slash":s.isFixed(p.id) ? ".pin.fill":".cube",level:2,selected:s.selectedBodies.contains(p.id),muted:s.doc.hidden.contains(p.id))
-                                            .onTapGesture{s.select(Pick(id:p.id),pair:!NSEvent.modifierFlags.intersection([.shift,.control]).isEmpty)}
+                                            .onTapGesture{s.selectPointer(Pick(id:p.id),adding:NSEvent.modifierFlags.cadModifier || NSEvent.modifierFlags.contains(.shift))}
                                             .contextMenu{
                                                 if s.doc.assembly==true{
                                                     Button(s.isFixed(p.id) ? "浮动":"固定"){s.toggleFixed(p.id)}
@@ -302,8 +302,8 @@ struct HeadsUp:View{
         HStack(spacing:0){
             item("fit","arrow.up.left.and.arrow.down.right","整屏显示全图  F"){s.goView(5)}
             item("area","plus.magnifyingglass","局部放大",s.zoomBox){s.toggleZoomBox()}
-            item("iso","rotate.3d","等轴测  Ctrl+7"){s.goView(0)}
-            item("normal","viewfinder","正视于  Ctrl+8"){s.goView(8)}
+            item("iso","rotate.3d","等轴测  ⌘7"){s.goView(0)}
+            item("normal","viewfinder","正视于  ⌘8"){s.goView(8)}
             item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}
             Menu{ViewCommands(s:s)}label:{drop("orient","cube")}.help("视图定向  空格")
             Menu{
@@ -566,10 +566,10 @@ struct LayoutBody:View{
     }
 }
 private struct ShortcutGuide:View{
-    let rows=[("旋转","中键"),("平移","Ctrl + 中键"),("缩放","Shift + 中键"),("框选","左键拖动"),("手势","右键拖动"),
+    let rows=[("旋转","中键"),("平移","⌘ 或 ⌃ + 中键"),("缩放","⇧ + 中键"),("滚转","⌥ + 中键"),("框选","左键拖动"),("手势","右键拖动"),
               ("快捷栏 / 视图","S / 空格"),("尺寸 / 测量","⇧D / M"),("矩形 / 圆","S → 矩形 / C"),
               ("直线 / 样条","L / B"),("拉伸 / 切除","E / X"),("适合窗口","F"),
-              ("等轴测 / 正视于","Ctrl 7 / 8"),("重建","Ctrl B / Q")]
+              ("等轴测 / 正视于","⌘7 / ⌘8"),("重建","⌘B / ⇧⌘B"),("切换文档","⇧⌘[ / ⇧⌘]"),("撤销 / 重做","⌘Z / ⇧⌘Z")]
     var body:some View{
         Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:10){
             ForEach(rows.indices,id:\.self){i in

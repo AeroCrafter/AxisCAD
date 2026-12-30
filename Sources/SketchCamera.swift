@@ -87,7 +87,7 @@ final class SketchCamera: ObservableObject {
     }
 }
 
-extension OrbitView {
+extension MouseViewport {
     var cameraAxes: simd_double3x3 {
         let n = SIMD3(sin(eye)*cos(lift),-cos(eye)*cos(lift),sin(lift))
         let horizontal = SIMD3(cos(eye),sin(eye),0)
@@ -121,6 +121,9 @@ extension OrbitView {
                                 right:axes.columns.0,up:axes.columns.1,size:bounds.size,scale:height/(2*span))
     }
 
+}
+
+extension OrbitView {
     func updateSheet() {
         if let studio,studio.sketching,let f = studio.draft {
             studio.sketchCamera.update(projection.sheet(SketchPlane(f)))
@@ -173,6 +176,7 @@ extension OrbitView {
             }
         }
         focusPoint = SCNVector3(center.x,center.y,center.z)
+        modelCenter = center; pivot=nil
         radius = max(1,span,simd_length(extent))
         cameraNode.camera?.zNear = 0.0001*radius
         cameraNode.camera?.zFar = 1000*radius

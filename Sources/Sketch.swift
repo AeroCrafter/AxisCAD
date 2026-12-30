@@ -339,14 +339,14 @@ struct SketchView:View {
                         Divider().frame(height:16)
                         Toggle("捕捉",isOn:$s.snap).toggleStyle(.checkbox)
                         Button{ s.goView(5) }label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}.help("整屏显示全图  F")
-                        Button{ s.goView(0) }label:{Image(systemName:"rotate.3d")}.help("等轴测  Ctrl+7")
-                        Button{ s.goView(8) }label:{Image(systemName:"viewfinder")}.help("正视于草图  Ctrl+8")
+                        Button{ s.goView(0) }label:{Image(systemName:"rotate.3d")}.help("等轴测  ⌘7")
+                        Button{ s.goView(8) }label:{Image(systemName:"viewfinder")}.help("正视于草图  ⌘8")
                         Menu{ViewCommands(s:s)}label:{Image(systemName:"cube")}.fixedSize().help("视图定向  空格")
                         Button(s.adjustment.active || s.trimming || s.floatingBar=="relations" ? "确定":"退出草图"){s.apply()}
                     }.controlSize(.small).padding(6).background(.white.opacity(0.91)).border(lineColor).padding(.top,5).font(.callout)
                 }
                 if !projection.editable {
-                    Button("草图接近侧视，点此正视  Ctrl+8"){s.goView(8)}.padding(.top,50)
+                    Button("草图接近侧视，点此正视  ⌘8"){s.goView(8)}.padding(.top,50)
                 }
                 AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(5).padding(.trailing,30)
                 dimensionEditor(g.size)

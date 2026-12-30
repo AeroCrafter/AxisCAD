@@ -10,6 +10,10 @@ struct CurveEditing {
     var dragStart:SketchNetwork?
     var dragPick:SketchPick?
     var automatic=true
+    var suppressRelations=false
+    var inferRelations:Bool{automatic && !suppressRelations}
+    var dragLine=false
+    var selection:SketchNetwork?
     var preview:SketchNetwork?
     mutating func clear(){
         let prior=automatic
@@ -111,9 +115,10 @@ extension Studio {
     }
 
     func beginLinks(){
+        let selected=curves.selection==nil ? []:curves.picks
         curves.clear()
         guard let f=draft,!sketchBlank else{return}
-        if let graph=try? f.unifiedNetwork(){curves.preview=graph}
+        if let graph=try? f.unifiedNetwork(){curves.preview=graph;curves.picks=selected}
     }
     func selectCurve(_ p:UV,in g:SketchNetwork,edgeOnly:Bool=false)->SketchPick?{
         let view=sketchCamera.projection
@@ -167,14 +172,14 @@ extension Studio {
     // parametric contours. Convert those contours only on actual contact.
     var drawingNetwork:SketchNetwork{
         let current=draft?.net ?? SketchNetwork()
-        guard curves.automatic,var all=draft,all.contours?.isEmpty==false else{return current}
+        guard curves.inferRelations,var all=draft,all.contours?.isEmpty==false else{return current}
         all.net=current
         return (try? all.unifiedNetwork()) ?? current
     }
     func drawPoint(_ p:UV,in g:SketchNetwork,from start:UV?=nil)->UV{
         let grid=snap ? 1.0:0.01
         var q=UV((p.x/grid).rounded(),(p.y/grid).rounded())*grid
-        guard curves.automatic else{return q}
+        guard curves.inferRelations else{return q}
         let vertices=Set(g.edges.flatMap{$0.circle ? [$0.center!]:$0.indices})
         if let near=vertices.sorted().map({g.nodes[$0]}).min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
         if p.mag*curveScale<7{return .zero}
@@ -193,9 +198,13 @@ extension Studio {
         guard var f=draft else{return}
         var g=f.net ?? SketchNetwork()
         let dragged=(last-first).mag*curveScale>3
+        if curves.placing.isEmpty && dragged && sketchTool=="line"{
+            curves.dragLine=true;curves.placing=[drawPoint(first,in:drawingNetwork)]
+        }
         if !end{curves.cursor=last;return}
         let targets=drawingNetwork
-        if curves.placing.isEmpty && dragged && sketchTool=="line"{curves.placing=[drawPoint(first,in:targets)]}
+        let separate=curves.dragLine
+        curves.dragLine=false
         let q=drawPoint(last,in:targets,from:curves.placing.last)
         if curves.placing.isEmpty{curves.placing=[q];show("指定下一点。");return}
         guard let a=curves.placing.first,(q-curves.placing.last!).mag>1e-6 else{show("请指定不同的点。");return}
@@ -205,19 +214,20 @@ extension Studio {
         }){
             g=targets;f.contours=nil
         }
+        let joined=g.edges.contains{e in !e.circle && (g.nodes[e.a]==q || g.nodes[e.b]==q)}
         do{
             if sketchTool=="arc"{
                 if curves.placing.count==1{curves.placing.append(q);show("指定圆弧终点。");return}
                 g.append(try .arc(a,curves.placing[1],q))
             }else{
                 g.append(PlanarCurve(a:a,b:q))
-                if curves.automatic && (abs(a.y-q.y)<1e-8 || abs(a.x-q.x)<1e-8){
+                if curves.inferRelations && (abs(a.y-q.y)<1e-8 || abs(a.x-q.x)<1e-8){
                     let kind:LinkKind=abs(a.y-q.y)<1e-8 ? .horizontal:.vertical
                     let link=try g.link(kind,[.edge(g.edges.count-1)])
                     g.links.append(link)
                 }
             }
-            if curves.automatic,let last=g.edges.last{
+            if curves.inferRelations,let last=g.edges.last{
                 let previous=Array(g.edges.indices.dropLast())
                 g.attach(last.a,to:previous)
                 g.attach(last.b,to:previous)
@@ -227,10 +237,8 @@ extension Studio {
             let siblings=f.contours
             f.adopt(g);f.contours=siblings
             draft=f;sketchFreedom=freedom;sketchBlank=false
-            let closed=g.edges.count>2 && g.edges.last?.b==g.edges.first?.a
-            if sketchTool=="arc" || closed {curves.placing=[];sketchTool=""}
-            else{curves.placing=[q]}
-            show(closed ? "轮廓已闭合。":sketchTool=="line" ? "继续绘制，按 Esc 结束直线链。":"圆弧已完成。")
+            if joined || separate{endChain()}
+            else{curves.placing=[q];show("单击继续，双击结束链，Esc 退出工具。")}
         }catch{notice(error.localizedDescription)}
     }
     func networkInput(_ a:UV,_ p:UV,end:Bool){
@@ -255,12 +263,17 @@ extension Studio {
         }catch{if end{notice("移动受已有几何关系限制。")}}
     }
     func modifySelectedCurve(delete:Bool){
-        guard var f=draft,var net=f.net,case .edge(let i)?=curves.picks.first,net.edges.indices.contains(i) else{
+        let indices=curves.picks.compactMap{if case .edge(let i)=$0{return i};return nil}
+        guard var f=draft,var net=curves.selection ?? f.net,!indices.isEmpty,indices.allSatisfy(net.edges.indices.contains) else{
             show("请先选择一条线或圆弧。");return
         }
         do {
-            if delete{try net.removeEdge(i)}else{net.edges[i].guide.toggle()}
-            rememberSketch();f.net=net;draft=f;curves.picks=[];sketchFreedom=nil
+            for i in indices.sorted(by:>){
+                if delete{try net.removeEdge(i)}else{net.edges[i].guide.toggle()}
+            }
+            rememberSketch()
+            if curves.selection != nil{f.adopt(net)}else{f.net=net}
+            clearSketchSelection();draft=f;sketchFreedom=nil
             sketchBlank=net.edges.isEmpty
             if sketchBlank,let last=f.contours?.indices.last{activateContour(last)}
             show(delete ? "已删除线段。":"已切换构造几何体。")

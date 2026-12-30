@@ -1,26 +1,28 @@
 import AppKit
 import SwiftUI
 
-/// The sketch canvas shares its drawing transform with this flipped event surface.
-/// Keeping left-button delivery in AppKit lets contextual menus and trackpad zoom
-/// coexist with both two-click drawing and click-drag drawing.
+/// The sketch surface is flipped. Forward navigation in window coordinates
+/// and convert sketch points only through the current sheet projection.
 final class SketchPointerView:NSView {
     var point:((CGPoint,CGPoint,Bool)->Void)?
     var hover:((CGPoint)->Void)?
     weak var studio:Studio?
-    private var rotating=false
-    private var boxing=false
     private var middleDown=false
+    private var controlClick=false
+    private var start:CGPoint?
+    private var anchor:CGPoint?
+    private enum Mode {case zoom,box,select,tool}
+    private var mode:Mode = .tool
+    private var moving=false
     private var camera: OrbitView? { studio?.orbit }
     private var sheet: SketchProjection? { studio?.sketchCamera.projection }
     private func pointOnSheet(_ e:NSEvent) -> CGPoint? { sheet?.plane(local(e)) }
-    var menuAction:((String)->Void)?
-    var anchor:CGPoint?
     private var tracking:NSTrackingArea?
+    var arrowCursor=false{didSet{if arrowCursor != oldValue{window?.invalidateCursorRects(for:self)}}}
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{true}
     override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
-    override func resetCursorRects(){addCursorRect(bounds,cursor:.crosshair)}
+    override func resetCursorRects(){addCursorRect(bounds,cursor:arrowCursor ? .arrow:.crosshair)}
     override func updateTrackingAreas(){
         super.updateTrackingAreas()
         if let tracking{removeTrackingArea(tracking)}
@@ -28,45 +30,75 @@ final class SketchPointerView:NSView {
         addTrackingArea(next);tracking=next
     }
     func local(_ e:NSEvent)->CGPoint{convert(e.locationInWindow,from:nil)}
+    private func modifiers(_ e:NSEvent){
+        let suppress=controlClick || e.modifierFlags.cadModifier
+        if studio?.curves.suppressRelations != suppress{studio?.curves.suppressRelations=suppress}
+    }
     override func mouseDown(with e:NSEvent){
         window?.makeFirstResponder(self)
-        guard !middleDown,let studio,!studio.busy else{return}
-        if studio.zoomBox,let camera {
-            boxing=true;camera.last=camera.local(e);return
+        guard !middleDown,let studio,!studio.busy,let camera else{return}
+        if e.clickCount==2 && studio.drawingCurve{
+            studio.endChain();return
         }
-        let free = !studio.trimming && !studio.pickingLinks && studio.sketchTool.isEmpty && !studio.smartDimension && !studio.adjustment.active && !studio.slotSizing
-        let uv=pointOnSheet(e)
-        rotating=e.modifierFlags.contains(.option) || (free && uv.map(studio.onSketchGeometry) != true)
-        if rotating {
-            camera?.last=camera?.local(e) ?? .zero
-            camera?.dragged=false
+        moving=false;start=local(e);anchor=pointOnSheet(e)
+        camera.last=camera.local(e)
+        if studio.zoomBox{mode = .zoom;return}
+        if studio.selectingInSketch{
+            mode=anchor.map(studio.onSketchGeometry)==true ? .select:.box
             return
         }
-        guard let start=uv else {
-            studio.show("草图接近侧视，按 Ctrl + 8 正视后继续绘制。");return
+        guard let anchor else{
+            start=nil;studio.show("草图接近侧视，按 ⌘8 正视后继续绘制。");return
         }
-        anchor=start
-        point?(start,start,false)
+        mode = .tool;modifiers(e)
+        point?(anchor,anchor,false)
     }
     override func mouseDragged(with e:NSEvent){
-        if boxing,let camera {camera.beginWindow(camera.local(e));return}
-        if rotating {camera?.drag(e,pan:false);return}
-        if let anchor,let p=pointOnSheet(e){point?(anchor,p,false)}
+        guard let start,let studio else{return}
+        let p=local(e)
+        let first = !moving && hypot(p.x-start.x,p.y-start.y)>3
+        if first{moving=true}
+        if mode == .zoom || mode == .box{
+            if moving,let camera{camera.beginWindow(camera.local(e))}
+            return
+        }
+        guard let anchor,let q=pointOnSheet(e) else{return}
+        if mode == .select{
+            guard moving else{return}
+            if first{studio.clearSketchSelection();point?(anchor,anchor,false)}
+        }
+        modifiers(e)
+        point?(anchor,q,false)
     }
     override func mouseUp(with e:NSEvent){
-        if boxing{boxing=false;if studio?.zoomBox==true{camera?.finishZoomBox()};return}
-        if rotating {rotating=false;return}
-        guard let start=anchor else{return}
-        anchor=nil
-        point?(start,pointOnSheet(e) ?? start,true)
+        guard let start,let studio,let camera else{return}
+        defer{self.start=nil;anchor=nil;studio.curves.suppressRelations=false}
+        if mode == .zoom{if studio.zoomBox{camera.finishZoomBox()};return}
+        let adding=controlClick || e.modifierFlags.cadModifier
+        if mode == .box || (mode == .select && !moving){
+            defer{camera.clearWindow()}
+            if !moving && camera.selectTriad(camera.local(e),flags:e.modifierFlags){return}
+            if moving && camera.guides.rect==nil{return} // cancelled
+            let p=local(e)
+            if moving{
+                let rect=CGRect(x:min(p.x,start.x),y:min(p.y,start.y),width:abs(p.x-start.x),height:abs(p.y-start.y))
+                studio.sketchWindow(rect,crossing:p.x<start.x,adding:adding)
+            }else if let anchor{
+                studio.sketchClick(anchor,adding:adding)
+            }
+            return
+        }
+        guard let anchor else{return}
+        modifiers(e)
+        point?(anchor,pointOnSheet(e) ?? anchor,true)
     }
     override func mouseMoved(with e:NSEvent){
-        if anchor==nil,!rotating,!boxing,!middleDown,let p=pointOnSheet(e){hover?(p)}
+        if start==nil,!middleDown,let p=pointOnSheet(e){if studio?.drawingCurve==true{modifiers(e)};hover?(p)}
     }
     override func magnify(with e:NSEvent){camera?.magnify(with:e)}
     override func scrollWheel(with e:NSEvent){camera?.scrollWheel(with:e)}
     override func otherMouseDown(with e:NSEvent){
-        guard e.buttonNumber==2,!rotating,!boxing,anchor==nil else{return}
+        guard e.buttonNumber==2,start==nil else{return}
         middleDown=true;camera?.otherMouseDown(with:e)
     }
     override func otherMouseDragged(with e:NSEvent){
@@ -76,30 +108,25 @@ final class SketchPointerView:NSView {
         if middleDown && e.buttonNumber==2{middleDown=false;camera?.otherMouseUp(with:e)}
     }
     override func rightMouseDown(with e:NSEvent){
-        let menu=NSMenu()
-        for (id,name) in [("select","选择"),("smart","智能尺寸"),("trim","剪裁实体"),("extend","延伸实体"),("addRelation","添加几何关系"),("normal","正视于草图"),("fit","整屏显示全图"),("sketch","退出草图"),("cancel","取消草图")]{
-            menu.add(name){[weak self] in self?.menuAction?(id)}
-        }
-        NSMenu.popUpContextMenu(menu,with:e,for:self)
+        guard start==nil,!middleDown else{return}
+        controlClick=e.modifierFlags.contains(.control) && e.buttonNumber==0
+        if controlClick{mouseDown(with:e)}else{camera?.rightMouseDown(with:e)}
+    }
+    override func rightMouseDragged(with e:NSEvent){
+        if controlClick{mouseDragged(with:e)}else{camera?.rightMouseDragged(with:e)}
+    }
+    override func rightMouseUp(with e:NSEvent){
+        if controlClick{mouseUp(with:e);controlClick=false}else{camera?.rightMouseUp(with:e)}
     }
 }
+
 struct SketchPointer:NSViewRepresentable{
     @ObservedObject var s:Studio
     let point:(CGPoint,CGPoint,Bool)->Void
     let hover:(CGPoint)->Void
     func makeNSView(context:Context)->SketchPointerView{SketchPointerView(frame:.zero)}
     func updateNSView(_ view:SketchPointerView,context:Context){
-        view.point=point
-        view.hover=hover
-        view.studio=s
-        view.menuAction={command in
-            switch command{
-            case "select":if s.trimming || s.pickingLinks || s.adjustment.active || s.smartDimension || !s.sketchTool.isEmpty{s.escapeCommand()}
-            case "cancel":s.cancel()
-            case "fit":s.goView(5)
-            case "normal":s.goView(8)
-            default:s.trigger(command)
-            }
-        }
+        view.point=point;view.hover=hover;view.studio=s
+        view.arrowCursor=s.selectingInSketch
     }
 }
