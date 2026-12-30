@@ -154,13 +154,23 @@ final class NativeMouseView:MouseViewport {
         for i in all where display.nodes.indices.contains(i) && !display.nodes[i].isHidden {
             let node=display.nodes[i]
             guard let original=node.geometry,let copy=original.copy() as? SCNGeometry else{continue}
-            let ink=rgb(model.mouseSelection.contains(i) ? options.selectedColor:options.highlightColor)
-            copy.materials=original.materials.map{ material in
+            let selected=model.mouseSelection.contains(i)
+            let ink=rgb(selected ? options.selectedColor:options.highlightColor)
+            let elements=original.elements
+            let hasEdges=elements.contains{$0.primitiveType == .line}
+            copy.materials=original.materials.enumerated().map{ index,material in
+                let line=elements.indices.contains(index) && elements[index].primitiveType == .line
+                // Saved assemblies select instances, not OCCT faces. Preserve
+                // the source mesh, transparency and any shared appearances.
+                if !selected && hasEdges && !line{return material}
                 let m=material.copy() as! SCNMaterial
-                m.emission.contents=ink
+                if line{m.colorBufferWriteMask = .all}
+                else{m.lightingModel = .lambert}
+                m.emission.contents=NSColor.black
+                m.diffuse.contents=ink;m.diffuse.intensity=1
                 return m
             }
-            painted[i]=(original,copy,model.mouseSelection.contains(i));node.geometry=copy
+            painted[i]=(original,copy,selected);node.geometry=copy
         }
         needsDisplay=true
     }

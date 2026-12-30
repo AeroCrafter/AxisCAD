@@ -892,8 +892,19 @@ static D tessellate(const Shape&s){
     Bnd_Box bb=boxOf(s);
     BRepMesh_IncrementalMesh mesh(s,.045,false,.24,false);
     vector<Vertex> tri,norm,edge;NSMutableArray*ends=[NSMutableArray array];
+    // Reuse the sampled topological edges for picking outlines, including
+    // inner loops. Triangle diagonals and periodic seams are not outlines.
+    auto es=allEdges(s);
+    NSMutableArray *faceEdges=[NSMutableArray array],*edgeEnds=[NSMutableArray arrayWithObject:@0];
     for(TopExp_Explorer ex(s,TopAbs_FACE);ex.More();ex.Next()){
         auto f=TopoDS::Face(ex.Current());TopLoc_Location l;auto t=BRep_Tool::Triangulation(f,l);
+        NSMutableArray *ids=[NSMutableArray array];
+        for(TopExp_Explorer it(f,TopAbs_EDGE);it.More();it.Next()){
+            const auto &e=TopoDS::Edge(it.Current());
+            if(!BRep_Tool::IsClosed(e,f) && !BRep_Tool::Degenerated(e))
+                [ids addObject:@(es.FindIndex(e))];
+        }
+        [faceEdges addObject:ids];
         if(!t.IsNull()){
             if(!t->HasNormals())t->ComputeNormals();
             const auto&xf=l.Transformation();bool rev=f.Orientation()==TopAbs_REVERSED;
@@ -908,12 +919,14 @@ static D tessellate(const Shape&s){
         }
         [ends addObject:@(tri.size()/3)];
     }
-    auto es=allEdges(s);
     for(int i=1;i<=es.Extent();i++){
         auto pts=samples(TopoDS::Edge(es(i)));
         for(size_t j=1;j<pts.size();j++){edge.emplace_back(pts[j-1]);edge.emplace_back(pts[j]);}
+        [edgeEnds addObject:@(edge.size())];
     }
-    return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,@"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
+    return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,
+             @"faceEdges":faceEdges,@"edgeEnds":edgeEnds,
+             @"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
 }
 #include "MeshInstances.hpp"
 #include "ConvertEntities.hpp"

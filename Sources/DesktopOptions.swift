@@ -215,8 +215,9 @@ private struct OptionControls:View{
     private var colors:some View{
         VStack(alignment:.leading,spacing:12){
             group("颜色方案设置")
-            color("带边线上色的边线",$draft.system.display.edgeColor)
-            color("所选项目",$draft.system.display.selectedColor)
+            color("带边线上色模式中的边线",$draft.system.display.edgeColor)
+            color("所选项目 1",$draft.system.display.selectedColor)
+            color("所选面，上色",$draft.system.display.selectedFaceColor)
             color("动态高亮显示",$draft.system.display.highlightColor)
             group("背景外观")
             Picker("布景",selection:$draft.system.display.scene){

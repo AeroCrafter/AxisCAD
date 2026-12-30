@@ -53,13 +53,14 @@ final class OrbitView:MouseViewport {
     var planeHover:ReferencePlane?{didSet{if oldValue != planeHover{syncPlanes()}}}
     private var extrusionID:String?
     var regionHover:Int?{didSet{if regionHover != oldValue{guides.needsDisplay=true}}}
-    private var secondaryFaces=[SCNNode]()
+    var selectedOutlines=[SCNNode]()
+    var hoverNode:SCNNode?
     var componentDrag:ComponentMouseDrag?
     private var controlClick=false
     private var leftDown=false
     var lastShow="",lastExp = -1.0
     var partNodes=[String:SCNNode](),renderMemo=[String:Piece]()
-    let arrow=SCNNode(),highlight=SCNNode(),hoverNode=SCNNode(),preview=SCNNode(),wires=SCNNode()
+    let arrow=SCNNode(),preview=SCNNode(),wires=SCNNode()
     var wireKey="",previewID = -1
     var depthDrag:DepthDrag?
     var blendDrag:FilletDrag?
@@ -95,10 +96,10 @@ final class OrbitView:MouseViewport {
         previewOutline.castsShadow=false
         previewOutline.renderingOrder=21
         preview.addChildNode(previewOutline)
-        for n in [stage,cameraNode,floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground,keyLight]{s.rootNode.addChildNode(n)}
-        for helper in [floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground]{helper.castsShadow=false}
+        for n in [stage,cameraNode,floorGrid,arrow,preview,wires,marker,ground,keyLight]{s.rootNode.addChildNode(n)}
+        for helper in [floorGrid,arrow,preview,wires,marker,ground]{helper.castsShadow=false}
         let key=SCNLight();key.type = .directional;key.intensity=410;key.castsShadow=false;keyLight.light=key
-        let point=SCNSphere(radius:1);point.firstMaterial?.lightingModel = .constant;point.firstMaterial?.diffuse.contents=rgb("FF8122")
+        let point=SCNSphere(radius:1);point.firstMaterial?.lightingModel = .constant
         marker.geometry=point;marker.isHidden=true
         pointOfView=cameraNode
         for (type,lightness,x,y,z) in [(SCNLight.LightType.ambient,275.0,0.0,0.0,0.0),(.directional,570.0,-1.1,0.35,-0.42),(.directional,325.0,1.1,-0.78,0.0),(.directional,265.0,0.1,1.7,2.9)]{
@@ -177,20 +178,24 @@ final class OrbitView:MouseViewport {
         floorGrid.geometry=surface(data,nil,rgb("DDE7EF"));floorGrid.position=SCNVector3(round(x0/step)*step,round(y0/step)*step,0)
         locate()
     }
-    func refreshEdges(){
+    func refreshEdges(only outline:SCNNode?=nil){
         let scale = bounds.height > 1 ? (cameraNode.camera?.orthographicScale ?? 1)/bounds.height : 0
         let bias=radius*0.0005
         let shift=cameraNode.convertVector(SCNVector3(0,0,bias),to:nil)
         let side=cameraNode.convertVector(SCNVector3(scale*0.54,scale*0.54,0),to:nil)
         let other=cameraNode.convertVector(SCNVector3(scale * -0.54,scale*0.54,0),to:nil)
+        func place(_ line:SCNNode){
+            line.position=shift
+            let wide=line.childNodes
+            if wide.count==2{wide[0].position=side;wide[1].position=other}
+        }
+        if let outline{place(outline);return}
         for node in facets{node.position=shift}
         if !reducedEdges {
-            for line in strokes where !line.isHidden{
-                line.position=shift
-                let wide=line.childNodes
-                if wide.count==2{wide[0].position=side;wide[1].position=other}
-            }
+            for line in strokes where !line.isHidden{place(line)}
         }
+        selectedOutlines.forEach(place)
+        if let hoverNode{place(hoverNode)}
         marker.scale=SCNVector3(scale*8,scale*8,scale*8)
     }
     func centerOrigin(){focusPoint=SCNVector3();locate()}
@@ -271,7 +276,7 @@ final class OrbitView:MouseViewport {
         let samples=s.doc.documentProperties.sampleMode
         if antialiasingMode != samples{antialiasingMode=samples}
         if isNew {
-            pivot=nil;hover=nil;hoverNode.geometry=nil;stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
+            pivot=nil;updateHover(nil);stateID=s.viewID;stage.childNodes.forEach{$0.removeFromParentNode()}
             strokes.removeAll();facets.removeAll();lineBytes=0
             renderMemo.removeAll();partNodes.removeAll();faceOffsets.removeAll();looks.removeAll()
             let displayed=s.sectionView ? s.sectionBodies:s.showing
@@ -283,7 +288,7 @@ final class OrbitView:MouseViewport {
                     node.geometry?.materials=[ModelShading.material(s.doc.shading(p.color))]
                 }
                 if let el=p.surf["lines"] as? Data,!el.isEmpty{
-                    let line=SCNNode(geometry:surface(el,nil,rgb("263D4B")));line.name="edges";line.renderingOrder=7
+                    let line=SCNNode(geometry:surface(el,nil,rgb(options.edgeColor)));line.name="edges";line.renderingOrder=7
                     line.geometry?.firstMaterial?.writesToDepthBuffer=false;line.castsShadow=false
                     if displayed.count<60 && el.count<2_000_000{
                         for _ in 0..<2{
@@ -315,7 +320,7 @@ final class OrbitView:MouseViewport {
         if (enteringChoice || (sheet != nil && activeSheet==nil)) && beforeSketch==nil{beforeSketch=SketchViewpoint(self)}
         activeSheet=sheet
         if changed,let sheet {
-            planeHover=nil;hover=nil;hoverNode.geometry=nil
+            planeHover=nil;updateHover(nil)
             guides.rect=nil
             fitID=s.fitRequest
             sketchPlaneUnit=radius*(renderMemo.isEmpty ? 1:1.15)
@@ -397,23 +402,13 @@ final class OrbitView:MouseViewport {
             camera.screenSpaceAmbientOcclusionBias=max(0.002,radius*0.003)
         }
         floorGrid.isHidden = !s.grid || s.sketching
-        let key="\(s.doc.documentProperties.shading)\(s.meshLines)\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
+        let key="\(s.doc.documentProperties.shading)\(s.meshLines)\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(String(describing:s.focus))\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
         if key + (draftFocus ?? "") != lastShow || changedDisplay || isNew || s.exploded != lastExp || painting {
             lastShow=key + (draftFocus ?? "");lastExp=s.exploded
-            arrow.geometry=nil;highlight.geometry=nil;marker.isHidden=true
-            secondaryFaces.forEach{$0.removeFromParentNode()};secondaryFaces=[]
-            if !painting && !s.sketching && s.draft?.edgeTreatment != true{
-                for hit in [s.second].compactMap({$0})+s.morePicks where hit.face>=0{
-                    let node=SCNNode()
-                    node.castsShadow=false
-                    tintFace(hit,node:node,color:options.selectedColor)
-                    node.opacity=0.87;secondaryFaces.append(node);stage.addChildNode(node)
-                }
-            }
-            if let selected=s.focus,selected.vertex>0{
-                marker.position=SCNVector3(selected.point);marker.isHidden=false
-            }
+            arrow.geometry=nil;marker.isHidden=true
+            selectedOutlines.forEach{$0.removeFromParentNode()};selectedOutlines.removeAll(keepingCapacity:true)
+            let selections=BodySelection.collect(s)
             // During an edit, the previous extrusion is downstream of the
             // sketch. Never let it cover the moving profile or its dimensions.
             var downstream=Set<String>()
@@ -426,28 +421,35 @@ final class OrbitView:MouseViewport {
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
                 n.isHidden=id==replacedPreviewID || downstream.contains(id)
-                let on = !s.sketching && s.focus?.id==id && s.draft?.usesCutter != true && !painting,other=s.second?.id==id && s.second?.face == -1 && !painting
+                let on = !s.sketching && s.focus?.id==id && s.draft?.usesCutter != true && !painting
                 let lo=p.lo,hi=p.hi
                 var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}
                 if s.exploded != 0{
                     if off.reduce(0,{$0+abs($1)})<0.001{off[2]+=radius*0.35}
                     n.position=SCNVector3(off.map{$0*s.exploded*1.4})
                 }else{n.position=SCNVector3()}
+                if on,let pick=s.focus,pick.vertex>0{
+                    marker.isHidden=false
+                    marker.geometry?.firstMaterial?.diffuse.contents=rgb(options.selectedColor)
+                    marker.position=n.convertPosition(SCNVector3(pick.point),to:nil)
+                }
                 let edgePreview=id==draftFocus && s.draft?.edgeTreatment==true
-                n.opacity=id==draftFocus ? (edgePreview ? 1:0.08):(s.ghost && !on && !other ? 0.24:1)
-                let finish=s.look(p)
+                let selected=selections[id]
+                n.opacity=id==draftFocus ? (edgePreview ? 1:0.08):(s.ghost && !on && selected==nil ? 0.24:1)
+                var finish=s.look(p)
+                selected?.apply(to:&finish,options:options)
                 if looks[id] != finish{shade(id,n,p,finish)}
-                let selected=(on && s.focus?.face == -1) || (!painting && s.boxIDs.contains(id))
                 for m in n.geometry?.materials ?? []{
-                    m.emission.contents=other ? rgb("A74B11"):selected ? rgb("09539D"):NSColor.black
                     m.colorBufferWriteMask=(!style.shadedFaces || edgePreview) ? []:.all
                     m.writesToDepthBuffer = !s.wireframe && id != draftFocus
                 }
-                if on && s.focus?.edge==0 && s.focus?.vertex==0 && s.draft?.edgeTreatment != true {tintFace(s.focus,node:highlight,color:options.selectedColor)}
+                if let outline=selected?.outline(n,piece:p,color:options.selectedColor,order:10){
+                    selectedOutlines.append(outline)
+                }
                 showFacets(n,enabled:s.meshLines)
                 if let e=n.childNode(withName:"edges",recursively:false) {
                     e.isHidden = edgePreview || (!style.edges && n.geometry != nil)
-                    e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? options.selectedColor:other ? "96450A":options.edgeColor)
+                    e.geometry?.firstMaterial?.diffuse.contents=rgb(selected?.whole==true ? options.selectedColor:options.edgeColor)
                     // Draw a light, depth-independent line pass behind the visible edges.
                     // Face depth alone hides the rear edges in hidden-lines-removed mode.
                     let rear=n.childNode(withName:"hiddenEdges",recursively:false)
@@ -464,9 +466,9 @@ final class OrbitView:MouseViewport {
                     }else{rear?.removeFromParentNode()}
                     e.opacity = 1
                 }
-                if on,(s.focus?.edge ?? 0)>0 || s.draft?.edgeTreatment==true,let data=s.info["edgeData"] as? Data,!data.isEmpty{
-                    arrow.geometry=surface(data,nil,rgb("FF8122"));arrow.position=n.position
-                    arrow.geometry?.firstMaterial?.readsFromDepthBuffer=false;arrow.renderingOrder=90
+                if on,s.draft?.edgeTreatment==true,let data=s.info["edgeData"] as? Data,!data.isEmpty{
+                    arrow.geometry=surface(data,nil,rgb(options.selectedColor));arrow.position=n.position
+                    arrow.geometry?.firstMaterial?.readsFromDepthBuffer=false;arrow.geometry?.firstMaterial?.writesToDepthBuffer=false;arrow.renderingOrder=90
                 }
             }
             facets=s.meshLines ? partNodes.values.compactMap{$0.childNode(withName:"AxisCAD.Facets",recursively:false)}:[]
@@ -476,32 +478,17 @@ final class OrbitView:MouseViewport {
         syncPlanes()
         needsDisplay=true
     }
-    func tintFace(_ pick:Pick?,node:SCNNode,color:String){
-        node.geometry=nil
-        guard let pick,let p=renderMemo[pick.id],let ends=p.surf["ends"] as? [Int],ends.indices.contains(pick.face),
-              let vertices=p.surf["verts"] as? Data,let normals=p.surf["normals"] as? Data else{return}
-        let start=pick.face==0 ? 0:ends[pick.face-1]*36
-        let end=ends[pick.face]*36
-        guard start<end,end<=vertices.count,end<=normals.count else{return}
-        node.geometry=surface(vertices.subdata(in:start..<end),normals.subdata(in:start..<end),rgb(color))
-        node.position=partNodes[pick.id]?.position ?? SCNVector3()
-        node.renderingOrder=10;node.opacity=node===highlight ? 0.87:0.48
-        node.geometry?.firstMaterial?.writesToDepthBuffer=false
-        needsDisplay=true
-    }
     override func mouseMoved(with e:NSEvent){
         guard studio?.busy==false else{return}
         regionHover=regionAt(local(e))
-        if regionHover != nil{hover=nil;hoverNode.geometry=nil;return}
+        if regionHover != nil{updateHover(nil);return}
         let plane=planeAt(local(e))
         if plane != planeHover{planeHover=plane;guides.needsDisplay=true}
-        if studio?.sourceEdgeMode==true || studio?.displayOptions.highlight==false{hover=nil;hoverNode.geometry=nil;return}
+        if studio?.sourceEdgeMode==true || studio?.displayOptions.highlight==false{updateHover(nil);return}
         let pick=plane==nil && studio?.sketching != true ? hit(local(e)):nil
-        if pick?.id != hover?.id || pick?.face != hover?.face {
-            hover=pick;tintFace(pick,node:hoverNode,color:studio?.displayOptions.highlightColor ?? "FF9B2D")
-        }
+        updateHover(pick)
     }
-    override func mouseExited(with e:NSEvent){regionHover=nil;hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true}
+    override func mouseExited(with e:NSEvent){regionHover=nil;updateHover(nil);planeHover=nil;guides.needsDisplay=true}
     override func mouseDown(with e:NSEvent){
         guard studio?.busy==false else{return}
         window?.makeFirstResponder(self)
@@ -593,7 +580,7 @@ final class OrbitView:MouseViewport {
     }
     override var sketchGestures:Bool{studio?.sketching==true}
     override func clearHover(){
-        hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true
+        updateHover(nil);planeHover=nil;guides.needsDisplay=true
     }
     override func surfacePivot(at point:CGPoint)->OrbitPivot?{
         guard let pick=hit(point),let node=partNodes[pick.id] else{return nil}

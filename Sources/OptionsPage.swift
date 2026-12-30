@@ -12,7 +12,7 @@ enum OptionsPage:String,CaseIterable {
     var terms:String{
         switch self {
         case .general:return "最近文档 显示的最近文档最大数量 启动 欢迎对话框 画面 每选择一个命令仅一次有效 确认角"
-        case .colors:return "背景 布景 普通灰色 纯白色 渐变蓝色 带边线上色 颜色方案 所选项目 选择 动态高亮 边线"
+        case .colors:return "背景 布景 普通灰色 纯白色 渐变蓝色 带边线上色 颜色方案 所选项目 所选面 上色 选择 动态高亮 边线"
         case .sketch:return "正视于 基准面 自动正视 快速草图 上色草图轮廓 Instant2D"
         case .relations:return "自动添加几何关系 自动几何关系 捕捉 网格线"
         case .display:return "显示样式 线架图 线框 消除隐藏线 隐藏线可见 上色 带边线上色 阴影 环境光遮蔽 AO Instant3D"
@@ -64,6 +64,7 @@ struct OptionsDraft {
         case .colors:
             system.display.scene=defaults.scene;system.display.edgeColor=defaults.edgeColor
             system.display.selectedColor=defaults.selectedColor;system.display.highlightColor=defaults.highlightColor
+            system.display.selectedFaceColor=defaults.selectedFaceColor
         case .sketch:
             system.autoNormal=settings.autoNormal;system.display.instant2D=defaults.instant2D;system.display.rapidSketch=defaults.rapidSketch
             system.display.shadedContours=defaults.shadedContours

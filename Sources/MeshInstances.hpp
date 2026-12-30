@@ -39,6 +39,7 @@ struct MeshInstances{
         else{auto box=boxOf(s);lo=box.CornerMin();hi=box.CornerMax();}
         return @{@"verts":transform(base.mesh[@"verts"],false),@"lines":transform(base.mesh[@"lines"],false),
                  @"normals":transform(base.mesh[@"normals"],true),@"ends":base.mesh[@"ends"],
+                 @"faceEdges":base.mesh[@"faceEdges"],@"edgeEnds":base.mesh[@"edgeEnds"],
                  @"lo":vec(lo),@"hi":vec(hi),@"solids":base.mesh[@"solids"]};
     }
 };

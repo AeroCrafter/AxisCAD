@@ -20,9 +20,11 @@ struct DisplayOptions:Codable,Equatable {
     var shadows=false
     var occlusion=false
     var triad=true
-    var edgeColor="101010"
-    var highlightColor="FF9B2D"
-    var selectedColor="348AFF"
+    // SP5 Default scheme, converted from Windows COLORREF to sRGB.
+    var edgeColor="000000"
+    var highlightColor="FF8000"
+    var selectedColor="53A9FF"
+    var selectedFaceColor="0080FF"
     var highlight=true
     var showFilters=false
     var instant=true
@@ -34,8 +36,25 @@ struct DisplayOptions:Codable,Equatable {
     var instant2D=true
     var singleCommand=false
 
+    static func decode(_ data:Data) throws ->Self {
+        let decoder=JSONDecoder()
+        if let saved=try? decoder.decode(Self.self,from:data){return saved}
+        // Older installations saved the entire palette with any preference.
+        // Preserve custom colors and use the old custom selection for both roles.
+        guard var legacy=try JSONSerialization.jsonObject(with:data) as? [String:Any],legacy["selectedFaceColor"]==nil else{
+            return try decoder.decode(Self.self,from:data)
+        }
+        let defaults=Self()
+        if legacy["edgeColor"] as? String == "101010"{legacy["edgeColor"]=defaults.edgeColor}
+        if legacy["highlightColor"] as? String == "FF9B2D"{legacy["highlightColor"]=defaults.highlightColor}
+        if legacy["selectedColor"] as? String == "348AFF"{
+            legacy["selectedColor"]=defaults.selectedColor
+            legacy["selectedFaceColor"]=defaults.selectedFaceColor
+        }else{legacy["selectedFaceColor"]=legacy["selectedColor"]}
+        return try decoder.decode(Self.self,from:JSONSerialization.data(withJSONObject:legacy))
+    }
     static func load()->Self {
-        var value=store.data(forKey:key).flatMap{try? JSONDecoder().decode(Self.self,from:$0)} ?? Self()
+        var value=store.data(forKey:key).flatMap{try? decode($0)} ?? Self()
         // Keep explicit choices made before display settings were shared.
         if let old=store.object(forKey:"AxisShadows") as? Bool{value.shadows=old}
         if let old=store.object(forKey:"AxisAmbientOcclusion") as? Bool{value.occlusion=old}
