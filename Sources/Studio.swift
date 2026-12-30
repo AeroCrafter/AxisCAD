@@ -446,7 +446,14 @@ final class Studio:ObservableObject {
             status=measure.replacingOccurrences(of:"\n",with:" · ")
         }
     }
-    func cancel(){if let savedSketch{dirty = doc != savedSketch.project;self.savedSketch=nil};if sketching || choosingPlane{orbit?.restoreAfterSketch=true};resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false;escapeCount+=1;status="就绪"}
+    func cancel(){
+        if let savedSketch{dirty = doc != savedSketch.project;self.savedSketch=nil}
+        if sketching || choosingPlane{orbit?.restoreAfterSketch=true}
+        // The selection tint would otherwise cover the restored material.
+        if draft?.kind=="paint"{clearSelection()}
+        resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false
+        escapeCount+=1;status="就绪"
+    }
     func edit(_ f:Feature){
         guard doc.rollbackBefore==nil || doc.activeFeatures.contains(where:{$0.id==f.id}) else{
             notice("请先将回退栏移到该特征之后。");return

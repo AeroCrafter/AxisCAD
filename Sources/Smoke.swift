@@ -989,6 +989,10 @@ func smoke(_ s:Studio,folder:String){
                 record(dir,"walnut")
                 s.cancel()
             case 85:
+                precondition(s.focus==nil && s.draft==nil)
+                let original=s.look(s.parts[0],preview:false)
+                precondition(original.faces.values.first?.title==Finish.library[2].title)
+                precondition(s.orbit?.looks["disc"]==original)
                 precondition(s.orbit?.looks["disc"]?.faces.count==1)
                 print("PASS Metal finishes, face ID after splitting, editor preview, cancellation and archive")
                 s.dirty=false;s.openSample(11)
