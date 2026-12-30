@@ -3,7 +3,7 @@
 import math
 import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import NativeDepth as nd
 from NativeDepth import (
@@ -34,6 +34,7 @@ class Hole:
     blind: bool = False
     outer: bool = False
     cap_change: int | None = None
+    surface: str | None = None
 
     def fits(self, box, radius):
         return (
@@ -174,12 +175,28 @@ def driver(data, start, end, d):
 
 
 def find(raw, history):
-    try:
-        return find_cuts(raw, history)
-    except (ValueError, struct.error):
-        from NativeRadial import radial
+    from NativeRadial import radial
 
+    try:
+        shape = find_cuts(raw, history)
+    except (ValueError, struct.error):
         return radial(raw, history)
+    if any(row["type"] == "moRevolution_c" and row["state"] == "active" for row in history):
+        # Recovering a later planar sketch must not displace editable
+        # shoulders that belong to an earlier revolution.
+        try:
+            other = radial(raw, history)
+        except (ValueError, struct.error):
+            return shape
+        used = {pos for cut in shape.cuts for h in cut.holes for pos in h.offsets}
+        turns = [
+            c
+            for c in other.cuts
+            if isinstance(c.holes[0].witness, tuple)
+            and not any(used.intersection(h.offsets) for h in c.holes)
+        ]
+        shape.cuts[:0] = turns
+    return shape
 
 
 def find_cuts(raw, history):
@@ -249,6 +266,38 @@ def verify_cached_faces(data, shape):
     check(similar(extents, shape.envelope[6:9] + shape.envelope[3:6]), "装配外形与原零件不一致。")
 
 
+def surface_id(data, table):
+    """The sketch-entity surface reference in the wall's display record."""
+    from SWAppearance import strings
+
+    start = table.end + 336
+    for at, _, value in strings(data, start, min(len(data), start + 512)):
+        if at != start:
+            break
+        if re.match(r"^moFromSktEnt(?:3Int)?SurfIdRep_c,\d+,\d+,", value):
+            return value
+    return None
+
+
+def saved_wall(data, boxes, hole, r):
+    exact = [(t, hole) for t, b in boxes if hole.fits(b, r)]
+    if exact or not hole.surface:
+        return exact
+    # A previous revision of the subassembly can have the same through
+    # feature trimmed to a different free end. Its axis, diameter, fixed
+    # end, side of that end, and full sketch-entity ID must still agree.
+    matches = []
+    k = hole.axis
+    for t, b in boxes:
+        lo, hi = b[k + 6], b[k + 3]
+        if not (hi > lo and (near(lo, hole.start) or near(hi, hole.end))):
+            continue
+        cached = replace(hole, start=lo, end=hi)
+        if cached.fits(b, r) and surface_id(data, t) == hole.surface:
+            matches.append((t, cached))
+    return matches
+
+
 def reshape(data, old, new):
     from NativeParameters import no_inversions
 
@@ -263,10 +312,14 @@ def reshape(data, old, new):
     # The facet strips may have additional samples interpolated on chords.
     # Match their exact coordinates on adjacent caps as well as the wall.
     rims = []
-    for hole, r, nr in changes:
-        matches = [t for t in tables if hole.fits(doubles(data, t.end + 12, 10), r)]
-        check(len(matches) == 1, "装配孔壁不唯一。")
-        wall = matches[0]
+    boxes = [(t, doubles(data, t.end + 12, 10)) for t in tables]
+    touched = set()
+    for index, (hole, r, nr) in enumerate(changes):
+        matches = saved_wall(data, boxes, hole, r)
+        check(len(matches) == 1 and matches[0][0].start not in touched, "装配孔壁不唯一。")
+        wall, hole = matches[0]
+        changes[index] = (hole, r, nr)
+        touched.add(wall.start)
         start, count = wall.descriptors[1]
         normals, n = wall.descriptors[2]
         check(n == count)
@@ -280,14 +333,19 @@ def reshape(data, old, new):
             check(-1.001 * r < projection < -0.94 * r, "孔壁法向与实体不一致。")
             samples.add(pt)
         rims.append(samples)
-    for t in tables:
+    for t, face in boxes:
         i = t.end
-        face = doubles(data, i + 12, 10)
         start, count = t.descriptors[1]
         for k, (hole, r, nr) in enumerate(changes):
             axis = hole.axis
             uv = [a for a in range(3) if a != axis]
             center = hole.center
+            if (
+                face[axis + 3] < hole.start - 2e-7
+                or face[axis + 6] > hole.end + 2e-7
+                or any(face[j + 3] < center[j] - r - 2e-7 or face[j + 6] > center[j] + r + 2e-7 for j in uv)
+            ):
+                continue
             cylinder = hole.fits(face, r)
             bottom = (
                 hole.blind
@@ -316,10 +374,9 @@ def reshape(data, old, new):
     return bytes(out)
 
 
-def edit(raw, old, new):
-    s = geometry(raw)
+def revise(s, xt, old, new):
+    """Update the selected dimensions, sketch handles and the linked analytic circles."""
     f = bytearray(s[FEATURES])
-    xt, tag, rest = nd.read_partition(s[BODY])
     changed = set()
     delta = 0.0
     for src, dst in zip(old.cuts, new.cuts):
@@ -348,16 +405,6 @@ def edit(raw, old, new):
                     put(f, at, center + math.copysign(nr, x - center))
                     break
     check(changed)
-    updated = nd.partition(xt, tag, rest)
-    b0, _ = solid(s[BODY], multiple=True)
-    b1, props = solid(updated, multiple=True)
-    check(
-        b0.get("topology") == b1.get("topology")
-        and b0["edges"] == b1["edges"]
-        and b0["faces"] == b1["faces"]
-        and abs(b1["volume_mm3"] - b0["volume_mm3"] - delta * 1e9) < 1e-4,
-        "孔径改变会影响相邻面，未能保持原始拓扑。",
-    )
     expected_area = sum(
         2
         * math.pi
@@ -369,6 +416,23 @@ def edit(raw, old, new):
         * 1e6
         for c, d in zip(old.cuts, new.cuts)
         for h in c.holes
+    )
+    return f, delta, expected_area
+
+
+def edit(raw, old, new):
+    s = geometry(raw)
+    xt, tag, rest = nd.read_partition(s[BODY])
+    f, delta, expected_area = revise(s, xt, old, new)
+    updated = nd.partition(xt, tag, rest)
+    b0, _ = solid(s[BODY], multiple=True)
+    b1, props = solid(updated, multiple=True)
+    check(
+        b0.get("topology") == b1.get("topology")
+        and b0["edges"] == b1["edges"]
+        and b0["faces"] == b1["faces"]
+        and abs(b1["volume_mm3"] - b0["volume_mm3"] - delta * 1e9) < 1e-4,
+        "孔径改变会影响相邻面，未能保持原始拓扑。",
     )
     check(abs(b1["area_mm2"] - b0["area_mm2"] - expected_area) < 1e-4, "通孔表面积与预期不一致。")
     cfg = mass_cache(s[CONFIG], b0, b1, props)

@@ -489,7 +489,7 @@ def annotate(source, info):
                 ):
                     continue
                 raw = part.read_bytes()
-                from NativeDimensions import discover
+                from NativeImportCache import describe
 
                 history = (
                     info.get("history")
@@ -500,11 +500,9 @@ def annotate(source, info):
                     if not any(r.get("curves") for r in history) and any(
                         r["type"] == "moMBimport_c" for r in history
                     ):
-                        from NativeImportCache import describe
-
                         entry = describe(raw, history)
                     else:
-                        entry = discover(raw, history)
+                        entry = describe(raw, history, source=part)
                     if entry.get("fields"):
                         editable[str(part)] = entry
                     continue

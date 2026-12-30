@@ -74,7 +74,7 @@ def analytic(data, *, multiple=False):
         t.data, t.body_offset, base_schema(), current=None, header={}
     )
     count = sum(n.name == "BODY" for n in nodes)
-    require(1 <= count <= (32 if multiple else 1), "实体数量超出可验证范围。")
+    require(1 <= count <= (64 if multiple else 1), "实体数量超出可验证范围。")
     return xt, nodes, tag, data[span:]
 
 

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import struct
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -16,14 +17,21 @@ def revision():
     state = hashlib.sha256()
     for path in sorted(root.glob("Native*.py")):
         state.update(path.read_bytes())
+    from NativeFeatureReader import reader
+
+    exe = reader()
+    if exe:
+        state.update(exe.read_bytes())
+    state.update((root / "SWProfile.py").read_bytes())
     return state.digest()
 
 
-def describe(raw, history, display=None):
+def describe(raw, history, display=None, *, source=None):
     import NativeImported
 
     # The same embedded component may have different display data in different owners.
     h = hashlib.sha256(revision())
+    h.update(b"source" if source is not None else b"recovered")
     h.update(raw)
     if display:
         h.update(display)
@@ -41,7 +49,18 @@ def describe(raw, history, display=None):
     if result is None:
         rows = list(history)
         try:
-            entry = NativeImported.annotate(raw, rows, display)
+            if source is None:
+                entry = NativeImported.annotate(raw, rows, display)
+            else:
+                from NativeDimensions import discover
+
+                try:
+                    entry = discover(raw, rows)
+                    check(entry.get("fields"))
+                except (ValueError, struct.error):
+                    from NativeOriginal import controls
+
+                    entry = controls(source, raw, rows)
             result = dict(measurement=entry, rows=rows[len(history) :])
         except ValueError:
             result = {}

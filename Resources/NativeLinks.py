@@ -134,7 +134,7 @@ def reflect_bores(data, old, new, axis):
     import NativeBores as bores
     from SWProfile import analytic
 
-    xt, nodes, tag, rest = analytic(data)
+    xt, nodes, tag, rest = analytic(data, multiple=True)
     cuts = []
     seen = set()
     for src, dst in zip(old.cuts, new.cuts, strict=True):
@@ -146,6 +146,9 @@ def reflect_bores(data, old, new, axis):
                 center[axis] *= -1
                 if h.axis == axis:
                     start, end = -h.end, -h.start
+            # A cylinder origin may be outside the trimmed portion.
+            # Its centre line and both actual rims identify the mirrored cut.
+            center[h.axis] = start
             offsets, ends = bores.wall_records(nodes, xt, h.axis, center, src.radius)
             check(
                 similar(ends, (start, end)) and not seen.intersection(offsets), "镜像件的孔位与源件不匹配。"
@@ -170,15 +173,17 @@ def rebuild_mirror(raw, old, new, result):
     for j in range(3):
         lo, hi = list(old.envelope[6:9]), list(old.envelope[3:6])
         hi[j], lo[j] = -lo[j], -hi[j]
-        if similar(nd.bounds(lo, hi), box):
+        # Display extrema can omit a hidden body. The file still stores
+        # its true extents in the six limits of the lightweight envelope.
+        if similar(tuple(hi) + tuple(lo), box[3:9]):
             axes.append(j)
     check(len(axes) == 1, "镜像基准面不唯一。")
     output, cuts = reflect_bores(streams[BODY], old, new, axes[0])
     base, _ = reflect_bores(stock, old, new, None)
-    b0, _ = solid(streams[BODY])
-    b1, props = solid(output)
-    source, _ = solid(geometry(result)[BODY])
-    saved, _ = solid(base)
+    b0, _ = solid(streams[BODY], multiple=True)
+    b1, props = solid(output, multiple=True)
+    source, _ = solid(geometry(result)[BODY], multiple=True)
+    saved, _ = solid(base, multiple=True)
     for body in (source, saved, b1):
         check(
             all(body[k] == b0[k] for k in ("edges", "faces"))

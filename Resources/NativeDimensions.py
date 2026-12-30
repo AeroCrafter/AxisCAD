@@ -229,7 +229,7 @@ def plate_mesh(data, old, new):
     return bytes(out)
 
 
-def solid(data, *, multiple=False, precise=False):
+def solid(data, *, multiple=False, precise=False, selected=None):
     # Native B-rep to Open CASCADE in memory. Never construct an exchange file.
     sys.path.insert(0, str(nd.TOOLS / "sld2step"))
     from OCP.BRepGProp import BRepGProp
@@ -237,6 +237,11 @@ def solid(data, *, multiple=False, precise=False):
     from sld2step import convert_bodies
 
     _, nodes, _, _ = analytic(data, multiple=multiple)
+    if selected is not None:
+        # Do not re-heal unrelated bodies in a multi-body partition. The edit
+        # validator ties every changed edge and surface to a selected solid.
+        check(selected and set(selected) <= {n.index for n in nodes if n.name == "BODY"})
+        nodes = [n for n in nodes if n.name != "BODY" or n.index in selected]
     shapes, report = convert_bodies(nodes)
     count = sum(n.name == "BODY" for n in nodes)
     check(len(shapes) == len(report.bodies) == count and not report.errors)
@@ -513,6 +518,10 @@ def edit_circle(raw, old, new, fields):
 def change(path, raw, fields):
     history = records([path]).get(str(path))
     check(history, "当前缺少可回读草图的本机特征读取器。")
+    if isinstance(fields, dict) and fields and all(k.startswith("N") for k in fields):
+        import NativeOriginal
+
+        return NativeOriginal.change(path, raw, fields, history)
     if isinstance(fields, dict) and fields and all(k.startswith("I") for k in fields):
         import NativeImported
 

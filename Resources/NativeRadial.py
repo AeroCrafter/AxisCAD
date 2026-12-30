@@ -18,14 +18,19 @@ def circle_offset(xt, node):
     return at
 
 
-def bands(xt, nodes, boxes, env):
+def bands(xt, nodes, boxes, env, *, by_face=False):
     lookup = {n.index: n for n in nodes}
-    for node in nodes:
-        if node.name != "CYLINDER":
+    # One infinite cylindrical surface can be shared by separated
+    # faces on both sides of a through cut. Keep the rims face-specific.
+    for item in nodes:
+        if item.name != ("FACE" if by_face else "CYLINDER"):
             continue
         try:
+            node = lookup[item.values["surface"]] if by_face else item
+            if node.name != "CYLINDER":
+                continue
             d = node.values
-            face = lookup[d["owner"]].values
+            face = item.values if by_face else lookup[d["owner"]].values
             center = d["pvec"]
             r = d["radius"]
             axis = next(i for i, x in enumerate(d["axis"]) if near(abs(x), 1))
@@ -68,12 +73,12 @@ def bands(xt, nodes, boxes, env):
                 caps += len(matches)
             h.cap_change = caps - 1
             h.blind = caps > 0
-            yield h, r
+            yield (h, r, item.index) if by_face else (h, r)
         except (ValueError, KeyError, StopIteration, struct.error, IndexError):
             continue
 
 
-def circle_group(f, sk, dim, start, limit, available, following):
+def circle_group(f, sk, dim, start, limit, available, following, *, through=False):
     """An equal-radius constraint drives the entire connected set, never a subset."""
     check(dim.get("reference", "").startswith("curve "))
     index = int(dim["reference"].split()[1])
@@ -110,8 +115,12 @@ def circle_group(f, sk, dim, start, limit, available, following):
             and near(size, radius)
             and all(near(h.center[j], center[j]) for j in range(3) if j != axis)
         ]
-        check(1 <= len(group) <= 2)
-        if len(group) == 2:
+        check(1 <= len(group) <= (32 if through else 2))
+        if through:
+            # A through-all cut may continue past another cut or through
+            # several solids. In this path each face has a verified creator.
+            check(all(not h.outer for h in group))
+        elif len(group) == 2:
             check(
                 near(group[0].start, -group[1].end)
                 and near(group[0].end, -group[1].start)
