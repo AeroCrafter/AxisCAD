@@ -64,15 +64,16 @@ extension Studio {
             } catch { notice(error.localizedDescription) }
         }
     }
-    func saveDrawing(top: Bool = false) {
+    func saveDrawing(top: Bool = false,asCopy:Bool=false) {
         guard let drawingFile,
-              let dst = saveURL(basename + (top ? "-Top" : "-Drawing"),top ? "dxf" : "pdf") else { return }
+              let dst = (top || asCopy ? nil:drawingDestination) ?? saveURL(basename + (top ? "-Top" : "-Drawing"),top ? "dxf" : "pdf") else { return }
         do {
             if top {
                 guard let v = (panelData["views"] as? Drawing)?.first else { throw StatusError("缺少俯视图") }
                 try dxf(v).write(to: dst,atomically: true,encoding: .utf8)
             } else {
                 try Data(contentsOf: drawingFile).write(to: dst,options: .atomic)
+                drawingDestination=dst
             }
             show("已保存 " + dst.lastPathComponent)
         } catch { notice(error.localizedDescription) }
@@ -101,10 +102,10 @@ struct DrawingWorkspace: View {
                 Spacer()
                 Button("更换模型…"){s.open(forDrawing:true)}
                 Button("俯视 DXF…"){s.saveDrawing(top:true)}
-                Button("保存 PDF…"){s.saveDrawing()}.buttonStyle(.borderedProminent)
+                Button("另存为 PDF…"){s.saveDrawing(asCopy:true)}.buttonStyle(.borderedProminent)
             }.padding(14)
             Divider()
-            PreviewPDF(url:file).id(file)
+            PreviewPDF(url:file).id(file).id(s.drawingReset)
             Divider()
             HStack {
                 Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? Color.secondary:Color.red)

@@ -158,7 +158,7 @@ extension SketchView {
     func strokeContour(_ f:Feature,_ path:Path,_ inactive:Bool,_ g:inout GraphicsContext){
         let preview=s.adjustment.active && (!inactive || (f.linkedOffset && s.adjustment.both))
         let ink=preview ? Color(nsColor:rgb("D47D00")) : inactive ? blueInk : s.sketchFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
-        if !inactive && !f.construction && !s.adjustment.active && !f.linkedOffset{
+        if s.shadeProfiles && !inactive && !f.construction && !s.adjustment.active && !f.linkedOffset{
             g.fill(path,with:.color(Color(nsColor:rgb("707CCE")).opacity(0.13)))
         }
         let style=StrokeStyle(lineWidth:preview ? 2:inactive ? 1.25:1.6,lineJoin:.round,dash:f.construction ? [10,4,2,4]:[])

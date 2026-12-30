@@ -59,6 +59,8 @@ final class Studio:ObservableObject {
     @Published var taskPane=""
     @Published var floatingBar=""
     var shortcutPopover:NSPopover?
+    @Published var commandStrip:CADShortcutBar?
+    @Published var drawingReset=0
     @Published var selectedFeature:String?
     @Published var selectedPlane:ReferencePlane?
     @Published var choosingPlane=false
@@ -66,9 +68,11 @@ final class Studio:ObservableObject {
     @Published var boxIDs=Set<String>()
     @Published var curves=CurveEditing()
     @Published var sketchTool=""
+    @Published var repeatSketchTool=""
     @Published var smartDimension=false
     @Published var sketchBlank=false
     @Published var snap=true
+    @Published var shadeProfiles=true
     @Published var sketchAnchor:CGPoint?
     @Published var slotSizing=false
     @Published var adjustment=SketchAdjustment()
@@ -90,7 +94,11 @@ final class Studio:ObservableObject {
     @Published var second:Pick?
     @Published var morePicks=[Pick]()
     @Published var info=Dict()
-    @Published var url:URL?
+    @Published var url:URL? {didSet{if oldValue != url{archiveHash=nil}}}
+    @Published var nativeTarget:NativeSaveTarget?
+    @Published var savedSketch:SketchSave?
+    var archiveHash:String?
+    var drawingDestination:URL?
     @Published var name="零件1"
     @Published var status="就绪"
     @Published var problem=""
@@ -176,6 +184,9 @@ final class Studio:ObservableObject {
                 if history.count>60{history.removeFirst()}
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
+                if mode==3{nativeTarget=nil;archiveHash=nil;drawingDestination=nil}
+                if mode==0 && savedSketch?.project==next{dirty=false}
+                savedSketch=nil
                 let pending=draft
                 let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
                 let geometry=rows.map(Piece.init)
@@ -197,7 +208,7 @@ final class Studio:ObservableObject {
                     if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
                 }
                 show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
-                if fit || parts.count==1 && next.features.count<=2 || parts.isEmpty{orient(0)}
+                if fit || (pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(0)}
                 viewID += 1;success?()
             }
         }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
@@ -231,37 +242,38 @@ final class Studio:ObservableObject {
         let item=Self.samples[i]
         rebuild(item.make(),mode:3,fit:true){self.url=nil;self.name=item.name}
     }
-    func canDiscard()->Bool{
-        if busy{return false}
-        if !dirty && draft==nil{return true}
-        let a=NSAlert();a.messageText="要保留可编辑的设计历史吗？";a.informativeText=draft==nil ? "已导出的几何文件不包含草图、配合和配置。可另存 .axis 副本以继续编辑。":"草稿还没有应用。取消并点「应用」后才能把草稿写入项目。"
-        if draft==nil{a.addButton(withTitle:"保留工程副本…")}
-        a.addButton(withTitle:"取消");a.addButton(withTitle:"放弃修改")
-        let r=a.runModal()
-        if draft != nil{return r == .alertSecondButtonReturn}
-        if r == .alertFirstButtonReturn {archive();return !dirty}
-        return r == .alertThirdButtonReturn
+    func canDiscard(close:Bool=false)->Bool{
+        if working{return false}
+        if !unsaved{return true}
+        let alert=NSAlert()
+        alert.messageText="是否保存对“"+basename+"”的更改？"
+        alert.informativeText="如果不保存，本次修改将丢失。"
+        alert.addButton(withTitle:"保存")
+        alert.addButton(withTitle:"不保存")
+        alert.addButton(withTitle:"取消").keyEquivalent="\u{1b}"
+        return resolveClose(alert.runModal(),close:close)
+    }
+    func resolveClose(_ response:NSApplication.ModalResponse,close:Bool)->Bool {
+        switch response{
+        case .alertFirstButtonReturn:
+            save(modelOnly:true)
+            if working || savePanel != nil {
+                if close {
+                    afterSaving { [weak self] saved in
+                        if let self,saved { self.book?.close(self) }
+                    }
+                }
+                return false
+            }
+            return !unsaved
+        case .alertSecondButtonReturn:return true
+        default:return false
+        }
     }
     func remember(_ file:URL){
         #if !AXIS_TEST
         RecentModels.remember(file);NSDocumentController.shared.noteNewRecentDocumentURL(file);cachePreview(file)
         #endif
-    }
-    func save(asCopy:Bool=false){
-        if let native{native.save();return}
-        if let savePanel{savePanel.makeKeyAndOrderFront(nil);return}
-        guard !atStart,chooser==nil,panel.isEmpty else{return}
-        guard !busy else{saveProblem("模型仍在处理，请完成后再保存。");return}
-        if drawingFile != nil{saveDrawing();return}
-        if hasCommand{
-            saveProblem(sketching ? "请先退出草图。保存为零件前，请用拉伸或旋转等操作生成实体。" : "请先确认或取消当前特征，再保存模型。")
-            return
-        }
-        guard !showing.isEmpty else{
-            let reason=parts.isEmpty ? "当前没有实体。请先拉伸草图或插入零件，也可以先保存工程。" : "所有实体都已隐藏。请先显示要保存的实体。"
-            saveProblem(reason,offerProject:true);return
-        }
-        saveSolidWorks(asCopy:asCopy)
     }
     func archive(asCopy:Bool=false,to destination:URL?=nil){
         guard !busy else{return}
@@ -272,8 +284,7 @@ final class Studio:ObservableObject {
             guard s.runModal() == .OK else{return};f=s.url
         }
         if let dst=f{do{
-            try doc.archiveData().write(to:dst,options:.atomic)
-            remember(dst);url=dst;dirty=false;show("已保存 \(dst.lastPathComponent)")
+            try saveProject(dst,project:doc)
         }catch{notice(error.localizedDescription)}}
     }
     func open(_ file:URL?=nil,append:Bool=false,forDrawing:Bool=false,inFolder:URL?=nil){
@@ -325,7 +336,7 @@ final class Studio:ObservableObject {
                 project=Project(features:[op],assets:[op.asset:try Data(contentsOf:file)],assembly:kind.map{$0 == .assembly})
             }
             rebuild(project,mode:3,fit:true,failure:{[weak self] _ in self?.openedFrom=nil}){
-                self.remember(file);self.url=ext=="axis" ? file:nil;self.name=title
+                self.remember(file);self.url=ext=="axis" ? file:nil;self.archiveHash=ext=="axis" ? try? NativeRequest.hash(file):nil;self.name=title
                 if forDrawing{self.projectViews(wholeModel:true)}
             }
         }catch{openedFrom=nil;notice(error.localizedDescription)}
@@ -377,7 +388,7 @@ final class Studio:ObservableObject {
             status=measure.replacingOccurrences(of:"\n",with:" · ")
         }
     }
-    func cancel(){resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false;escapeCount+=1;status="就绪"}
+    func cancel(){if let savedSketch{dirty = doc != savedSketch.project;self.savedSketch=nil};if sketching || choosingPlane{orbit?.restoreAfterSketch=true};resetCommand();problem="";showPalette=false;pickingPair=false;pickingMate=false;escapeCount+=1;status="就绪"}
     func edit(_ f:Feature){
         guard doc.rollbackBefore==nil || doc.activeFeatures.contains(where:{$0.id==f.id}) else{
             notice("请先将回退栏移到该特征之后。");return
@@ -432,9 +443,10 @@ final class Studio:ObservableObject {
         dirty=true;viewID+=1
     }
     func trigger(_ k:String){
-        if k=="group"{save();return}
+        if k=="group"{save(asCopy:true);return}
         guard modeling,!busy else{return}
         rollSelected=false
+        if sketching && !["snap","autoRelations","construction","dim"].contains(k){repeatSketchTool=""}
         if trimming {
             if k=="trim" || k=="extend"{changeTrimMode(k=="trim" ? .power:.extend)}
             else if k=="sketch"{finishTrim(cancel:false)}

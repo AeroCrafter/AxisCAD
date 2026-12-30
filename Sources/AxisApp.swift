@@ -49,6 +49,7 @@ struct Workspace:View{
         }){
             if s.panel=="customize"{CustomizeCommands(s:s)}else if s.panel=="equations"{EquationPanel(s:s)}else if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
         }
+        .overlay{if let strip=s.commandStrip{ShortcutLayer(strip:strip).id(ObjectIdentifier(strip))}}
         .background(OwnerWindow(studio:s))
         .onDrop(of:[UTType.fileURL.identifier],isTargeted:nil){providers in
             guard let item=providers.first else{return false}
@@ -166,8 +167,9 @@ struct AxisApp:App{
                 Button("插入零部件…"){studio.open(append:true)}.keyboardShortcut("i").disabled(!studio.modeling)
             }
             CommandGroup(replacing:.saveItem){
-                Button(studio.drawingFile != nil ? "保存 PDF…" : "保存为 ."+studio.saveExtension+"…"){studio.save()}.keyboardShortcut("s").disabled(studio.atStart)
+                Button("保存"){studio.save()}.keyboardShortcut("s").disabled(studio.atStart)
                 Button("另存为…"){studio.save(asCopy:true)}.keyboardShortcut("s",modifiers:[.command,.shift]).disabled(studio.atStart)
+                Button("全部保存…"){book.saveAll()}.disabled(!book.canSaveAll)
                 Button("存储可编辑工程副本…"){studio.archive(asCopy:true)}.disabled(!studio.modeling)
                 Button("SOLIDWORKS 写入设置…"){studio.panel="send"}.disabled(!studio.modeling)
             }

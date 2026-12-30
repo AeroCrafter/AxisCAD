@@ -27,6 +27,9 @@ final class OrbitView:MouseViewport {
     weak var studio:Studio?
     var stateID = -1, fitID = -1
     var activeSheet:SketchPlane?
+    var beforeSketch:SketchViewpoint?
+    var restoreAfterSketch=false
+    private var showingChoice=false
     var planeHover:ReferencePlane?
     private var secondaryFaces=[SCNNode]()
     var componentDrag:ComponentMouseDrag?
@@ -213,7 +216,7 @@ final class OrbitView:MouseViewport {
             currentStyle=s.sceneStyle
             if currentStyle==1{scene?.background.contents=NSColor.white}
             else{
-                let shades=currentStyle==0 ? ["F4F4F4","E5E5E5","D6D6D6"]:["FFFFFF","EFF5FB","BED1E4"]
+                let shades=currentStyle==0 ? ["FFFFFF","F4F5F7","CBD0D9"]:["FFFFFF","EFF5FB","BED1E4"]
                 let bg=NSImage(size:NSSize(width:10,height:720))
                 bg.lockFocus()
                 NSGradient(colors:shades.map{rgb($0)})?.draw(in:NSRect(x:0,y:0,width:10,height:720),angle:90)
@@ -247,18 +250,26 @@ final class OrbitView:MouseViewport {
         if s.exploded>0 || s.ghost{ground.isHidden=true}
         let sheet=s.sketching ? s.draft.map(SketchPlane.init):nil
         let changed=activeSheet != sheet
+        let enteringChoice=s.choosingPlane && !showingChoice
+        showingChoice=s.choosingPlane
+        if (enteringChoice || (sheet != nil && activeSheet==nil)) && beforeSketch==nil{beforeSketch=SketchViewpoint(self)}
         activeSheet=sheet
         if changed,let sheet {
             planeHover=nil;hover=nil;hoverNode.geometry=nil
             guides.rect=nil
             fitID=s.fitRequest
             enterSheet(sheet)
+        }else if enteringChoice && renderMemo.isEmpty && s.outlines.isEmpty{
+            fitID=s.fitRequest;preparePlanes()
+        }else if restoreAfterSketch && !s.sketching{
+            beforeSketch?.restore(self);restoreAfterSketch=false;beforeSketch=nil
         }else if fitID != s.fitRequest || stateID==0 && isNew || lastExp==0 && s.exploded>0 || lastExp>0 && s.exploded==0 {
             fitID=s.fitRequest;orient(s.orientation)
         }else if changed {
             // Bring the depth arrow into view after drawing a profile head-on.
             orient(s.draft?.extruded==true ? 0:5)
         }
+        if !s.sketching && !s.choosingPlane{beforeSketch=nil;restoreAfterSketch=false}
         let sketches=s.visibleSketches.filter{!s.sketching || $0.id != s.editing}
         let newKey="\(s.viewID)"+sketches.map(\.id).joined()+String(describing:s.selectedFeature)
         if wireKey != newKey{

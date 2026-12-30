@@ -89,7 +89,7 @@ extension Studio {
         notice(message)
         guard let window = ownerWindow ?? NSApp.mainWindow, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "未保存 ." + saveExtension
+        alert.messageText = "未能保存“" + basename + "”"
         alert.informativeText = message
         if offerProject { alert.addButton(withTitle: "另存为 AxisCAD 工程…") }
         alert.addButton(withTitle: offerProject ? "取消" : "好")

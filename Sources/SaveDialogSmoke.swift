@@ -48,7 +48,7 @@ func saveDialogSmoke(_ book:DocumentBook,folder:String) {
             case 6:
                 s.auditDestination=nil
                 precondition(!s.dirty && FileManager.default.fileExists(atPath:file.path),s.problem)
-                s.open(file)
+                book.newModel(false);book.close(s);book.open([file])
             case 7:
                 guard let native=s.native,let display=native.display else{fatalError(s.native?.problem ?? s.problem)}
                 precondition(native.source==file && display.file.visible==1 && display.file.faces>0)
@@ -59,9 +59,9 @@ func saveDialogSmoke(_ book:DocumentBook,folder:String) {
                 book.newModel(true)
             case 9:
                 s.save()
-                precondition(s.problem.contains("没有实体") && s.savePanel==nil)
-                guard let alert=s.ownerWindow?.attachedSheet else{fatalError("missing empty-model alert")}
-                s.ownerWindow?.endSheet(alert,returnCode:.alertSecondButtonReturn)
+                guard let p=s.savePanel else{fatalError("empty document needs a save location")}
+                precondition(p.nameFieldStringValue.hasSuffix(".axis"))
+                p.cancel(nil)
             case 10:
                 s.open(file,append:true)
             case 11:

@@ -89,21 +89,22 @@ extension Studio {
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing=6
-        let suggested=basename+(asCopy && (url != nil || openedFrom != nil) ? " 副本":"")
+        let suggested=basename+(asCopy && (url != nil || openedFrom != nil || nativeTarget != nil) ? " 副本":"")
         let dialog=ModelSaveDialog(assembly:assembly,name:suggested,options:options)
+        dialog.panel.directoryURL=(nativeTarget?.destination ?? url ?? openedFrom)?.deletingLastPathComponent()
         dialog.present(in:self){[self] dest in
             writeLocal2025(to:dest,faceted:facets.state == .on,includeHistory:history.state == .on,strict:strict.state == .on)
         }
     }
 
-    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,completion:((Result<URL,Error>)->Void)?=nil) {
-        let assembly=doc.assembly==true,keys=showing.map(\.id),ext=doc.nativeExtension
-        guard modeling,!busy,!hasCommand,waiting==nil,!keys.isEmpty else{
+    func writeLocal2025(to dest:URL,faceted:Bool=false,includeHistory:Bool=true,strict:Bool=false,previous:NativeSaveTarget?=nil,snapshot:Project?=nil,completion:((Result<URL,Error>)->Void)?=nil) {
+        let assembly=doc.assembly==true,keys=(previous==nil ? showing:parts).map(\.id),ext=doc.nativeExtension
+        guard modeling,!busy,(!hasCommand || snapshot != nil),waiting==nil,!keys.isEmpty else{
             let message="请先完成操作并显示需要保存的实体。"
             if let completion{completion(.failure(StatusError(message)))}else{notice(message)}
             return
         }
-        let model=includeHistory && keys.count==parts.count ? doc:nil
+        let model=includeHistory && keys.count==parts.count ? (snapshot ?? doc):nil
         let visible=Set(keys)
         let activeMates=doc.activeFeatures.filter{
             $0.kind=="mate" && !$0.skip && (keys.count==parts.count || visible.contains($0.target) || visible.contains($0.other))
@@ -119,11 +120,19 @@ extension Studio {
             candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])
         }
         let mateLinks=candidates
+        let exportKernel:AxisKernel
+        if var project=snapshot,sketching{
+            exportKernel=AxisKernel()
+            do{
+                let rebuilt=exportKernel.request(try project.buildRequest(in:temp))
+                if let message=rebuilt["error"] as? String{throw StatusError(message)}
+            }catch{saveProblem(error.localizedDescription);return}
+        }else{exportKernel=kernel}
         busy=true
         show("正在本机写入 ."+ext+" 并检查实体…")
         queue.async{[self] in
             do{
-                var request=kernel.request(["action":"export","format":"native","local2025":true,"faceted":faceted,"links":mateLinks,"keys":keys,"assembly":assembly])
+                var request=exportKernel.request(["action":"export","format":"native","local2025":true,"faceted":faceted,"links":mateLinks,"keys":keys,"assembly":assembly])
                 if let message=request["error"] as? String{throw StatusError(message)}
                 // No macro is generated. Never infer a mate from proximity alone.
                 request["nativeContacts"]=request.removeValue(forKey:"links")
@@ -135,20 +144,17 @@ extension Studio {
                     request["history"]=bytes.base64EncodedString()
                 }
                 let approximate=(request["parts"] as? [Dict])?.contains(where:{$0["faceted"] as? Bool == true})==true
-                let url=try MacSolidWorks.save(request,to:dest,assembly:assembly)
+                let saved=try NativeSaveTarget.publish(request,to:dest,assembly:assembly,faceted:faceted,strict:strict,previous:previous)
+                let url=saved.main
                 DispatchQueue.main.async {
                     self.busy=false
                     self.show("Mac 已保存 "+url.lastPathComponent+(approximate ? " · 包含近似曲面，请复核":" · 实验版，请复核"))
                     if let completion{completion(.success(url));return}
-                    self.remember(url)
-                    if model != nil && self.url==nil && self.openedFrom==nil && self.doc==model {
-                        self.name=url.deletingPathExtension().lastPathComponent
-                        self.dirty=false
-                    }
-                    #if AXIS_TEST
-                    if self.auditDestination != nil{return}
-                    #endif
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    if let model{
+                        self.nativeTarget=saved;self.url=nil;self.archiveHash=nil
+                        self.noteSaved(model,file:url)
+                    }else{self.remember(url)}
+                    if approximate{self.show("已保存 "+url.lastPathComponent+" · 包含近似曲面，请复核")}
                 }
             }catch{
                 let message="."+ext+" 未保存 · "+error.localizedDescription

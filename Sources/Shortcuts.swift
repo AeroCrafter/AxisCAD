@@ -35,7 +35,8 @@ extension Studio {
         orient(id)
     }
     func rebuildCurrent(){
-        if !hasCommand {rebuild(doc,mode:4)}
+        if sketching{finishSketch()}
+        else if !hasCommand {rebuild(doc,mode:4)}
         else if draft?.constrained==true{solveDraft()}
         else{notice("请先完成或取消当前操作。")}
     }
@@ -65,8 +66,9 @@ extension Studio {
             m.add("打开…    ⌘O"){[self] in open()}
         case "context":
             if let d=draft {
-                m.add("✓  确认 · "+d.name){[self] in apply()}
-                m.add("取消    Esc"){[self] in cancel()}
+                let exit=sketching && !editingSketchOperation
+                m.add(exit ? "退出草图":"✓  确认 · "+(editingEntity ? entityTitle:d.name)){[self] in confirmOperation()}
+                m.add(exit ? "取消草图":"取消    Esc"){[self] in cancelOperation()}
             }else if let hit=focus {
                 if info["basis"] != nil {m.add("草图绘制"){[self] in trigger("sketch")};m.add("拉伸凸台/基体"){[self] in trigger("pad")};m.add("拉伸切除"){[self] in trigger("cut")};m.add((info["type"] as? String ?? "面")+"  \(hit.face+1) · 正视于"){[self] in goView(8)}}
                 if let f=doc.features.first(where:{$0.id==hit.id && $0.kind != "import"}){
@@ -102,6 +104,7 @@ extension Studio {
         shortcutMenu(kind).popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)
     }
     func handleKey(_ e:NSEvent,window:NSWindow)->Bool {
+        if let strip=commandStrip{return strip.handle(e)}
         guard !busy,panel.isEmpty,window.attachedSheet==nil,!(window is NSPanel),
               !(window.firstResponder is NSTextView) else{return false}
         let flags=e.modifierFlags.cadKeys
@@ -123,6 +126,10 @@ extension Studio {
             if flags == .control && key=="n"{chooseDocument();return true}
             if flags.isEmpty && key=="r"{presentHome(1);return true}
             return false
+        }
+        if flags.isEmpty && (key=="s" || code==1) && !atStart{
+            if !e.isARepeat{pointerBar(views:false)}
+            return true
         }
         if modeling && flags.isEmpty && rollKey(code){return true}
         let view:MouseViewport?=native?.mouseView ?? orbit
@@ -150,7 +157,7 @@ extension Studio {
         if !modeling {
             if flags == .control && key=="o" {open();return true}
             if flags == .control && key=="n" {chooseDocument();return true}
-            if flags == .control && key=="s",drawingFile != nil {saveDrawing();return true}
+            if ctrl && !flags.contains(.option) && key=="s",drawingFile != nil {saveDrawing(asCopy:shift);return true}
             if flags.isEmpty && code==53,drawingFile != nil {drawingFile=nil;return true}
             return false
         }
@@ -199,7 +206,7 @@ extension Studio {
         case 53:escapeCommand()
         case 49:pointerBar(views:true)
         case 36,76:
-            if draft != nil{apply()}else if let last=repeatCommand{trigger(last)}else{return false}
+            if draft != nil{confirmOperation()}else if let last=repeatCommand{trigger(last)}else{return false}
         case 96:showFilters.toggle()
         case 97:selectionFilter = .none;show("已清除选择过滤器")
         case 101:treeVisible.toggle()
@@ -211,7 +218,6 @@ extension Studio {
             else if draft==nil && focus != nil{trigger("delete")}else{return false}
         default:
             switch key {
-            case "s":pointerBar(views:false)
             case "r":presentHome(1)
             case "f":goView(5)
             case "l":drawProfile(3)
@@ -236,17 +242,9 @@ import SwiftUI
 
 private struct ShortcutPanel:View {
     @ObservedObject var s:Studio
-    let views:Bool
     let close:()->Void
-
-    var commands:[String] {
-        if s.sketching {return ["smart","line","rect","circle","arc","trim","extend","addRelation","slot","polygon","sketchOffset","sketchFillet","sketch"]}
-        if s.tab==3 {return ["insert","mate","move","explode","collision","measure","isolate","bom"]}
-        return ["sketch","pad","cut","hole","fillet","linear","dim","measure"]
-    }
-    var body:some View {
+    var body:some View{
         Group{
-            if views {
                 VStack(spacing:3){
                     Text("视图定向").fontWeight(.medium).padding(.vertical,3)
                     Divider()
@@ -262,25 +260,25 @@ private struct ShortcutPanel:View {
                     }.frame(width:206)
                     Button("整屏显示全图   F"){close();s.goView(5)}.padding(.vertical,4)
                 }.frame(width:206)
-            }else{
-                LazyVGrid(columns:Array(repeating:GridItem(.fixed(35),spacing:1),count:4),spacing:1){
-                    ForEach(commands,id:\.self){id in
-                        Button{close();s.trigger(id)}label:{CommandIcon(id:id,size:24).frame(width:35,height:34)}
-                            .help(id=="sketch" && s.sketching ? "退出草图":tool(id).title).accessibilityLabel(tool(id).title)
-                    }
-                }.frame(width:144)
-            }
         }.font(.system(size:12)).padding(5).buttonStyle(ToolButtonStyle()).fixedSize().background(barColor).preferredColorScheme(.light).onDisappear{s.shortcutPopover=nil}
     }
 }
 extension Studio {
     func pointerBar(views:Bool) {
-        guard let window=NSApp.mainWindow,let view=window.contentView else{return}
+        guard let window=ownerWindow ?? NSApp.mainWindow,let view=window.contentView else{return}
+        if let commandStrip{commandStrip.close();return}
+        if !views{
+            shortcutPopover?.close()
+            let cursor=view.convert(window.mouseLocationOutsideOfEventStream,from:nil)
+            let anchor=view.bounds.contains(cursor) ? cursor:CGPoint(x:view.bounds.midX,y:view.bounds.midY)
+            commandStrip=CADShortcutBar(self,at:view.convert(anchor,to:nil))
+            return
+        }
         if shortcutPopover?.isShown==true {shortcutPopover?.close();return}
         let popup=NSPopover()
         popup.behavior = .transient
         popup.animates=false
-        let panel=ShortcutPanel(s:self,views:views){[weak popup] in popup?.close()}
+        let panel=ShortcutPanel(s:self){[weak popup] in popup?.close()}
         popup.contentViewController=NSHostingController(rootView:panel)
         let cursor=view.convert(window.mouseLocationOutsideOfEventStream,from:nil)
         let pos=view.bounds.contains(cursor) ? cursor:CGPoint(x:view.bounds.midX,y:view.bounds.midY)

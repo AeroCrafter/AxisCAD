@@ -168,7 +168,7 @@ struct StandardBar:View{
             button("home","house","欢迎使用 AxisCAD"){s.presentHome()}
             button("new","doc","新建  ⌘N"){s.chooseDocument()}
             button("open","folder","打开  ⌘O"){s.open()}
-            button("save","externaldrive","保存为 ."+s.saveExtension+"  ⌘S"){s.save()}
+            button("save","externaldrive","保存  ⌘S"){s.save()}
             if wide{
                 Menu{
                     Button("另存为…"){s.save(asCopy:true)}
@@ -246,7 +246,7 @@ struct CommandBar:View {
         let t=tool(id)
         let assemblyTitles=["insert":"插入\n零部件","linear":"线性零部件\n阵列","move":"移动\n零部件","duplicate":"复制零部件","fix":s.focus.map{s.isFixed($0.id) ? "浮动":"固定"} ?? "固定 / 浮动","isolate":"隔离","boolean":"组合","explode":"爆炸视图","collision":"干涉检查","bom":"材料\n明细表"]
         let title=id=="group" ? "保存为\n."+s.saveExtension:s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
-        let active = (id=="mate" && s.pickingMate) || (s.draft?.kind==id && id != "sketch") || s.sketchTool==id || (id=="smart" && s.smartDimension)
+        let active = (id=="mate" && s.pickingMate) || (s.draft?.kind==id && id != "sketch") || s.sketchCommand==id || (id=="smart" && s.smartDimension)
             || (s.trimming && id==(s.curves.trim.mode == .extend ? "extend":"trim"))
             || (id=="autoRelations" && s.curves.automatic) || (id=="relations" && s.floatingBar=="relations")
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
@@ -316,6 +316,9 @@ struct CommandBar:View {
         let scale=CGFloat(layout.size)
         VStack(alignment:.leading,spacing:0){
             GeometryReader{bounds in
+                if s.tab==6 && !compact && layout.custom[6]==nil && bounds.size.width>=860+scale*60{
+                    SketchRibbon(s:s,size:scale,available:bounds.size.width)
+                }else{
                 let fit=CommandLayout.fit(groups,ends:ends,available:bounds.size.width)
                 HStack(spacing:0){
                     buttons(groups,scale)
@@ -327,6 +330,7 @@ struct CommandBar:View {
                         overflow(fit.hidden).frame(width:26).background(barColor)
                     }
                 }.frame(width:bounds.size.width,alignment:.leading)
+                }
             }
             .frame(height:compact ? 34+5*scale:75+9*scale)
             .background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)

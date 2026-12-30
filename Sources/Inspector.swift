@@ -57,20 +57,20 @@ struct Inspector:View{
     }
     var body:some View{
         VStack(alignment:.leading,spacing:0){
-            HStack{CommandIcon(id:s.sketching ? "sketch":f.kind,size:19);Text(s.sketching ? "编辑草图":tool(f.kind+(f.p["subtract"]==1 ? "Cut":"")).title).font(.headline);Spacer()}.padding(9).background(barColor)
+            HStack{CommandIcon(id:s.sketching ? "sketch":f.kind,size:19);Text(s.sketching ? s.entityTitle:tool(f.kind+(f.p["subtract"]==1 ? "Cut":"")).title).font(.headline);Spacer()}.padding(9).background(barColor)
             HStack{AcceptCancel(s:s);Spacer();Text(s.sketching ? f.planeTitle:"mm").font(.caption).foregroundStyle(.secondary)}.padding(.horizontal,9).frame(height:32)
             Divider()
             ScrollView{
                 VStack(alignment:.leading,spacing:8){
-                    TextField("特征名",text:$f.name).textFieldStyle(.roundedBorder)
+                    if !s.sketching{TextField("特征名",text:$f.name).textFieldStyle(.roundedBorder)}
                     if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
                     if f.kind=="paint"{FinishEditor(f:$f)}
                     if f.isProfile && s.sketching {
-                        Caption("草图实体")
+                        Caption(s.sketchCommand.isEmpty ? "草图实体":"类型")
                         HStack(spacing:1){
-                            ForEach(["line","rect","centerRect","circle","ellipse","arc","spline"],id:\.self){id in
+                            ForEach(s.sketchToolGroup,id:\.self){id in
                                 Button{s.chooseTool(id)}label:{CommandIcon(id:id,size:20).frame(width:28,height:28)}
-                                    .buttonStyle(ToolButtonStyle(active:s.sketchTool==id)).help(tool(id).title)
+                                    .buttonStyle(ToolButtonStyle(active:s.sketchCommand==id)).help(tool(id).title)
                             }
                         }
                         if !s.sketchBlank{
@@ -156,14 +156,20 @@ struct Inspector:View{
                         Caption(f.kind=="fillet" ? "圆角参数":"驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if !s.sketching && (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
                         else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
                         ForEach(["x","y","z"],id:\.self){param($0)}
                     }
-                    if f.net==nil && f.kind != "split" && f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
+                    if s.sketching && !s.sketchBlank && f.net==nil && !f.linkedOffset{
+                        Divider();Caption("参数")
+                        let axis=Int(f.p["axis"] ?? 0)
+                        if f.basis.isEmpty{param(axis==2 ? "y":"x");param(axis==0 ? "y":"z")}
+                        else{param("du");param("dv")}
+                    }
+                    if !s.sketching && f.net==nil && f.kind != "split" && f.planeID != nil && f.sketchID==nil && !s.sketchBlank{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
                     if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){

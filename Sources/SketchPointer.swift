@@ -43,6 +43,15 @@ final class SketchPointerView:NSView {
         moving=false;start=local(e);anchor=pointOnSheet(e)
         camera.last=camera.local(e)
         if studio.zoomBox{mode = .zoom;return}
+        if e.clickCount==2,studio.selectingInSketch,!studio.editingSketchOperation,
+           !e.modifierFlags.cadModifier,let p=anchor,!studio.onSketchGeometry(p){
+            start=nil;anchor=nil
+            studio.finishSketch()
+            return
+        }
+        if !studio.repeatSketchTool.isEmpty,let anchor,!studio.onSketchGeometry(anchor),!e.modifierFlags.cadModifier{
+            studio.chooseTool(studio.repeatSketchTool)
+        }
         if studio.selectingInSketch{
             mode=anchor.map(studio.onSketchGeometry)==true ? .select:.box
             return
@@ -65,7 +74,7 @@ final class SketchPointerView:NSView {
         guard let anchor,let q=pointOnSheet(e) else{return}
         if mode == .select{
             guard moving else{return}
-            if first{studio.clearSketchSelection();point?(anchor,anchor,false)}
+            if first{studio.repeatSketchTool="";studio.clearSketchSelection();point?(anchor,anchor,false)}
         }
         modifiers(e)
         point?(anchor,q,false)

@@ -214,6 +214,7 @@ extension MouseViewport {
 
 extension MouseViewport {
     private static let axes:[SIMD3<Double>]=[[1,0,0],[0,1,0],[0,0,1]]
+    var displayAxes:[SIMD3<Double>]{self is OrbitView ? [[1,0,0],[0,0,1],[0,-1,0]]:Self.axes}
     func alignNormal(_ axis:SIMD3<Double>?){
         let axes=Self.axes + Self.axes.map{-$0}
         let direction=projection.normal,up=projection.up
@@ -234,13 +235,13 @@ extension MouseViewport {
         let q=UV(p)-UV(62,62)
         guard q.mag<56 else{return false}
         let axes=cameraAxes
-        let distances=Self.axes.map{ axis -> Double in
+        let distances=displayAxes.map{ axis -> Double in
             let v=axes.transpose*axis
             let d=UV(v.x,v.y)
             return min((q-d*36).mag,(q-d*47).mag)
         }
         guard let i=distances.indices.min(by:{distances[$0]<distances[$1]}),distances[i]<8 else{return false}
-        let axis=Self.axes[i]
+        let axis=displayAxes[i]
         if !flags.intersection([.option,.shift]).isEmpty{
             let angle=(flags.cadModifier ? 1.0 : -1.0)*Double.pi/(flags.contains(.shift) ? 2:12)
             let next=simd_double3x3(simd_quatd(angle:angle,axis:axis))*axes

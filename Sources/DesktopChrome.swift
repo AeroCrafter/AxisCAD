@@ -104,7 +104,8 @@ struct DesktopMenu:View{
                         Button("浏览最近文档…    R"){s.presentHome(1)}
                     }
                     Divider()
-                    Button("保存为 ."+s.saveExtension+"…     ⌘S"){s.save()};Button("另存为…     ⇧⌘S"){s.save(asCopy:true)}
+                    Button("保存     ⌘S"){s.save()};Button("另存为…     ⇧⌘S"){s.save(asCopy:true)}
+                    Button("全部保存…"){s.book?.saveAll()}.disabled(s.book?.canSaveAll != true)
                     Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
                     Menu("导出"){ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
                     Button("从零件或装配体制作工程图…"){s.startDrawing()}

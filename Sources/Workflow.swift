@@ -120,8 +120,9 @@ extension Studio {
         else {
             choosingPlane=true
             treeVisible=true
-            manager=0
-            show("请选择基准面或模型上的平面。")
+            manager=1
+            tab=6
+            show("选择一个基准面或平面以绘制草图。")
         }
     }
     func beginSketch() {
@@ -140,10 +141,10 @@ extension Studio {
         sketchTool=""
         quick=false
         tab=6
-        manager=1
+        manager=0
         treeVisible=true
         selectedFeature=nil
-        show("选择草图工具并绘制轮廓。")
+        show("编辑草图 · 按 S 选择工具")
         if let pendingTool {chooseTool(pendingTool)}
         pendingTool=nil
     }
@@ -155,11 +156,13 @@ extension Studio {
     }
     func chooseTool(_ id:String) {
         guard let mode=sketchTools[id] else{return}
+        repeatSketchTool=""
         guard !trimming else{show("请先确定或取消剪裁。");return}
         floatingBar="";curves.clear()
         if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
         if draft==nil {startProfile("sketch",toolID:id);return}
         guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
+        manager=1;treeVisible=true;quick=false
         guard sketchAnchor==nil && !slotSizing else{notice("请完成当前轮廓，或按 Esc 取消。");return}
         if !sketchBlank && f.net != nil && (id=="line" || id=="arc"){
             sketchTool=id;smartDimension=false;show("点选起点。");return
@@ -215,7 +218,7 @@ extension Studio {
         }else{curves.clear()}
         sketchAnchor=nil
         sketchFreedom=nil
-        sketchTool=""
+        sketchTool="";repeatSketchTool=""
     }
     func editSketch(_ f:Feature) {
         guard !busy,!hasCommand,f.isProfile else{return}
@@ -267,7 +270,11 @@ extension Studio {
         show(tool(kind).title+" · 输入尺寸并确认")
     }
     func finishSketch(_ kind:String?=nil) {
-        guard sketching,checkSketch(),let current=draft else{return}
+        guard sketching else{return}
+        if kind==nil && sketchBlank && draft?.contours?.isEmpty != false && sketchAnchor==nil && editing==nil{
+            cancel();return
+        }
+        guard checkSketch(),let current=draft else{return}
         if current.kind=="sketch",let action=kind ?? pendingFeature {
             if editing != nil {
                 commitDraft { self.makeProfileFeature(action,from:current) }
@@ -295,6 +302,7 @@ extension Studio {
         pickingLimit=false;pickingTurn=nil
         stagedSketch=nil
         sketching=false
+        repeatSketchTool=""
         sketchBlank=false
         sketchTool=""
         smartDimension=false
@@ -323,10 +331,11 @@ extension Studio {
         if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
-        if sketching && (smartDimension || !sketchTool.isEmpty) {
-            if sketchAnchor != nil || slotSizing {undoSketch(false)}
-            if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
-            curves.clear();smartDimension=false;sketchTool="";sketchAnchor=nil;show("选择草图实体");return
+        if editingEntity {endEntity();return}
+        if sketching {
+            clearSketchSelection()
+            show("编辑草图 · 双击空白处退出草图")
+            return
         }
         if hasCommand {cancel()}else{clearSelection();cancel()}
     }

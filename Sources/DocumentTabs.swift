@@ -9,6 +9,7 @@ final class DocumentBook:ObservableObject {
     @Published private(set) var current:Studio
     private var observation:AnyCancellable?
     private var counters=[String:Int]()
+    @Published var savingAll=false
 
     init(){
         let initial=Studio()
@@ -24,7 +25,7 @@ final class DocumentBook:ObservableObject {
         guard tab !== current,canSwitch,tabs.contains(where:{$0===tab}) else{return}
         let old=current
         old.ownerWindow?.makeFirstResponder(nil)
-        old.shortcutPopover?.close()
+        old.shortcutPopover?.close();old.commandStrip?.close()
         old.welcomePage=nil
         old.agent.enable(false,in:old)
         if let view=old.orbit{old.cachedView=view}
@@ -71,7 +72,7 @@ final class DocumentBook:ObservableObject {
         guard canSwitch else{return}
         for file in files{
             let url=file.standardizedFileURL.resolvingSymlinksInPath()
-            if let old=tabs.first(where:{($0.url ?? $0.openedFrom)?.standardizedFileURL.resolvingSymlinksInPath()==url && ($0.drawingFile != nil)==drawing}){
+            if let old=tabs.first(where:{($0.url ?? $0.nativeTarget?.main ?? $0.openedFrom)?.standardizedFileURL.resolvingSymlinksInPath()==url && ($0.drawingFile != nil)==drawing}){
                 activate(old)
                 continue
             }
@@ -120,7 +121,7 @@ final class DocumentBook:ObservableObject {
         guard canSwitch,!tab.working,let index=tabs.firstIndex(where:{$0===tab}) else{return}
         if tab.unsaved || tab.waiting != nil {
             activate(tab)
-            guard tab.confirmClose() else{return}
+            guard tab.confirmClose(close:true) else{return}
         }
         if tabs.count==1 {
             let blank=Studio()
@@ -151,21 +152,20 @@ final class DocumentBook:ObservableObject {
 extension Studio {
     var saveExtension:String{native?.source.pathExtension.uppercased() ?? doc.nativeExtension}
     var working:Bool{busy || native?.busy==true}
-    var unsaved:Bool{dirty || draft != nil || native?.changes.isEmpty==false || native?.hasNativeEdits==true || native?.treeInputs.isEmpty==false}
+    var unsaved:Bool{dirty || draftChanged || native?.changes.isEmpty==false || native?.hasNativeEdits==true || native?.treeInputs.isEmpty==false}
     var tabTitle:String {
-        let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
+        let name=native?.source.lastPathComponent ?? url?.lastPathComponent ?? nativeTarget?.main.lastPathComponent ?? openedFrom?.lastPathComponent ?? basename
         if let source=native?.source, let book, book.tabs.contains(where: { $0 !== self && $0.native?.source.lastPathComponent == name }) {
             return name + " · " + source.deletingLastPathComponent().lastPathComponent + (unsaved ? " *" : "")
         }
         return name+(drawingFile==nil ? "":" · 工程图")+(unsaved ? " *":"")
     }
-    func confirmClose()->Bool{
-        if let native{return native.canClose()}
+    func confirmClose(close:Bool=false)->Bool{
         if waiting != nil && !NSAlert.ask("仍在等待 SOLIDWORKS 写入","关闭后请到共享目录取回结果。","关闭"){return false}
-        return canDiscard()
+        return canDiscard(close:close)
     }
     func dispose(){
-        agent.reset();cachedView=nil;previewJob?.cancel();shortcutPopover?.close()
+        agent.reset();cachedView=nil;previewJob?.cancel();shortcutPopover?.close();commandStrip?.close()
         try? FileManager.default.removeItem(at:temp)
     }
 }

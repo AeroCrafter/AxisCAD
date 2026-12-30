@@ -288,6 +288,9 @@ func smoke(_ s:Studio,folder:String){
     if ProcessInfo.processInfo.environment["AXIS_TOOLS_TEST"]==folder {
         sketchToolsSmoke(s,dir,input:findSketchInput,capture:record);return
     }
+    if ProcessInfo.processInfo.environment["AXIS_SKETCHSAVE_TEST"]==folder{
+        sketchSaveSmoke(s,dir,input:findSketchInput,capture:record);return
+    }
     if ProcessInfo.processInfo.environment["AXIS_SKETCH_TEST"]==folder {
         s.rebuild(Project(),mode:3,fit:true) {
             sketchNavigationSmoke(s,dir,input:findSketchInput,capture:record) {
@@ -429,7 +432,7 @@ func smoke(_ s:Studio,folder:String){
                 let result=s.kernel.request(["action":"export","format":"assembly","keys":keys,"name":"Pair","file":exchange.path])
                 precondition(result["verified"] as? Int==4)
                 s.solo=keys[0];precondition(s.showing.count==1 && s.doc.nativeExtension=="SLDASM")
-                s.solo="";s.save()
+                s.solo="";s.save(asCopy:true)
                 precondition((s.panel=="send" || s.savePanel != nil) && s.url==assembly)
             case -6:
                 if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("save-sheet.png"))}

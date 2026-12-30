@@ -385,15 +385,6 @@ final class NativeDocument: ObservableObject {
     }
     if let selected{owner?.book?.open([selected],as:kind)}
   }
-  func canClose() -> Bool {
-    if busy{return false}
-    if changes.isEmpty && !hasNativeEdits && treeInputs.isEmpty { return true }
-    let alert = NSAlert()
-    alert.messageText = "放弃未保存的修改？"
-    alert.addButton(withTitle: "继续编辑")
-    alert.addButton(withTitle: "放弃修改")
-    return alert.runModal() == .alertSecondButtonReturn
-  }
   func load(_ library: URL? = nil) {
     guard !hasNativeEdits && treeInputs.isEmpty else { problem = "请先保存或还原原生修改。"; return }
     parameters = nil
@@ -756,7 +747,7 @@ struct NativeWorkspace:View {
                 Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
                 Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  ⌘N")
                 Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  ⌘O")
-                Button{model.save()}label:{DeskGlyph("save","externaldrive",18)}.help("另存原生副本  ⌘S")
+                Button{model.saveCurrent()}label:{DeskGlyph("save","externaldrive",18)}.help("保存  ⌘S")
                     .disabled(model.display==nil || model.busy)
                 Text(s.tabTitle).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity).overlay(TitleDrag())
                 CaptionButtons(studio:s)

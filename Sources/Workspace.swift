@@ -18,15 +18,21 @@ struct AcceptCancel:View {
     @ObservedObject var s:Studio
     var corner=false
     var body:some View{
-        HStack(spacing:corner ? 0:5){
+        let exit=s.sketching && !s.editingSketchOperation
+        HStack(spacing:corner ? 1:5){
             if !s.choosingPlane{
-                Button{s.apply()}label:{
-                    if s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active {DeskGlyph("exitSketch","pencil.and.outline",corner ? 31:19)}
-                    else{DeskGlyph("ok","checkmark",corner ? 32:19)}
-                }.help(s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active ? "退出草图":"确定  Enter").accessibilityLabel(s.sketching && !s.trimming && s.floatingBar != "relations" && !s.adjustment.active ? "退出草图":"确定")
+                Button{s.confirmOperation()}label:{
+                    Group{
+                        if exit{DeskGlyph("exitSketch","pencil.and.outline",corner ? 31:19)}
+                        else{Image(systemName:"checkmark").font(.system(size:corner ? 26:17,weight:.heavy)).foregroundStyle(Color(nsColor:rgb("229C45")))}
+                    }.frame(width:corner ? 36:24,height:corner ? 36:24).contentShape(Rectangle())
+                }.help(exit ? "退出草图":s.editingEntity ? "确定当前工具并继续编辑草图  Enter":"确定  Enter")
+                    .accessibilityLabel(exit ? "退出草图":"确定")
             }
-            Button{if s.trimming{s.finishTrim(cancel:true)}else if s.floatingBar=="relations"{s.escapeCommand()}else if s.adjustment.active{s.endAdjustment()}else{s.cancel()}}label:{DeskGlyph("cancel","xmark",corner ? 32:19)}.help("取消").accessibilityLabel("取消")
-        }.buttonStyle(.plain).font(.system(size:corner ? 27:18,weight:.bold)).padding(corner ? 10:2)
+            Button{s.cancelOperation()}label:{
+                DeskGlyph("cancel","xmark",corner ? 30:18).frame(width:corner ? 34:24,height:corner ? 34:24).contentShape(Rectangle())
+            }.help(s.editingSketchOperation ? "取消当前工具  Esc":"取消").accessibilityLabel("取消")
+        }.buttonStyle(.plain).padding(corner ? 5:2)
     }
 }
 struct Tree:View {
@@ -213,8 +219,9 @@ struct Tree:View {
                                 feature(f,i)
                             }
                         }
-                        if s.doc.features.isEmpty && s.choosingPlane{
-                            Text("选择一个基准面以绘制草图。").foregroundStyle(infoGray).padding(12)
+                        if s.sketching,let sketch=s.draft,s.editing==nil{
+                            row("(-) "+sketch.name,"sketch",selected:false)
+                                .onTapGesture{s.manager=1}.help("显示当前草图属性")
                         }
                     }
                 }.padding(.vertical,4)
@@ -251,6 +258,7 @@ struct Manager:View {
             if s.manager==0 {Tree(s:s)}
             else if s.manager==3{ConfigManager(s:s)}
             else if s.manager==2{DisplayManager(s:s)}
+            else if s.choosingPlane{SketchPlaneMessage(s:s)}
             else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
                 if s.trimming{TrimPanel(s:s)}
@@ -382,7 +390,8 @@ struct CADCanvas:View{
         ZStack(alignment:.top){
             Stage(studio:s)
             if s.sketching && s.draft != nil {SketchView(s:s)}
-            else if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
+            if s.ribbonVisible{HeadsUp(s:s).padding(.top,1)}
+            if s.choosingPlane{SketchPlaneTree(s:s).frame(maxWidth:.infinity,alignment:.leading)}
             if let hit=s.focus,let part=s.selection,!s.hasCommand,!s.busy,s.second==nil,s.boxIDs.isEmpty{
                 SelectionPath(s:s,part:part,pick:hit).frame(maxWidth:340,alignment:.leading)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8).padding(.top,s.ribbonVisible ? 42:8)
@@ -394,10 +403,9 @@ struct CADCanvas:View{
                     HStack{Text("爆炸距离");Slider(value:$s.exploded,in:0.001...1.25);Button("还原"){s.exploded=0}}.padding(8).background(.white).frame(maxWidth:340)
                 }
                 if !s.solo.isEmpty {Button("退出隔离"){s.solo="";s.viewID+=1;s.orient(5)}}
-                if s.choosingPlane && !s.parts.isEmpty {HStack{ForEach(ReferencePlane.allCases){p in Button(p.title){s.choosePlane(p)}}}.padding(7).background(barColor)}
                 if s.busy{ProgressView(s.status).controlSize(.small).padding(8).background(.white)}
             }.padding(.bottom,12)
-            if s.hasCommand && !s.sketching {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
+            if s.hasCommand {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
         }.clipped()
     }
 }

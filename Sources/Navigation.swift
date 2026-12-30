@@ -28,7 +28,8 @@ final class ViewGuides:NSView {
             model.depthHandle?.draw()
         }
         let c=CGPoint(x:62,y:62)
-        for (i,dir) in [SCNVector3(1,0,0),SCNVector3(0,1,0),SCNVector3(0,0,1)].enumerated(){
+        for (i,axis) in view.displayAxes.enumerated(){
+            let dir=SCNVector3(axis.x,axis.y,axis.z)
             let d=view.cameraNode.convertVector(dir,from:nil)
             let color=rgb(["BE3033","29843A","2466CB"][i])
             let p=CGPoint(x:c.x+d.x*36,y:c.y+d.y*36)

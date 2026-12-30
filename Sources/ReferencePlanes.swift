@@ -8,6 +8,17 @@ struct ProjectedPlane {
     let corners: [CGPoint]
     let label: CGRect
     let anchor: CGPoint
+    let baseline: CGPoint
+    let vertical: CGPoint
+    var titleArea:NSBezierPath{
+        let path=NSBezierPath()
+        path.move(to:anchor)
+        path.line(to:CGPoint(x:anchor.x+baseline.x,y:anchor.y+baseline.y))
+        path.line(to:CGPoint(x:anchor.x+baseline.x+vertical.x,y:anchor.y+baseline.y+vertical.y))
+        path.line(to:CGPoint(x:anchor.x+vertical.x,y:anchor.y+vertical.y))
+        path.close()
+        return path
+    }
 
     var path: NSBezierPath {
         let line=NSBezierPath()
@@ -29,61 +40,102 @@ struct ProjectedPlane {
     }
 
     func draw(active: Bool) {
-        let ink=rgb(active ? "DE7206":"26669F")
+        let ink=rgb(active ? "F09313":"546EBA")
         let outline=path
-        ink.withAlphaComponent(active ? 0.16:0.042).setFill()
-        outline.fill()
         ink.setStroke()
-        outline.lineWidth=active ? 2:1.15
+        outline.lineWidth=active ? 1.8:0.85
         outline.stroke()
-        let leader=NSBezierPath()
-        leader.move(to:anchor);leader.line(to:CGPoint(x:label.midX,y:label.midY))
-        leader.lineWidth=0.8;leader.stroke()
-        let plate=NSBezierPath(roundedRect:label,xRadius:3,yRadius:3)
-        NSColor(white:1,alpha:0.94).setFill();plate.fill()
-        if active { plate.stroke() }
-        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:12,weight:.medium),.foregroundColor:ink]
-        let title=id.title as NSString
-        let size=title.size(withAttributes:attrs)
-        title.draw(at:CGPoint(x:label.midX-size.width/2,y:label.midY-size.height/2),withAttributes:attrs)
+        if active{
+            let guide=NSBezierPath()
+            for i in 0...1{
+                func mid(_ j:Int)->CGPoint{((UV(corners[j])+UV(corners[(j+1)%4]))/2).cg}
+                guide.move(to:mid(i));guide.line(to:mid(i+2))
+            }
+            guide.lineWidth=0.7;guide.setLineDash([4,3],count:2,phase:0)
+            rgb("737373").setStroke();guide.stroke()
+        }
+        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:15,weight:.medium),.foregroundColor:ink]
+        let title=id.title as NSString,size=title.size(withAttributes:attrs)
+        NSGraphicsContext.saveGraphicsState()
+        defer{NSGraphicsContext.restoreGraphicsState()}
+        let t=NSAffineTransform()
+        t.transformStruct=NSAffineTransformStruct(m11:baseline.x/size.width,m12:baseline.y/size.width,
+            m21:vertical.x/size.height,m22:vertical.y/size.height,tX:anchor.x,tY:anchor.y)
+        t.concat()
+        title.draw(at:.zero,withAttributes:attrs)
+    }
+}
+
+struct SketchViewpoint {
+    let eye,lift,roll,radius,span:Double
+    let focus:SCNVector3
+    let center:SIMD3<Double>
+    init(_ v:OrbitView){
+        eye=v.eye;lift=v.lift;roll=v.roll;radius=v.radius;focus=v.focusPoint
+        center=v.modelCenter;span=v.cameraNode.camera?.orthographicScale ?? 1
+    }
+    func restore(_ v:OrbitView){
+        v.eye=eye;v.lift=lift;v.roll=roll;v.radius=radius;v.focusPoint=focus;v.modelCenter=center
+        v.cameraNode.camera?.orthographicScale=span
+        v.cameraNode.camera?.zNear=radius*0.0001;v.cameraNode.camera?.zFar=radius*1000
+        v.locate()
     }
 }
 
 extension OrbitView {
+    // The document stays in kernel coordinates. The preview's wide and
+    // narrow plane edges are measured in the same space as actual picking.
+    func preparePlanes(){
+        eye=atan(0.525);lift=0.542;roll=0
+        focusPoint=SCNVector3();modelCenter = .zero
+        let wide=1.6*cos(eye)+sin(eye)
+        let high=cos(lift)+1.6*cos(eye)*sin(lift)
+        let unit=min(bounds.width*0.81/wide,bounds.height*0.82/high)
+        cameraNode.camera?.orthographicScale=radius*max(1,bounds.height)/(2*max(1,unit))
+        locate()
+    }
     var referencePlanes: [ProjectedPlane] {
-        guard let s=studio,!s.sketching,!s.busy,!s.sectionView,s.draft==nil else { return [] }
+        guard let s=studio,!s.sketching,!s.busy,!s.sectionView,s.draft==nil else{return []}
         let choosing=s.choosingPlane && renderMemo.isEmpty && s.outlines.isEmpty
         let ids = choosing || s.showPlanes ? ReferencePlane.allCases : [s.selectedPlane].compactMap{$0}
-        guard !ids.isEmpty else {return []}
         let view=projection
-        let extent=radius * (renderMemo.isEmpty ? 0.48:0.92)
-        let center=view.project(.zero)
+        let unit=radius*(renderMemo.isEmpty ? 1:1.15)
         var result=[ProjectedPlane]()
-        for id in ids {
+        for id in ids{
             let plane=SketchPlane(id)
-            let corners=[(-1.0,-1.0),(1,-1),(1,1),(-1,1)].map { x,y in
-                view.project(plane.world(CGPoint(x:x*extent,y:y*extent)))
+            let corners=[(-0.8,-0.5),(0.8,-0.5),(0.8,0.5),(-0.8,0.5)].map{x,y in
+                view.project(plane.world(CGPoint(x:x*unit,y:y*unit)))
             }
-            // Pick an outside corner, keeping labels apart in edge-on views.
-            var cost=Double.infinity, anchor=CGPoint.zero, label=CGRect.zero
-            for p in corners {
-                let x=p.x-center.x, y=p.y-center.y
-                for side in [-1.0,1.0] {
-                    let r=CGRect(x:p.x+side*50-38,y:p.y+(y>0 ? 4:-24),width:76,height:20)
-                    var score = -hypot(x,y) + (x*side<0 ? 250:0)
-                    if !bounds.insetBy(dx:8,dy:40).contains(r){score+=10000}
-                    if result.contains(where:{$0.label.insetBy(dx:-4,dy:-4).intersects(r)}){score+=5000}
-                    if score<cost {cost=score;anchor=p;label=r}
-                }
+            let top=UV(corners[3]),across=UV(corners[2])-top,down=UV(corners[0])-top
+            var u=across/1.6,v = -down
+            if u.cross2(v)<0{u = -u}
+            // Keep text legible even when an edge is nearly end-on.
+            var base=u*min(0.29,112/max(1,u.mag))
+            var height=v*min(0.055,23/max(1,v.mag))
+            if base.mag<56 || abs(base.cross2(height))<base.mag*8 {
+                base=base.mag<1 ? UV(66,0):base/base.mag*max(66,base.mag)
+                height=base.turn/base.mag*15
             }
-            result.append(ProjectedPlane(id:id,corners:corners,label:label,anchor:anchor))
+            let start=simd_dot(base,across)<0 ? UV(corners[2]):top
+            var a=start+base*0.03-height*1.10
+            if simd_dot(height,down)>0{a=start+base*0.03+height*0.10}
+            let mid=a+(base+height)*0.5
+            var clamped=UV(min(bounds.width-40,max(40,mid.x)),min(bounds.height-42,max(22,mid.y)))
+            for previous in result where (clamped-UV(previous.label.midX,previous.label.midY)).mag<34 {
+                clamped+=base*1.1
+            }
+            a+=clamped-mid
+            let label=CGRect(x:clamped.x-9,y:clamped.y-7,width:18,height:14)
+            result.append(ProjectedPlane(id:id,corners:corners,label:label,anchor:a.cg,baseline:base.cg,vertical:height.cg))
         }
         return result
     }
 
     func planeAt(_ p: CGPoint) -> ReferencePlane? {
         let planes=referencePlanes
-        if let label=planes.first(where:{$0.label.contains(p)}) { return label.id }
+        let titles=planes.filter{$0.titleArea.contains(p) || $0.label.contains(p)}
+        func distance(_ plane:ProjectedPlane)->Double{hypot(plane.label.midX-p.x,plane.label.midY-p.y)}
+        if let label=titles.min(by:{distance($0)<distance($1)}){return label.id}
         guard studio?.choosingPlane==true || studio?.showPlanes==true else { return nil }
         if let edge=planes.min(by:{$0.edgeDistance(p)<$1.edgeDistance(p)}),edge.edgeDistance(p)<5 { return edge.id }
         // Filled quads must never block picking a model face.
@@ -106,10 +158,9 @@ extension OrbitView {
         let active=planeHover ?? studio?.selectedPlane
         for plane in planes where plane.id != active { plane.draw(active:false) }
         planes.first{$0.id==active}?.draw(active:true)
-        let c=projection.project(.zero)
-        let cross=NSBezierPath()
-        cross.move(to:CGPoint(x:c.x-5,y:c.y));cross.line(to:CGPoint(x:c.x+5,y:c.y))
-        cross.move(to:CGPoint(x:c.x,y:c.y-5));cross.line(to:CGPoint(x:c.x,y:c.y+5))
-        rgb("C2302A").setStroke();cross.lineWidth=1.6;cross.stroke()
+        if studio?.choosingPlane==true && renderMemo.isEmpty{
+            let label=abs(eye-atan(0.525))<0.001 && abs(lift-0.542)<0.001 && abs(roll)<0.001 ? "*三轴测":""
+            (label as NSString).draw(at:CGPoint(x:7,y:5),withAttributes:[.font:NSFont.systemFont(ofSize:11.5,weight:.medium),.foregroundColor:rgb("222222")])
+        }
     }
 }

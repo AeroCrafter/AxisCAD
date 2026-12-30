@@ -235,13 +235,18 @@ extension SketchView {
                 }
                 g.stroke(grid,with:.color(.gray.opacity(0.22)),lineWidth:0.65)
             }
-            var axis=Path()
-            segment(distance,&axis)
-            g.stroke(axis,with:.color(color),lineWidth:1)
         }
-        lines(SIMD2(t.a,t.b),.red.opacity(0.48))
-        lines(SIMD2(t.c,t.d),teal.opacity(0.58))
-        g.fill(Path(ellipseIn:CGRect(x:o.x-2.4,y:o.y-2.4,width:4.8,height:4.8)),with:.color(.red))
+        let x=UV(t.a,t.b),y=UV(-t.c,-t.d)
+        if s.grid{lines(x,.red);lines(y,teal)}
+        func arrow(_ dir:UV){
+            let root=UV(o),tip=root+dir*19,neck=tip-dir*5
+            var p=Path()
+            p.move(to:root.cg);p.addLine(to:tip.cg)
+            p.move(to:(neck+dir.turn*2.5).cg);p.addLine(to:tip.cg);p.addLine(to:(neck-dir.turn*2.5).cg)
+            g.stroke(p,with:.color(Color(nsColor:rgb("C72828"))),lineWidth:1.2)
+        }
+        arrow(x);arrow(y)
+        g.fill(Path(ellipseIn:CGRect(x:o.x-1.8,y:o.y-1.8,width:3.6,height:3.6)),with:.color(.red))
     }
 }
 
