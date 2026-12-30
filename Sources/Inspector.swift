@@ -13,6 +13,7 @@ struct Inspector:View{
     func number(_ k:String)->Binding<Double>{Binding(get:{f.p[k] ?? 0},set:{v in f.p[k]=["count","rows","sides"].contains(k) ? v.rounded():v})}
     func param(_ k:String)->some View{
         Scalar(title:k=="r" && f.kind=="chamfer" ? "距离 1":k=="r" && f.p["variable"]==1 ? "起点半径":k=="d" && f.profileIndex==6 ? "槽宽":k=="d" && f.profileIndex==7 ? "外接圆直径":k=="h" && ["sheet","strip"].contains(f.kind) ? "折弯线长度":k=="w" && ["sheet","strip"].contains(f.kind) ? "底部直段":dimNames[k] ?? k,value:number(k))
+            .equationStatus(s.doc,f.id,k)
     }
     func check(_ k:String,_ label:String)->some View{
         Toggle(label,isOn:Binding(get:{f.p[k]==1},set:{v in f.p[k]=v ? 1:0})).toggleStyle(.checkbox).font(.system(size:12))

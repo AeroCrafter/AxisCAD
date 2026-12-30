@@ -161,6 +161,12 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         s.panelData["isSection"] as? Bool==true && abs((s.panelData["area"] as? Double ?? 0)-8000)<1e-4 &&
         abs((s.panelData["perimeter"] as? Double ?? 0)-360)<1e-4
     })
+    add("equations",single,"打开方程式并让变量驱动拉伸深度",run:{
+        s.trigger("equations")
+        guard s.panel=="equations" else{return}
+        s.saveEquations([DesignRule(variable:"厚",input:"1.2cm"),
+                         DesignRule(target:EquationTarget("plate","depth"),input:"\"厚\"")])
+    },verify:{s.panel.isEmpty && abs(volume()-96000)<1e-4})
     add("flow",single,"运行二维示例并检查像素",run:{s.trigger("flow");s.simulate(20,500,0,0.2)},verify:{s.panelData["pixels"] != nil})
     add("flow3",single,"运行三维示例并检查体积误差字段",run:{s.trigger("flow3");s.simulate3(1.8,100,10,0.62)},verify:{s.panelData["volumeError"] != nil})
     add("drawing",single,"实际生成三视图 PDF",run:{s.trigger("drawing")},verify:{s.drawingFile.map{FileManager.default.fileExists(atPath:$0.path)} == true})

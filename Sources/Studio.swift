@@ -202,7 +202,8 @@ final class Studio:ObservableObject {
         ("双向旋转套筒","revolve",Project.rotarySleeve),
         ("圆柱螺旋弹簧","helix",Project.spring),("多截面喷嘴","loft",Project.nozzle),
         ("拔模安装板","draft",Project.moldPlate),
-        ("加强筋支座","rib",Project.ribbedBracket)
+        ("加强筋支座","rib",Project.ribbedBracket),
+        ("方程式安装板","equations",Project.equationPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -384,6 +385,9 @@ final class Studio:ObservableObject {
     }
     func commitDraft(_ success:(()->Void)?=nil) {
         guard var f=draft,!busy else{return}
+        if editing != nil,doc.controlledEdit(f){
+            notice("该尺寸由方程式控制。请取消当前修改，再用「工具 → 方程式」更改。");return
+        }
         if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
         if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
         if f.limited && (f.other.isEmpty || f.p["endFace"]==nil){notice("请先选择终止平面。");return}
@@ -453,6 +457,7 @@ final class Studio:ObservableObject {
         switch k {
         case "mass":massProperties();return
         case "sectionProps":sectionProperties();return
+        case "equations":panel="equations";return
         case "material":editMaterial(solidSelection);return
         case "intersect":
             trigger("boolean")

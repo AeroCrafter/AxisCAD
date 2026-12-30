@@ -16,6 +16,7 @@ struct ModelConfig:Codable,Equatable{
     var fixed:[String:[Double]]?
     var rollbackBefore:String?
     var bodyMaterials:[String:Material]?
+    var equations:[DesignRule]?
 }
 extension Project{
     var configurationName:String{currentConfig ?? "默认"}
@@ -26,9 +27,9 @@ extension Project{
         guard !newName.isEmpty,newName != configurationName,create == (store[newName]==nil) else{
             throw StatusError("请输入新的配置名称。")
         }
-        store[configurationName]=ModelConfig(features:features,hidden:hidden,material:material,assembly:assembly,fixed:fixed,rollbackBefore:rollbackBefore,bodyMaterials:bodyMaterials)
+        store[configurationName]=ModelConfig(features:features,hidden:hidden,material:material,assembly:assembly,fixed:fixed,rollbackBefore:rollbackBefore,bodyMaterials:bodyMaterials,equations:equations)
         if let next=store.removeValue(forKey:newName){
-            features=next.features;hidden=next.hidden;material=next.material;assembly=next.assembly;fixed=next.fixed;rollbackBefore=next.rollbackBefore;bodyMaterials=next.bodyMaterials
+            features=next.features;hidden=next.hidden;material=next.material;assembly=next.assembly;fixed=next.fixed;rollbackBefore=next.rollbackBefore;bodyMaterials=next.bodyMaterials;equations=next.equations
         }
         currentConfig=newName
         configurations=store

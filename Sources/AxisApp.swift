@@ -11,6 +11,7 @@ struct QuickEdit:View {
             if op.constrained,let rel=op.relations{
                 ForEach(Array(rel.enumerated().filter{[3,4,5,9,14,15].contains($0.element.type)}),id:\.element.id){i,r in
                     Scalar(title:r.description,value:Binding(get:{op.relations?.first(where:{$0.id==r.id})?.goal ?? 0},set:{v in if op.relations?.indices.contains(i)==true{op.relations?[i].goal=v;s.sketchFreedom=nil}}))
+                        .equationStatus(s.doc,op.id,"relation."+r.id)
                 }
                 Button("求解标注"){s.solveDraft()}
             }
@@ -18,12 +19,14 @@ struct QuickEdit:View {
             if let net=op.net,s.sketching {
                 ForEach(net.links.filter{$0.kind.dimensional}){item in
                     CurveDimensionRow(s:s,item:item)
+                        .equationStatus(s.doc,op.id,"link."+item.id.uuidString)
                 }
                 Button("添加几何关系或尺寸"){s.trigger("addRelation")}
             }
             if op.net==nil && op.dims.isEmpty && !op.constrained{Text("在完整属性中编辑控制点").font(.callout)}
             ForEach(op.dims.filter{!(op.linkedOffset && s.sketching) && (op.sketchID==nil || !profileKeys.contains($0))},id:\.self){key in
                 Scalar(title:dimNames[key] ?? key,value:Binding(get:{op.p[key] ?? 0},set:{op.p[key]=$0}))
+                    .equationStatus(s.doc,op.id,key)
             }
         }.padding(14)
     }
@@ -44,7 +47,7 @@ struct Workspace:View{
         .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}}),onDismiss:{
             let action=s.afterSheet;s.afterSheet=nil;action?()
         }){
-            if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
+            if s.panel=="equations"{EquationPanel(s:s)}else if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
         }
         .background(OwnerWindow(studio:s))
         .onDrop(of:[UTType.fileURL.identifier],isTargeted:nil){providers in

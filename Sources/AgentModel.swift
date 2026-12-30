@@ -34,6 +34,9 @@ extension Studio {
             let stop=doc.activeCount
             data["features"]=doc.features.enumerated().map{ i,f -> Dict in
                 var record=f.agentInfo
+                if doc.equations?.isEmpty==false{
+                    record["editable"]=f.agentEditable.filter{!doc.equationDrives(f.id,$0.key)}
+                }
                 if i>=stop{record["rolledBack"]=true;record["editable"]=Params()}
                 return record
             }
@@ -149,7 +152,7 @@ extension Studio {
         case "edit":
             let key=string("dimension") ?? ""
             guard let i=doc.activeFeatures.firstIndex(where:{$0.id==string("feature")}),
-                  let old=doc.features[i].agentEditable[key] else{throw StatusError("请从 inspect 返回的 editable 里选择可编辑尺寸。")}
+                  !doc.equationDrives(doc.features[i].id,key),let old=doc.features[i].agentEditable[key] else{throw StatusError("请从 inspect 返回的 editable 里选择可编辑尺寸。")}
             let value=number("value")
             guard old != value else{throw StatusError("该尺寸没有变化。")}
             if ["count","rows","sides"].contains(key),value.rounded() != value{throw StatusError("数量必须是整数。")}

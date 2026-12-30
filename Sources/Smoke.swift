@@ -1127,6 +1127,44 @@ func smoke(_ s:Studio,folder:String){
                 if let sheet=window?.attachedSheet{panelSnapshot(sheet,dir.appendingPathComponent("face-result.png"))}
                 s.panel=""
                 print("PASS body material selection, reports, centroid, selection, visibility, configurations, undo, file and section properties")
+                try! checkEquations(dir,temporary:s.temp)
+                s.dirty=false;s.openSample(15)
+            case 133:
+                verifyPlate(s,100)
+                s.tab=4;s.trigger("equations")
+                precondition(s.panel=="equations")
+            case 134:
+                guard let sheet=window?.attachedSheet else{preconditionFailure("Missing equations panel")}
+                panelSnapshot(sheet,dir.appendingPathComponent("equations.png"))
+                let previous=s.doc
+                var rules=previous.equations!
+                rules[0].input="\"边距\" * 2"
+                s.saveEquations(rules)
+                precondition(!s.busy && s.problem.contains("循环引用") && s.doc==previous && s.panel=="equations")
+                rules[0].input="12cm"
+                s.saveEquations(rules)
+            case 135:
+                verifyPlate(s,120)
+                precondition(s.panel.isEmpty && s.dirty)
+                record(dir,"equation-plate")
+                s.historyStep(false)
+            case 136:
+                verifyPlate(s,100)
+                s.historyStep(true)
+            case 137:
+                verifyPlate(s,120)
+                s.url=dir.appendingPathComponent("Equations.axis")
+                s.archive();s.open(s.url)
+            case 138:
+                verifyPlate(s,120)
+                precondition(s.doc.revision==12)
+                let snapshot=s.agentSnapshot(full:true)
+                let records=snapshot["features"] as! [Dict]
+                precondition((records[1]["editable"] as? Params)?["depth"]==nil)
+                s.edit(s.doc.features[1]);s.draft?.p["depth"]=14;s.apply()
+                precondition(!s.busy && s.problem.contains("方程式"))
+                s.cancel()
+                print("PASS equations panel, rejected cycle, actual rebuild, undo, redo, archive and protected driven dimensions")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

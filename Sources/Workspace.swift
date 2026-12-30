@@ -134,6 +134,12 @@ struct Tree:View {
                                 row("质量属性","mass",level:2).onTapGesture{s.massProperties()}
                             }
                         }
+                        if matches("方程式"),s.doc.equations?.isEmpty==false{
+                            row("方程式","equations",open:expanded.contains("equations")){fold("equations")}
+                                .onTapGesture{fold("equations")}
+                                .contextMenu{Button("管理方程式…"){s.trigger("equations")}}
+                            if expanded.contains("equations"){EquationTree(s:s)}
+                        }
                         if matches("注解"){
                             row("注解",".text.bubble",open:expanded.contains("dimensions")){fold("dimensions")}
                                 .onTapGesture{fold("dimensions")}
@@ -221,7 +227,7 @@ struct Tree:View {
             Button("确定"){
                 var next=s.doc
                 if let i=next.features.firstIndex(where:{$0.id==renameID}),!name.trimmingCharacters(in:.whitespaces).isEmpty{
-                    next.features[i].name=name;s.rebuild(next)
+                    next.features[i].name=name;next.rewriteDimensionNames();s.rebuild(next)
                 }
             }
         }
@@ -463,7 +469,7 @@ struct TaskRail:View{
                         ScrollView{
                             VStack(alignment:.leading,spacing:0){
                                 if s.taskPane=="设计库"{
-                                    ForEach([10,9,8,0,5,1,2,3,7,6],id:\.self){i in
+                                    ForEach([15,14,13,12,11,10,9,8,0,5,1,2,3,7,6],id:\.self){i in
                                         let e=Studio.samples[i]
                                         Button{s.openSample(i)}label:{
                                             HStack{CommandIcon(id:e.icon,size:20);Text(e.name);Spacer()}.padding(8)

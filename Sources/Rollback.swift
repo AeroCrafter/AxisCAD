@@ -18,6 +18,8 @@ extension Project {
         }
         var subset=self
         subset.rollbackBefore=nil
+        // Values were solved against the complete set of names before slicing.
+        subset.equations=nil
         subset.features=Array(features.prefix(stop))
         if let pins=fixed {
             let source=Set(subset.features.map(\.id))
