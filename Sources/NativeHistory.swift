@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 struct NativeDepth: Decodable {
   struct Field: Decodable {
     let key, feature, name, title: String
+    struct Linked: Decodable { let feature, name: String }
+    let linked: [Linked]?
+    let configuration: String?
     let coordinates: String?
     let mm: Double
   }

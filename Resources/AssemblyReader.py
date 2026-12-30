@@ -138,6 +138,15 @@ def inspect(source, output, library):
             (output / "0.mesh").write_bytes(packed)
         catalog(source, info)
         annotate(source, info)
+        if any(entry["key"].startswith("EX") for entry in info.get("editable",{}).get(str(source),{}).get("fields", [])):
+            from NativeEndFace import corrected_view
+            revised = corrected_view(source, raw, info["history"])
+            if revised:
+                rendered = pack_display(revised, None, {}, textures)
+                if rendered:
+                    packed, details = rendered
+                    info["items"][0].update(details,sha256=relay["sha"](packed))
+                    (output / "0.mesh").write_bytes(packed)
         result.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
         return
     tree = find_block(blocks, "swXmlContents/COMPINSTANCETREE")

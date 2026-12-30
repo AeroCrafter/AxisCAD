@@ -9,7 +9,7 @@ import math
 import struct
 import subprocess
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import NativeBodyEdit as body
 import NativeBores as bores
@@ -27,6 +27,7 @@ class Source:
     faces: dict
     sketches: dict
     extrusions: dict
+    midpoints: set = field(default_factory=set)
 
     def owner(self, sketch):
         uses = self.sketches.get(sketch, set())
@@ -38,7 +39,9 @@ def provenance(path):
     exe = fr.reader()
     check(exe)
     try:
-        out = subprocess.run([exe, "--dimensions", "--faces", path], capture_output=True, timeout=32)
+        out = subprocess.run(
+            [exe, "--dimensions", "--sketches", "--faces", path], capture_output=True, timeout=32
+        )
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("核对实体面的特征来源超时。") from error
     check(out.returncode == 0 and len(out.stdout) < 32 * 1024**2)
@@ -55,6 +58,10 @@ def provenance(path):
         elif current is not None:
             if tag == "uses sketch" and len(cols) > 3 and cols[3] == "profile":
                 current.sketches[value].add(key)
+            elif (
+                tag == "relation" and value == "at middle" and len(cols) > 3 and cols[3].endswith(", curve 0")
+            ):
+                current.midpoints.add(key)
             elif tag == "extrusion":
                 current.extrusions[key] = value
             elif tag == "face" and value.strip() and value.split()[0].isdigit():
@@ -198,9 +205,26 @@ def candidates(s, history, source, *, verify=True):
 
 def controls(path, raw, history):
     sources = provenance(path)
+    if sources and (len(sources) > 1 or sources[0].index != 0):
+        import NativeShank
+
+        shank, _ = NativeShank.find(raw, history, sources)
+        return dict(sha=nd.digest(raw), mm=0, fields=[shank.field])
     check(len(sources) == 1 and sources[0].index == 0)
-    options = candidates(payload(raw), history, sources[0])
-    return dict(sha=nd.digest(raw), mm=0, fields=[x.cut.param for x in options.values()])
+    s = payload(raw)
+    try:
+        options = candidates(s, history, sources[0])
+        fields = [x.cut.param for x in options.values()]
+    except ValueError:
+        from NativeEndFace import options as end_options
+        import NativeMidpoint
+
+        active = end_options(s, history, sources[0])
+        fields = [op.param for op in active.values()]
+        for op in active.values():
+            if op.midpoint:
+                fields.insert(0, NativeMidpoint.control(op, history))
+    return dict(sha=nd.digest(raw), mm=0, fields=fields)
 
 
 def change(path, raw, fields, history):
@@ -209,8 +233,24 @@ def change(path, raw, fields, history):
         and all(type(v) in (int, float) and math.isfinite(v) and 0.001 <= v < 1000 for v in fields.values())
     )
     sources = provenance(path)
+    if all(key.startswith("ES") for key in fields):
+        import NativeShank
+
+        return NativeShank.change(raw, history, sources, fields)
     check(len(sources) == 1 and sources[0].index == 0)
     s = payload(raw)
+    if all(k.startswith("E") for k in fields):
+        import NativeEndFace
+
+        available = NativeEndFace.options(s, history, sources[0])
+        if any(op.midpoint for op in available.values()):
+            return NativeEndFace.cross_edit(raw, s, available, fields, history, sources[0])
+        check(set(fields) <= available.keys())
+        active = tuple(
+            op for key, op in available.items() if key in fields and abs(fields[key] - op.param["mm"]) > 1e-8
+        )
+        check(active, "深度未改变。")
+        return NativeEndFace.alter(raw, s, active, fields, history)
     options = candidates(s, history, sources[0], verify=False)
     check(set(fields) <= options.keys())
     edits = [z for k, z in options.items() if k in fields and abs(fields[k] - z.cut.param["mm"]) > 1e-8]

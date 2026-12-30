@@ -178,6 +178,10 @@ def rebuild_mirror(raw, old, new, result):
         if similar(tuple(hi) + tuple(lo), box[3:9]):
             axes.append(j)
     check(len(axes) == 1, "镜像基准面不唯一。")
+    import NativeEndFace
+
+    if isinstance(old, NativeEndFace.Part):
+        return NativeEndFace.linked(raw, old, new, result, axes[0], streams, stock)
     output, cuts = reflect_bores(streams[BODY], old, new, axes[0])
     base, _ = reflect_bores(stock, old, new, None)
     b0, _ = solid(streams[BODY], multiple=True)

@@ -523,7 +523,7 @@ def edit_circle(raw, old, new, fields):
 def change(path, raw, fields):
     history = records([path]).get(str(path))
     check(history, "当前缺少可回读草图的本机特征读取器。")
-    if isinstance(fields, dict) and fields and all(k.startswith("N") for k in fields):
+    if isinstance(fields, dict) and fields and all(k.startswith(("N", "E")) for k in fields):
         import NativeOriginal
 
         return NativeOriginal.change(path, raw, fields, history)

@@ -594,7 +594,10 @@ def edit_assembly(raw, part, shape, new, path, plan):
         "此装配引用不唯一或包含另一种显示目录。",
     )
     models = [m for m in tree.findall("./{*}swModelList/{*}swModel") if files.get(m.get("swFileRef")) == key]
-    check(len(models) == 1 and models[0].get("swConfigurationId") == "0", "零件配置不唯一。")
+    config = str(getattr(shape, "config", 0))
+    check(len(models) == 1 and models[0].get("swConfigurationId") == config, "零件配置不唯一。")
+    if config != "0":
+        check(models[0].get("swConfigurationName") == shape.name, "装配与零件的配置名称不符。")
     model = models[0]
     original = model.get("swBoundingBox", "").split()
     # An internal bore may have a complete face cache but no XML bounds.
@@ -635,11 +638,12 @@ def edit_assembly(raw, part, shape, new, path, plan):
     pixels = bytearray(display.data)
     changed = 0
     regions = display.sections.get(key, [])
-    if not regions and isinstance(shape, NativeExtruded.SolidFeature):
+    if not regions and isinstance(shape, Perforated):
         # An assembly can retain its old display key after a part was renamed.
         # Require matching creation IDs, a single unclaimed old key and the
-        # entire ordered face/vertex fingerprint of the actual referenced part.
+        # complete face/vertex fingerprint of the actual referenced part.
         from NativeLinks import local_file, feature_xml
+        from SWAppearance import strings
 
         primary = local_file(feature_xml(part.read_bytes()))
         ref_id = model.get("swFileRef")
@@ -653,13 +657,28 @@ def edit_assembly(raw, part, shape, new, path, plan):
             part_data = unpack(find_block(read_blocks(part.read_bytes()), DISPLAY), 128 * 1024**2)
 
             def fingerprint(section):
+                # Equivalent strip triangulations can enumerate a round
+                # wall in the opposite order. Require the complete set of
+                # local points on each face, independent of that ordering.
                 entries = []
                 for t in iter_tables(section):
                     first, n = t.descriptors[1]
                     entries.append(
                         (
                             tuple(round(x, 10) for x in doubles(section, t.end + 12, 10)),
-                            digest(section[first : first + n * 12]),
+                            n,
+                            digest(
+                                b"".join(
+                                    sorted(
+                                        {
+                                            struct.pack("<3d", *(round(x, 12) or 0.0 for x in point))
+                                            for point in struct.iter_unpack(
+                                                "<3f", section[first : first + n * 12]
+                                            )
+                                        }
+                                    )
+                                )
+                            ),
                         )
                     )
                 return sorted(entries)
@@ -670,7 +689,13 @@ def edit_assembly(raw, part, shape, new, path, plan):
                 for k, pairs in display.sections.items()
                 if k.endswith(".sldprt") and k not in files.values()
                 for a, b in pairs
-                if original_print and fingerprint(display.data[a:b]) == original_print
+                if original_print
+                and b - a >= 128
+                and (
+                    config == "0"
+                    or any(name == shape.name for _, _, name in strings(display.data, a, min(b, a + 2048)))
+                )
+                and fingerprint(display.data[a:b]) == original_print
             ]
             if len(matches) == 1:
                 regions = matches
@@ -681,7 +706,9 @@ def edit_assembly(raw, part, shape, new, path, plan):
         if isinstance(shape, Perforated):
             if verify_faces:
                 verify_cached_faces(section, shape)
-            if isinstance(shape, (NativeImported.SplitBody, NativeExtruded.SolidFeature)):
+            if hasattr(shape, "reshape"):
+                changed_section = shape.reshape(section, new)
+            elif isinstance(shape, (NativeImported.SplitBody, NativeExtruded.SolidFeature)):
                 changed_section = NativeImported.reshape(section, shape, new)
             else:
                 changed_section = reshape(section, shape, new)

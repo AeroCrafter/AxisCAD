@@ -83,7 +83,11 @@ struct SWFeatureList: View {
   }
 
   @ViewBuilder private func dimension(_ dim: SWFeatureRecord.Dimension, row: SWFeatureRecord) -> some View {
-    if let field = fields.first(where: { $0.feature == row.number && $0.name == dim.name }) {
+    if let field = fields.first(where: { item in
+      guard item.configuration == nil || item.configuration == row.config else { return false }
+      return (item.feature == row.number && item.name == dim.name) ||
+        item.linked?.contains(where: { $0.feature == row.number && $0.name == dim.name }) == true
+    }) {
       HStack(spacing: 6) {
         Text(dim.name).font(.callout).foregroundStyle(.secondary)
         Text(field.title).lineLimit(1)
@@ -95,6 +99,12 @@ struct SWFeatureList: View {
           .foregroundStyle(model.treeInputs[field.key] == nil ? Color.primary : Color.accentColor)
         Text("mm").font(.caption).foregroundStyle(.secondary)
       }.padding(.leading, 28).padding(.vertical, 3)
+      if let linked=field.linked, !linked.isEmpty, field.feature==row.number {
+        let titles = linked.compactMap { ref in history.first(where: { $0.number == ref.feature })?.name }
+        Label("同时调整" + titles.joined(separator:"、") + "的孔径，保持三孔相交。", systemImage:"link")
+          .font(.caption).foregroundStyle(.secondary).padding(.leading,30).padding(.bottom,5)
+          .fixedSize(horizontal:false,vertical:true)
+      }
       if let center=field.coordinates {
         Text("中心 · "+center).font(.caption).monospacedDigit().foregroundStyle(.secondary)
           .padding(.leading,30).padding(.bottom,5)
@@ -132,7 +142,7 @@ struct SWFeatureList: View {
         Text(row.name).lineLimit(1).truncationMode(.middle)
         Spacer()
         if row.state == "suppressed" { Text("已压缩").foregroundStyle(.secondary).font(.caption) }
-        if fields.contains(where: { $0.feature == row.number }) {
+        if fields.contains(where: { ($0.configuration == nil || $0.configuration == row.config) && $0.feature == row.number }) {
           Image(systemName: "pencil").foregroundStyle(teal)
         }
       }.frame(height: 26).contentShape(Rectangle())

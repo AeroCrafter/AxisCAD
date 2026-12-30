@@ -78,6 +78,9 @@ def mate_pair(m, record, pose):
 def local_change(old, new, pose, point, axis, kind):
     center = vector(point, pose[9:12])
     local = tuple(dot(center, pose[j : j + 3]) for j in (0, 3, 6))
+    if hasattr(old, "displacement"):
+        normal = tuple(dot(axis, pose[j : j + 3]) for j in (0, 3, 6))
+        return rotate(pose, old.displacement(new, local, normal, kind))
     check(abs(abs(dot(axis, pose[6:9])) - 1) < 1e-8, "出现非轴向配合，无法仅靠平移求解。")
     changes = [0.0, 0.0, 0.0]
     if kind == "concentric" and hasattr(old, "centers"):
@@ -116,8 +119,11 @@ class Plan:
         self.gears = []
         self.required_caches = set()
         self.written_caches = set()
-        self.active = not near(old.height, new.height) or getattr(old, "centers", None) != getattr(
-            new, "centers", None
+        self.face_solver = hasattr(old, "displacement")
+        self.active = (
+            self.face_solver
+            or not near(old.height, new.height)
+            or getattr(old, "centers", None) != getattr(new, "centers", None)
         )
 
         self.groups = {}
@@ -170,6 +176,28 @@ class Plan:
                 k: r for k, r in refs.items() if models.get(r.get("swModelRef"), "").endswith(".sldprt")
             }
             drivers = {k for k, r in direct.items() if models.get(r.get("swModelRef")) == key}
+            if self.face_solver:
+                # Constrain the surrounding network only where an actual
+                # selected plane or centre line moved. Unchanged mates still
+                # participate as constraints and are checked on readback.
+                moving = set()
+                for joint in self.groups.get(owner, []):
+                    if joint.status != "verified":
+                        continue
+                    for i, name in enumerate(joint.paths):
+                        if name not in drivers:
+                            continue
+                        shift = local_change(
+                            self.old,
+                            self.new,
+                            mo.transform(direct[name]),
+                            joint.points[i],
+                            joint.axes[i],
+                            joint.kind,
+                        )
+                        if math.hypot(*shift) > 1e-12:
+                            moving.add(name)
+                drivers = moving
             owners[owner] = (root, direct, drivers)
         # Solve child assemblies before every parent that instantiates them.
         ordered = []
@@ -206,6 +234,9 @@ class Plan:
                     }
                 )
                 reported.update(sol.labels)
+
+        if self.face_solver and not self.solutions:
+            self.active = False
 
     def summary(self):
         from NativeMateGraph import digest_report
@@ -245,6 +276,8 @@ class Plan:
                 child = ref.get("swModelRef")
                 key = pose_key(files[model.get("swFileRef")], ref)
                 affected = key in self.solutions
+                if self.face_solver and child == target and not affected:
+                    continue
                 if (
                     child != target
                     and not affected
