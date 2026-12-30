@@ -250,12 +250,13 @@ struct CommandBar:View {
             || (s.trimming && id==(s.curves.trim.mode == .extend ? "extend":"trim"))
             || (id=="autoRelations" && s.curves.automatic) || (id=="relations" && s.floatingBar=="relations")
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
-        let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
+        let titleOverride=["member":"结构构件","trimMember":"剪裁/延伸","meshLines":"显示网格","finishTag":"表面\n粗糙度","datumTag":"基准特征\n符号","capture3D":"捕获\n3D 视图","viewPDF":"发布到\nPDF","nativeSetup":"写入设置","noteList":"注解\n管理器"]
+        let label=titleOverride[id] ?? title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21+5*level).frame(width:31+5*level,height:29+5*level)}
             else if small{HStack(spacing:4){CommandIcon(id:id,size:17+3*level);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:3*level+(s.tab==3 ? 105 : ["centerSlot","convert","convertAll","relations","addRelation","autoRelations"].contains(id) ? 112:76),height:21+3*level).padding(.leading,3)}
             else{VStack(spacing:3){CommandIcon(id:id,size:22+6*level);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48+4*level).frame(height:66+9*level)}
-        }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D))).help(title+"  "+t.key).accessibilityLabel(title)
+        }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D) || (id=="meshLines" && s.meshLines) || (id=="toggleNotes" && s.showMarks))).help(title+"  "+t.key).accessibilityLabel(title)
     }
     private func buttons(_ groups:[[[String]]],_ scale:CGFloat)->some View{
         HStack(spacing:4){
@@ -335,14 +336,24 @@ struct CommandBar:View {
             .frame(height:compact ? 34+5*scale:75+9*scale)
             .background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)
             HStack(spacing:0){
-                ForEach(layout.available(sketch:s.sketching),id:\.self){i in
+                let pages=layout.available(sketch:s.sketching)
+                let secondary=pages.filter{($0==3 && s.doc.assembly != true || $0==5) && $0 != s.tab}
+                ForEach(pages.filter{!secondary.contains($0)},id:\.self){i in
                     Button{s.tab=i}label:{
-                        Text(tabs[i]).fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,13).frame(height:21)
+                        Text(tabs[i]).lineLimit(1).fixedSize().fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,6).frame(height:22)
                             .background(s.tab==i ? Color(nsColor:rgb("F7F7F7")):Color(nsColor:rgb("DEDEDE"))).border(lineColor)
                             .overlay(alignment:.top){if s.tab==i{Rectangle().fill(.white).frame(height:2).padding(.horizontal,1)}}
                     }.buttonStyle(.plain).offset(y:-1)
                 }
-                Spacer()
+                if !secondary.isEmpty{
+                    Menu{
+                        ForEach(secondary,id:\.self){i in Button(tabs[i]){s.tab=i}}
+                        Divider()
+                        Button("自定义…"){s.panel="customize"}
+                    }label:{Image(systemName:"chevron.right.2").font(.system(size:9)).frame(width:20,height:19)}
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("其他命令选项卡")
+                }
+                Spacer(minLength:0)
                 Button{compact.toggle()}label:{Image(systemName:compact ? "chevron.down":"chevron.up").frame(width:23,height:20)}
                     .buttonStyle(.plain).help("切换带文字的大按钮与紧凑工具栏")
             }.padding(.horizontal,5)

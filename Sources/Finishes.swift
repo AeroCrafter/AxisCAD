@@ -19,7 +19,7 @@ struct Finish:Codable,Equatable {
         Finish("胡桃木","97613C",0,0.47,.wood),Finish("碳纤维","4E5359",0.38,0.30,.weave)
     ]
     static func base(_ color:String)->Finish{
-        color=="A5AFBE" ? library[0] : Finish("缎面",color,0.48,0.38)
+        color=="A5AFBE" ? Finish("默认灰色","DDDDDD",0,0.87) : Finish("缎面",color,0.48,0.38)
     }
     var valid:Bool{
         (0...1).contains(metal) && (0.06...1).contains(roughness) &&
@@ -171,6 +171,20 @@ enum StudioLighting {
     }
     static func material(_ finish:Finish)->SCNMaterial {
         let m=SCNMaterial()
+        // An unpainted part should not carry an implicit brushed-metal texture.
+        // Use camera-relative diffuse shading, keeping explicit finishes on PBR.
+        if finish==Finish.base("A5AFBE"){
+            m.lightingModel = .constant
+            m.isDoubleSided=true
+            m.diffuse.contents=NSColor.white
+            m.shaderModifiers=[.surface:"""
+            #pragma body
+            float3 n0 = normalize(_surface.normal);
+            float shade = 0.38 + 0.45 * max(n0.z, 0.0) + 0.12 * max(n0.y, 0.0) + 0.54 * max(n0.x, 0.0);
+            _surface.diffuse.rgb = float3(min(shade, 1.0));
+            """]
+            return m
+        }
         m.lightingModel = .physicallyBased
         m.isDoubleSided=true
         m.diffuse.contents=rgb(finish.color)

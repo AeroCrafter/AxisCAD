@@ -51,7 +51,7 @@ struct CurveSpan:Equatable,Codable {
         Self(kind:kind,data:data,start:start+(end-start)*a,end:start+(end-start)*b)
     }
     func verify()throws{
-        guard [2,4].contains(kind),data.count<=8192,data.allSatisfy({$0.isFinite && abs($0)<1e6}),
+        guard [2,4,9].contains(kind),data.count<=8192,data.allSatisfy({$0.isFinite && abs($0)<1e6}),
               start.isFinite,end.isFinite,abs(start-end)>1e-10,abs(start-end)<=1+1e-8,
               abs(start)<1e6,abs(end)<1e6,let a=samples.first,let b=samples.last,
               a.x.isFinite,b.x.isFinite,length>1e-6 else{throw StatusError("剪裁后的曲线区间无效。")}

@@ -32,8 +32,8 @@ extension OrbitView{
                 let a=raw.bindMemory(to:Float.self)
                 func project(_ i:Int)->CGPoint{
                     let height=Double(a[i+2])-lo[2]
-                    let x=Double(a[i])-x0-height*0.30
-                    let y=Double(a[i+1])-y0+height*0.28
+                    let x=Double(a[i])-x0-height*0.045
+                    let y=Double(a[i+1])-y0-height*0.035
                     return CGPoint(x:x*factor+half,y:y*factor+half)
                 }
                 for i in stride(from:0,to:a.count-8,by:9){
@@ -46,10 +46,10 @@ extension OrbitView{
         }
         guard let image=ctx.makeImage() else{return}
         let mask=CIImage(cgImage:image)
-        let blur=mask.applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:2.4])
+        let blur=mask.applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:6.0])
         guard let soft=Self.shadowBlur.createCGImage(blur,from:mask.extent) else{return}
         let panel=SCNPlane(width:side,height:side),m=SCNMaterial()
-        m.lightingModel = .constant;m.diffuse.contents=soft;m.transparency=0.32
+        m.lightingModel = .constant;m.diffuse.contents=soft;m.transparency=0.22
         m.writesToDepthBuffer=false;m.blendMode = .alpha
         panel.materials=[m];ground.geometry=panel
         ground.position=SCNVector3(x0,y0,lo[2]-dim*0.0004)

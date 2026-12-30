@@ -164,14 +164,6 @@ struct Tree:View {
                                 }
                             }
                         }
-                        if matches("材质"){
-                            row("材质 <"+(s.doc.material?.name ?? "未指定")+">",".square.stack.3d.up")
-                                .onTapGesture(count:2){s.editMaterial()}
-                                .contextMenu{
-                                    Button("编辑材质…"){s.editMaterial()}
-                                    Button("质量属性…"){s.trigger("mass")}
-                                }
-                        }
                         if !s.parts.isEmpty{
                             row((s.doc.assembly==true ? "零部件 (":"实体 (")+String(s.parts.count)+")",".folder.fill",open:expandedBodies){bodies = !expandedBodies}
                                 .onTapGesture{bodies = !expandedBodies}
@@ -203,6 +195,14 @@ struct Tree:View {
                                     }
                                 }
                             }
+                        }
+                        if matches("材质"){
+                            row("材质 <"+(s.doc.material?.name ?? "未指定")+">",".square.stack.3d.up")
+                                .onTapGesture(count:2){s.editMaterial()}
+                                .contextMenu{
+                                    Button("编辑材质…"){s.editMaterial()}
+                                    Button("质量属性…"){s.trigger("mass")}
+                                }
                         }
                         ForEach(ReferencePlane.allCases){plane in
                             if matches(plane.title){
@@ -255,22 +255,24 @@ struct Manager:View {
     var body:some View{
         VStack(spacing:0){
             HStack(spacing:0){
-                ForEach([0,1,3,2],id:\.self){i in
+                ForEach([0,1,3,4,2],id:\.self){i in
                     Button{s.manager=i}label:{
-                        DeskGlyph(["tree","panel","displayTab","config"][i],["list.bullet.indent","slider.horizontal.3","eye","square.stack.3d.up"][i],18)
-                            .frame(width:36,height:26).background(i==s.manager ? .white:Color(nsColor:rgb("E5E5E5"))).border(lineColor)
-                    }.buttonStyle(.plain).help(["特征管理器设计树","属性管理器","显示管理器","配置管理器"][i])
+                        DeskGlyph(["tree","panel","displayTab","config","dimXpert"][i],["list.bullet.indent","slider.horizontal.3","eye","square.stack.3d.up","scope"][i],18)
+                            .frame(width:31,height:24).background(i==s.manager ? .white:Color(nsColor:rgb("E5E5E5"))).border(lineColor)
+                    }.buttonStyle(.plain).help(["特征管理器设计树","属性管理器","显示管理器","配置管理器","DimXpert"][i])
                 }
                 Spacer()
                 Button{s.treeVisible=false}label:{Image(systemName:"chevron.left").frame(width:20,height:22)}.buttonStyle(.plain).help("隐藏管理器  F9")
             }.background(barColor)
             if s.manager==0 {Tree(s:s)}
             else if s.manager==3{ConfigManager(s:s)}
+            else if s.manager==4{DimensionManager(s:s)}
             else if s.manager==2{DisplayManager(s:s)}
             else if s.choosingPlane{SketchPlaneMessage(s:s)}
             else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
-                if let plane=s.planeEdit{
+                if let motion=s.transformEdit{TransformInspector(s:s,edit:motion)}
+                else if let plane=s.planeEdit{
                     // SwiftUI may read a disappearing inspector after cancel.
                     SketchPlaneManager(s:s,edit:Binding(get:{s.planeEdit ?? plane},set:{
                         if s.planeEdit != nil{s.planeEdit=$0}
@@ -533,7 +535,7 @@ struct TaskRail:View{
 
 struct LayoutBody:View{
     @ObservedObject var s:Studio
-    @AppStorage("AxisManagerWidth") private var managerWidth:Double=242
+    @AppStorage("AxisManagerWidth") private var managerWidth:Double=199
     @State private var initialWidth:Double?
     var body:some View{
         VStack(spacing:0){
@@ -546,12 +548,12 @@ struct LayoutBody:View{
             Divider()
             HStack(spacing:0){
                 if s.treeVisible {
-                    Manager(s:s).frame(width:managerWidth)
+                    Manager(s:s).frame(width:s.manager==1 ? max(managerWidth,236):managerWidth)
                     Rectangle().fill(lineColor).frame(width:1).padding(.horizontal,2).contentShape(Rectangle())
                         .onHover{inside in if inside{NSCursor.resizeLeftRight.push()}else{NSCursor.pop()}}
                         .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global).onChanged{e in
                             if initialWidth==nil{initialWidth=managerWidth}
-                            managerWidth=min(410,max(216,(initialWidth ?? managerWidth)+e.translation.width))
+                            managerWidth=min(410,max(197,(initialWidth ?? managerWidth)+e.translation.width))
                         }.onEnded{_ in initialWidth=nil})
                 }
                 ZStack(alignment:.topTrailing){

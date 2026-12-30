@@ -180,7 +180,7 @@ extension Studio {
             f=solved
             rememberSketch()
             var contours=f.contours ?? []
-            contours.append(SketchContour(f))
+            if f.profileIndex != 9{contours.append(SketchContour(f))}
             f.contours=contours
             f.setPlaneOrigin()
         }
@@ -214,6 +214,7 @@ extension Studio {
         sketchRedo=[]
     }
     func undoSketch(_ redo:Bool) {
+        if transformEdit != nil{endTransform(cancel:true);return}
         if trimming && !redo && sketchUndo.count<=curves.trim.history.count{return}
         guard let draft,let item=redo ? sketchRedo.popLast():sketchUndo.popLast() else{return}
         if redo {sketchUndo.append((draft,sketchBlank))} else {sketchRedo.append((draft,sketchBlank))}
@@ -296,7 +297,7 @@ extension Studio {
         }
     }
     func resetCommand() {
-        planeEdit=nil
+        planeEdit=nil;transformEdit=nil
         curves.clear()
         edgeSetSnapshot=nil;blendFaceSlot=nil;edgePreviewMode=0
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
@@ -328,6 +329,7 @@ extension Studio {
         show(zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
     }
     func escapeCommand() {
+        if transformEdit != nil{endTransform(cancel:true);return}
         if startingAssembly{manager=0;return}
         if sectionView{endSection();return}
         if zoomBox{toggleZoomBox();return}

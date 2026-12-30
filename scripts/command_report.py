@@ -10,6 +10,12 @@ from pathlib import Path
 REFERENCE = dict(
     sketch=45, smart=38, line=43, rect=79, centerRect=2794, circle=46, ellipse=87, arc=80,
     spline=47, slot=2864, centerSlot=2865, polygon=305, convert=57, convertAll=57,
+    mirrorSketch=61, linearSketch=172, polarSketch=173, moveSketch=502, copySketch=559,
+    rotateSketch=503, scaleSketch=504, repairSketch=380, rapidSketch=2835, instant2D=3188,
+    shadedSketch=3189, surfaceSketchOffset=3190, sketchPoint=72, sketchText=109,
+    member=465, trimMember=466, endCap=570, cutList=463, meshSlice=124,
+    note3D=36, balloon=37, weldSymbol=131, datumTag=114, finishTag=112,
+    toggleNotes=404, capture3D=3141,
     trim=59, extend=63, sketchFillet=62, sketchOffset=76, construction=102,
     relations=60, addRelation=71, autoRelations=52, snap=41,
     pad=8, cut=10, fillet=9, chamfer=11, hole=39, shell=32, draft=40, mirror=83,
@@ -21,6 +27,11 @@ REFERENCE = dict(
 )
 GROUPS = [
     ("草图", "sketch line rect centerRect circle ellipse arc spline slot centerSlot polygon convert convertAll sketchOffset sketchFillet construction relations solve smart snap autoRelations addRelation trim extend"),
+    ("草图编辑", "mirrorSketch linearSketch polarSketch moveSketch copySketch rotateSketch scaleSketch repairSketch rapidSketch instant2D shadedSketch surfaceSketchOffset sketchPoint sketchText"),
+    ("焊件", "member trimMember endCap cutList weldSymbol"),
+    ("网格建模", "meshLines meshReport meshSlice"),
+    ("标注和三维视图", "note3D balloon datumTag finishTag boxDims dimX dimY dimZ edgeDim diameter3D toggleNotes noteList savedViews capture3D viewPDF"),
+    ("本机扩展", "localExtensions agentTools nativeSetup"),
     ("零件与曲面", "pad cut push hole fillet chamfer shell draft linear radial mirror boolean revolveCut sweepCut loftCut paint scale instant reference curve loft sweep revolve surface offset sphere section helix rib split dome heal thicken intersect"),
     ("钣金", "sheet strip flat flatDXF"),
     ("装配", "insert fix duplicate move mate explode isolate collision"),
@@ -29,6 +40,19 @@ GROUPS = [
 ]
 CATEGORY = {key: group for group, names in GROUPS for key in names.split()}
 LIMITS = {
+    "repairSketch": "本项核对删除重复直线。不会自动删除带有约束的图元。",
+    "surfaceSketchOffset": "只测平面轮廓的等距操作，不支持任意曲面的测地偏移。",
+    "member": "仅检查一段直线型材的剖面和体积。另有六种截面回归。",
+    "trimMember": "调整单根构件的长度。未执行多构件相贯修剪。",
+    "endCap": "使用所选平面的外轮廓。未测试带圆弧的组合边界。",
+    "cutList": "数量与尺寸来自已有实体。相同名称和尺寸的行会合并。",
+    "instant2D": "本项只检验开关。直接编辑仅限可选择尺寸的草图边。",
+    "localExtensions": "核对本机扩展入口，不加载 Windows COM 插件。",
+    "capture3D": "核对本机工程中的命名视图，未验证外部 PMI。",
+    "viewPDF": "输出当前三维视图的平面 PDF，保留注解。不能在 PDF 中旋转模型。",
+    "diameter3D": "直径为创建时实测值。修改孔径后需重新添加。",
+    "edgeDim": "边长为添加时实测值。改变几何后需重新添加。",
+    "meshReport": "按显示三角网格统计。曲面面积受离散精度影响。",
     "equations": "命令检查只验证变量驱动深度。四种板宽的几何与读回请另见方程式测试。",
     "sectionProps": "命令检查使用单一平面。带孔及共面区域另由几何测试覆盖。",
     "group": "只检查保存面板。未在 Windows 上打开或重建输出文件。",

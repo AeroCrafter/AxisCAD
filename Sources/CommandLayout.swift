@@ -27,7 +27,8 @@ struct CommandLayout:Codable,Equatable {
     var validated:Self{
         var copy=self
         var seen=Set<Int>()
-        copy.order=(order+tabOrder).filter{tabOrder.contains($0) && seen.insert($0).inserted}
+        let migrated=order==[0,6,1,2,3,4,5] ? tabOrder:order
+        copy.order=(migrated+tabOrder).filter{tabOrder.contains($0) && seen.insert($0).inserted}
         copy.hidden=hidden.intersection(Set(tabOrder))
         if copy.hidden.count==tabOrder.count{copy.hidden.remove(0)}
         copy.size=min(2,max(0,size))
@@ -106,7 +107,7 @@ struct CommandLayout:Codable,Equatable {
         switch tab {
         case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["rib","draft","shell"],["intersect","mirror","chamfer"]],[["reference"],["curve","helix"]],[["instant"]],[["boolean","radial","scale"],["dome","split","heal"]]]
         case 3:return [[["insert"],["mate"],["linear"],["move"]],[["duplicate","fix","isolate"],["hole","boolean","reference"]],[["explode"],["collision"],["bom"]],[["drawing"],["instant"]]]
-        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["trim"],["extend","sketchFillet","sketchOffset"],["convert","convertAll","solve"],["addRelation","relations","autoRelations"]],[["pad"],["cut"]]]
+        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"],["sketchFillet","sketchText","sketchPoint"]],[["trim"],["extend","sketchOffset","surfaceSketchOffset"],["convert","convertAll","solve"],["addRelation","relations","autoRelations"]],[["mirrorSketch","linearSketch","polarSketch"],["moveSketch","copySketch","rotateSketch"],["scaleSketch","repairSketch","shadedSketch"],["rapidSketch"],["instant2D"]],[["pad"],["cut"]]]
         default:return [toolset[tab].map{[$0.id]}]
         }
     }

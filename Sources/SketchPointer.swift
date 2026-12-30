@@ -37,6 +37,11 @@ final class SketchPointerView:NSView {
     override func mouseDown(with e:NSEvent){
         window?.makeFirstResponder(self)
         guard !middleDown,let studio,!studio.busy,let camera else{return}
+        if studio.transformEdit != nil{return}
+        if e.clickCount==2 && studio.instant2D && studio.selectingInSketch,
+           let p=pointOnSheet(e),studio.onSketchGeometry(p),!studio.editingSketchOperation{
+            studio.smartDimension=true;point?(p,p,true);start=nil;anchor=nil;return
+        }
         if e.clickCount==2 && studio.drawingCurve{
             studio.endChain();return
         }

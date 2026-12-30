@@ -48,7 +48,7 @@ struct Workspace:View{
         .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}}),onDismiss:{
             let action=s.afterSheet;s.afterSheet=nil;action?()
         }){
-            if s.panel=="customize"{CustomizeCommands(s:s)}else if s.panel=="equations"{EquationPanel(s:s)}else if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
+            if s.panel=="partTool"{PartToolWindow(s:s)}else if s.panel=="customize"{CustomizeCommands(s:s)}else if s.panel=="equations"{EquationPanel(s:s)}else if s.panel=="interference"{InterferencePanel(s:s)}else if s.panel=="mass"{MassPanel(s:s)}else if s.panel=="material"{MaterialPanel(s:s)}else if s.panel=="options"{DesktopOptions(s:s)}else if s.panel=="tree"{VStack{HStack{Text("设计");Spacer();Button("完成"){s.panel=""}};Tree(s:s)}.padding().frame(width:320,height:480)}else if s.panel=="flow3"{VolumePanel(s:s)}else if s.panel=="flow"{FlowPanel(s:s)}else if s.panel=="send"{SendPanel(s:s)}
         }
         .overlay{if let strip=s.commandStrip{ShortcutLayer(strip:strip).id(ObjectIdentifier(strip))}}
         .background(OwnerWindow(studio:s))

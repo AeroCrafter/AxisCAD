@@ -66,6 +66,12 @@ final class Studio:ObservableObject {
     @Published var selectedPlane:ReferencePlane?
     @Published var choosingPlane=false
     @Published var planeEdit:SketchPlaneEdit?
+    @Published var transformEdit:SketchTransformEdit?
+    @Published var meshLines=false
+    @Published var rapidSketch=false
+    @Published var instant2D=true
+    @Published var showMarks=true
+    var workshop=""
     @Published var outlines=[Piece]()
     @Published var boxIDs=Set<String>()
     @Published var curves=CurveEditing()
@@ -211,7 +217,7 @@ final class Studio:ObservableObject {
                     if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
                 }
                 show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
-                if fit || (!editingSolid && pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(0)}
+                if fit || (!editingSolid && pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(next.assembly==true ? 0:9)}
                 viewID += 1;success?()
             }
         }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
@@ -375,6 +381,9 @@ final class Studio:ObservableObject {
         }else if hit.vertex>0{
             info.removeValue(forKey:"edgeData");status="顶点 \(hit.vertex)    "+hit.point.map{fmt($0)}.joined(separator:", ")+" mm"
         }
+        if rapidSketch && tab==6 && !hasCommand && !pair && hit.edge==0 && hit.vertex==0 && info["basis"] != nil{
+            startProfile("sketch");return
+        }
         if choosingPlane {
             if info["basis"] != nil {beginSketch()}else{notice("请选择平面。")}
         }
@@ -416,6 +425,7 @@ final class Studio:ObservableObject {
         rebuild(next)
     }
     func apply(){
+        if transformEdit != nil{endTransform(cancel:false);return}
         if planeEdit != nil{confirmSketchPlane();return}
         if trimming{finishTrim(cancel:false);return}
         if floatingBar=="relations"{curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
@@ -452,6 +462,8 @@ final class Studio:ObservableObject {
         if k=="group"{save(asCopy:true);return}
         guard modeling,!busy else{return}
         rollSelected=false
+        if transformEdit != nil{notice("请先确认或取消草图变换。");return}
+        if dispatchPartTool(k){return}
         if sketching && !["snap","autoRelations","construction","dim"].contains(k){repeatSketchTool=""}
         if trimming {
             if k=="trim" || k=="extend"{changeTrimMode(k=="trim" ? .power:.extend)}
@@ -622,6 +634,14 @@ final class Studio:ObservableObject {
         }
         prepareBodyOperation(&q)
         prepareMachining(&q)
+        if k=="hole",let sketch=selectedSketch,let pins=sketch.sketchPins,!pins.isEmpty{
+            q.setHoleLayout(2);q.points=pins.map{[$0.x,$0.y]}
+            q.basis=sketch.basis;q.p["axis"]=sketch.p["axis"]
+            if let id=sketch.supportID,id==selected,let index=sketch.p["supportFace"] {
+                q.mount(on:Pick(id:id,face:Int(index)))
+                q.shapeLinks=sketch.shapeLinks
+            }
+        }
         if q.usesGuideEditor{prepareGuides(&q)}
         sketchFreedom=nil;draft=q;editing=nil;quick=false;sketching=false;manager=1;treeVisible=true
         status=q.name+" · Esc 取消"

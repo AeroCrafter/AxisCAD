@@ -110,6 +110,12 @@ struct SketchView:View {
         }
         guard !s.sketchBlank else{return}
         }
+        for pin in f.sketchPins ?? []{
+            let pos=projected(CGPoint(x:pin.x*scale,y:-pin.y*scale))
+            let symbol=Path(ellipseIn:CGRect(x:pos.x-3,y:pos.y-3,width:6,height:6))
+            g.fill(symbol,with:.color(blueInk))
+        }
+        if mode==9{return}
         if let net=f.net{drawNetwork(net,&g,inactive:inactive);return}
         let w=(mode==1 ? f.p["d"] ?? 20:f.p["w"] ?? 45)*scale,h=mode==1 ? w:(f.p["h"] ?? 28)*scale
         let rect=CGRect(x:x-w/2,y:y-h/2,width:w,height:h)
@@ -267,6 +273,8 @@ struct SketchView:View {
         dimensionKey="";s.show("尺寸已更新")
     }
     func inputEvent(_ startUV:CGPoint,_ nowUV:CGPoint,_ end:Bool){
+        if s.transformEdit != nil{return}
+        if s.sketchTool=="sketchPoint"{if end{s.placePin(UV(nowUV))};return}
         let scale=projection.scale,mid=CGPoint.zero
         func local(_ uv:CGPoint)->CGPoint{CGPoint(x:uv.x*scale,y:-uv.y*scale)}
         let first=local(startUV),current=local(nowUV)

@@ -1,93 +1,122 @@
 import SwiftUI
 
-/// The stock Sketch tab uses three rows of icon flyouts. Explicitly
-/// customized layouts still go through the configurable CommandManager.
+/// The part workspace keeps the frequently used sketch entities in four
+/// three-row flyouts. A user's explicit button order still takes precedence.
 struct SketchRibbon:View {
     @ObservedObject var s:Studio
     let size:CGFloat
     let available:CGFloat
-    private let columns = [
+    @State private var recent=[String:String]()
+    private let columns=[
         [["line","construction"],["rect","centerRect"],["slot","centerSlot"]],
         [["circle","ellipse"],["arc"],["polygon"]],
-        [["spline"],["ellipse"],["construction"]]
+        [["spline"],["ellipse"],["sketchFillet"]],
+        [["construction","addRelation"],["sketchText"],["sketchPoint"]]
     ]
-    @State private var recent=[String:String]()
-    private func flyout(_ choices:[String])->some View{
-        let key=choices[0]
-        let id=s.sketchCommand==key ? key:recent[key] ?? key
-        return HStack(spacing:0){
-            Button{s.trigger(id)}label:{
-                CommandIcon(id:id,size:17+size*3).frame(width:23+size*3,height:22+size*3)
-            }.buttonStyle(ToolButtonStyle(active:s.sketchCommand==id)).help(tool(id).title).accessibilityLabel(tool(id).title)
-            if choices.count>1{
-                Menu{
-                    ForEach(choices,id:\.self){choice in
-                        Button(tool(choice).title){recent[key]=choice;s.trigger(choice)}
-                    }
-                }label:{Image(systemName:"arrowtriangle.down.fill").font(.system(size:6)).foregroundStyle(ink).frame(width:10,height:20)}
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tool(key).title+"选项")
-            }else{Color.clear.frame(width:11,height:1)}
+    private var pacing:CGFloat{min(size,max(0,(available-905)/115))}
+    private var row:CGFloat{22+3*pacing}
+    private var ready:Bool{s.sketching && !s.sketchBlank && s.transformEdit==nil}
+    private var canConvert:Bool{s.info["basis"] != nil && (!s.sketching || s.sketchBlank)}
+    private var compact:Bool{available<990}
+    private func enabled(_ id:String)->Bool{
+        switch id{
+        case "sketchFillet","trim","extend","moveSketch","copySketch","rotateSketch","scaleSketch",
+             "mirrorSketch","linearSketch","polarSketch","repairSketch","relations","addRelation",
+             "sketchOffset","solve":return ready
+        case "convert","convertAll":return canConvert
+        case "surfaceSketchOffset":return ready || canConvert
+        case "sketchText","sketchPoint","construction","shadedSketch":return s.sketching
+        case "smart":return s.sketching || !s.parts.isEmpty
+        default:return true
         }
     }
-    private func large(_ id:String,_ label:String,_ active:Bool=false,_ enabled:Bool=true)->some View{
-        Button{s.trigger(id)}label:{
-            VStack(spacing:3){
-                CommandIcon(id:id=="sketch" && s.sketching ? "exitSketch":id,size:22+size*5)
-                Text(label).multilineTextAlignment(.center).lineLimit(2).frame(height:31,alignment:.top)
-            }.frame(width:58+size*4,height:66+9*size)
-        }.buttonStyle(ToolButtonStyle(active:active)).disabled(!enabled)
-            .accessibilityLabel(label.replacingOccurrences(of:"\n",with:"")).help(label.replacingOccurrences(of:"\n",with:""))
+    private func options(_ choices:[String],key:String,vertical:Bool)->some View{
+        Menu{
+            ForEach(choices,id:\.self){id in
+                Button(tool(id).title){
+                    if !vertical{recent[key]=id}
+                    s.trigger(id)
+                }.disabled(!enabled(id))
+            }
+        }label:{
+            Image(systemName:"arrowtriangle.down.fill").resizable().scaledToFit().frame(width:5,height:4)
+                .foregroundStyle(ink).frame(width:vertical ? 21:8,height:vertical ? 8:row)
+        }.menuIndicator(.hidden).menuStyle(.borderlessButton).controlSize(.mini).tint(ink).fixedSize()
+            .accessibilityLabel(tool(key).title+"选项").help(tool(key).title+"选项")
+    }
+    private func flyout(_ choices:[String])->some View{
+        let key=choices[0]
+        let id=choices.contains(s.sketchCommand) ? s.sketchCommand:recent[key] ?? key
+        return HStack(spacing:0){
+            Button{if id=="sketchPoint"{s.startPins()}else{s.trigger(id)}}label:{
+                CommandIcon(id:id=="construction" ? "lineCenter":id,size:17+3*pacing).frame(width:row,height:row)
+            }.buttonStyle(ToolButtonStyle(active:s.sketchCommand==id))
+                .disabled(!enabled(id)).help(tool(id).title).accessibilityLabel(tool(id).title)
+            if key=="sketchPoint"{
+                Menu{
+                    Button("点"){s.startPins()}
+                    Button("输入坐标…"){s.trigger("sketchPoint")}
+                }label:{Image(systemName:"arrowtriangle.down.fill").resizable().frame(width:5,height:4)}
+                .menuIndicator(.hidden).menuStyle(.borderlessButton).controlSize(.mini)
+                .tint(ink).fixedSize().frame(width:9,height:row).disabled(!s.sketching)
+            }else if choices.count>1{options(choices,key:key,vertical:false)}
+            else{Color.clear.frame(width:9,height:row)}
+        }
+    }
+    private func button(_ id:String,_ label:String,width:CGFloat=35,active:Bool=false,menu:[String]=[])->some View{
+        VStack(spacing:0){
+            Button{
+                if id=="smart" && !s.sketching {s.trigger("dim")}else{s.trigger(id)}
+            }label:{
+                VStack(spacing:2){
+                    CommandIcon(id:id=="sketch" && s.sketching ? "exitSketch":id,size:19+4*pacing)
+                    Text(label).multilineTextAlignment(.center).lineLimit(3)
+                        .minimumScaleFactor(0.87).fixedSize(horizontal:false,vertical:true)
+                    Spacer(minLength:0)
+                }.padding(.top,2).frame(width:width+5*pacing,height:3*row-(menu.isEmpty ? 0:9))
+            }.buttonStyle(ToolButtonStyle(active:active)).disabled(!enabled(id))
+                .accessibilityLabel(label.replacingOccurrences(of:"\n",with:"")).help(tool(id).title)
+            if !menu.isEmpty{options(menu,key:id,vertical:true).frame(height:9)}
+        }
+    }
+    private func stackItem(_ id:String,options choices:[String]=[])->some View{
+        HStack(spacing:1){
+            Button{s.trigger(id)}label:{
+                HStack(spacing:4){
+                    CommandIcon(id:id,size:17+pacing*3)
+                    Text(tool(id).title).lineLimit(1).minimumScaleFactor(0.89)
+                    Spacer(minLength:0)
+                }.frame(width:compact ? 101:111+size*3,height:row)
+            }.buttonStyle(ToolButtonStyle(active:s.transformEdit?.kind.rawValue==id)).disabled(!enabled(id))
+                .help(tool(id).title)
+            if !choices.isEmpty{options(choices,key:id,vertical:false)}
+        }
     }
     var body:some View{
-        let ready=s.sketching && !s.sketchBlank
-        let wide=available>=1000+size*65
-        HStack(spacing:3){
-            large("sketch",s.sketching ? "退出草图":"草图绘制",s.choosingPlane)
-            large("smart","智能尺寸",s.smartDimension,s.sketching)
-            Divider().padding(.vertical,3)
+        HStack(spacing:1){
+            button("sketch",s.sketching ? "退出\n草图":"草图\n绘制",width:32,active:s.choosingPlane,menu:["sketch","pad","cut","revolve"])
+            button("smart","智能\n尺寸",width:32,active:s.smartDimension,menu:["smart","dim"])
+            Divider()
             ForEach(columns.indices,id:\.self){i in
-                VStack(spacing:0){
-                    ForEach(columns[i],id:\.self){group in flyout(group)}
-                }
+                VStack(spacing:0){ForEach(columns[i],id:\.self){group in flyout(group)}}
             }
-            Divider().padding(.vertical,3)
-            large("trim","剪裁实体",s.trimming,ready)
-            large("convert","转换实体\n引用",false,s.sketching || s.focus != nil)
-            large("sketchOffset","等距实体",s.adjustment.command=="sketchOffset",ready)
+            button("trim","剪裁实\n体",width:39,active:s.trimming,menu:["trim","extend"])
+            button("convert","转换实\n体引用",width:44,menu:["convert","convertAll"])
+            button("sketchOffset","等距\n实体",active:s.adjustment.command=="sketchOffset")
+            button("surfaceSketchOffset","曲面\n上偏\n移",width:31)
             VStack(alignment:.leading,spacing:0){
-                ForEach(["extend","sketchFillet","convertAll"],id:\.self){id in
-                    Button{s.trigger(id)}label:{
-                        HStack(spacing:3){CommandIcon(id:id,size:17+size*3);Text(tool(id).title).lineLimit(1);Spacer(minLength:0)}
-                            .frame(width:99+size*3,height:22+size*3)
-                    }.buttonStyle(ToolButtonStyle()).disabled(!ready && id != "convertAll")
-                }
+                stackItem("mirrorSketch")
+                stackItem("linearSketch",options:["linearSketch","polarSketch"])
+                stackItem("moveSketch",options:["moveSketch","copySketch","rotateSketch","scaleSketch"])
             }
-            Divider().padding(.vertical,3)
-            large("relations","显示/删除\n几何关系",s.floatingBar=="relations",ready)
-            large("addRelation","添加几何\n关系",false,ready)
-            if wide{large("solve","求解草图",false,ready)}
-            Divider().padding(.vertical,3)
-            VStack(alignment:.leading,spacing:0){
-                ForEach(["snap","autoRelations","shaded"],id:\.self){id in
-                    let label=id=="shaded" ? "上色草图轮廓":tool(id).title
-                    let on=id=="shaded" ? s.shadeProfiles:id=="snap" ? s.snap:s.curves.automatic
-                    Button{if id=="shaded"{s.shadeProfiles.toggle()}else{s.trigger(id)}}label:{
-                        HStack(spacing:3){CommandIcon(id:id,size:17+size*3);Text(label).lineLimit(1);Spacer(minLength:0)}
-                            .frame(width:103+size*3,height:22+size*3)
-                    }.buttonStyle(ToolButtonStyle(active:on)).accessibilityLabel(label)
-                }
-            }
-            if wide{
-                Divider().padding(.vertical,3)
-                large("pad","拉伸\n凸台/基体")
-                large("cut","拉伸切除")
-            }else{
-                Menu{
-                    ForEach(["pad","cut","solve"],id:\.self){id in Button(tool(id).title){s.trigger(id)}}
-                }label:{Image(systemName:"chevron.right.2").frame(width:20)}
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多命令")
-            }
+            Divider()
+            button("relations","显示/删除\n几何关系",width:61,active:s.floatingBar=="relations",menu:["relations","addRelation","autoRelations","solve"])
+            button("repairSketch","修复\n草图",width:33)
+            button("snap","快速\n捕捉",width:33,active:s.snap,menu:["snap","autoRelations"])
+            button("rapidSketch","快速\n草图",width:33,active:s.rapidSketch)
+            button("instant2D","Instant2D",width:59,active:s.instant2D)
+            button("shadedSketch","上色\n草图\n轮廓",width:34,active:s.shadeProfiles && s.sketching)
             Spacer(minLength:0)
-        }.padding(.horizontal,6).font(.system(size:12))
+        }.padding(.horizontal,5).font(.system(size:compact ? 11.5:12))
     }
 }

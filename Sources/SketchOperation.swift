@@ -9,7 +9,7 @@ extension Studio {
         sketching && (smartDimension || quick || !sketchCommand.isEmpty || slotSizing)
     }
     var editingSketchOperation:Bool{
-        editingEntity || trimming || adjustment.active || floatingBar=="relations"
+        editingEntity || trimming || adjustment.active || floatingBar=="relations" || transformEdit != nil
     }
     var entityTitle:String{
         if smartDimension{return "智能尺寸"}
@@ -44,6 +44,7 @@ extension Studio {
         orbit?.window?.makeFirstResponder(orbit)
     }
     func cancelOperation(){
+        if transformEdit != nil{endTransform(cancel:true);return}
         if trimming{finishTrim(cancel:true)}
         else if floatingBar=="relations"{escapeCommand()}
         else if adjustment.active{endAdjustment()}

@@ -91,6 +91,7 @@ final class OrbitView:MouseViewport {
         let main=SCNLight();main.type = .directional;main.intensity=270;sun.light=main;sun.eulerAngles=SCNVector3(-0.32,-0.5,0.25);cameraNode.addChildNode(sun)
     }
     required init?(coder:NSCoder){fatalError()}
+    private var pendingFit=false
     override func fitMouseView(){orient(5)}
     func orient(_ i:Int){
         pivot=nil
@@ -102,6 +103,15 @@ final class OrbitView:MouseViewport {
                 roll=0
                 eye=hypot(d.x,d.y)<1e-8 ? 0:atan2(d.x,-d.y)
                 lift=asin(min(1,max(-1,d.z)))
+            }
+        }else if i==9{
+            // Use the part workspace's trimetric view on creation. An explicit
+            // isometric shortcut still selects the canonical equal-angle axes.
+            roll=0
+            switch UserDefaults.standard.object(forKey:"AxisAxonometric") as? Int {
+            case 0:eye=Double.pi/4;lift=asin(1/sqrt(3.0))
+            case 1:eye=atan(0.5);lift=asin(1.0/3.0)
+            default:eye=atan(0.525);lift=0.542
             }
         }else if i != 5{
             roll=0
@@ -119,7 +129,20 @@ final class OrbitView:MouseViewport {
         focusPoint=SCNVector3(zip(low,high).map{($0+$1)*0.5})
         modelCenter=SIMD3(focusPoint.x,focusPoint.y,focusPoint.z)
         radius=max(1,sqrt(zip(low,high).map{($0-$1)*($0-$1)}.reduce(0,+))/2)
-        let span=radius*1.04*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
+        var span=radius*1.04*max(1.0,Double(bounds.height/max(bounds.width,1)))*(1+(studio?.exploded ?? 0))
+        pendingFit=false
+        if (i==9 || i==5),!pieces.isEmpty,studio?.exploded==0{
+            // SwiftUI can send the initial document before assigning the view
+            // its final size. Defer only that first fit, never a user's zoom.
+            pendingFit=bounds.width<300 || bounds.height<200
+            let axes=cameraAxes
+            let lengths=SIMD3(high[0]-low[0],high[1]-low[1],high[2]-low[2])
+            let dx=simd_dot(simd_abs(axes.columns.0),lengths)
+            let dy=simd_dot(simd_abs(axes.columns.1),lengths)
+            let fraction=studio?.doc.marks?.isEmpty==false ? 0.77:0.865
+            let ratio=pendingFit ? 0.62:bounds.height/bounds.width
+            span=max(0.005,max(dx*ratio,dy)/(2*fraction))
+        }
         cameraNode.camera?.orthographicScale=span
         cameraNode.camera?.zFar=1000*radius;cameraNode.camera?.zNear=0.0001*radius
         let pitch=pow(10.0,floor(log10(radius/3.0)))
@@ -143,7 +166,8 @@ final class OrbitView:MouseViewport {
         let side=cameraNode.convertVector(SCNVector3(scale*0.54,scale*0.54,0),to:nil)
         let other=cameraNode.convertVector(SCNVector3(scale * -0.54,scale*0.54,0),to:nil)
         for node in partNodes.values{
-            if let strokes=node.childNodes.first{
+            node.childNode(withName:"AxisCAD.Facets",recursively:false)?.position=shift
+            if let strokes=node.childNode(withName:"edges",recursively:false){
                 strokes.position=shift
                 if strokes.childNodes.count==2{
                     strokes.childNodes[0].position=side;strokes.childNodes[1].position=other
@@ -216,7 +240,7 @@ final class OrbitView:MouseViewport {
             currentStyle=s.sceneStyle
             if currentStyle==1{scene?.background.contents=NSColor.white}
             else{
-                let shades=currentStyle==0 ? ["FFFFFF","F4F5F7","CBD0D9"]:["FFFFFF","EFF5FB","BED1E4"]
+                let shades=currentStyle==0 ? ["FBFBFB","FFFFFF","DCE0E6","F0F1F3"]:["FFFFFF","EFF5FB","BED1E4"]
                 let bg=NSImage(size:NSSize(width:10,height:720))
                 bg.lockFocus()
                 NSGradient(colors:shades.map{rgb($0)})?.draw(in:NSRect(x:0,y:0,width:10,height:720),angle:90)
@@ -320,7 +344,7 @@ final class OrbitView:MouseViewport {
             camera.screenSpaceAmbientOcclusionBias=max(0.002,radius*0.003)
         }
         floorGrid.isHidden = !s.grid || s.sketching
-        let key="\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
+        let key="\(s.meshLines)\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
         if key + (draftFocus ?? "") != lastShow || isNew || s.exploded != lastExp || painting {
             lastShow=key + (draftFocus ?? "");lastExp=s.exploded
@@ -357,7 +381,8 @@ final class OrbitView:MouseViewport {
                     m.writesToDepthBuffer = !s.wireframe && id != draftFocus
                 }
                 if on && s.focus?.edge==0 && s.focus?.vertex==0 && s.draft?.edgeTreatment != true {tintFace(s.focus,node:highlight,color:"348AFF")}
-                if let e=n.childNodes.first {
+                showFacets(n,enabled:s.meshLines)
+                if let e=n.childNode(withName:"edges",recursively:false) {
                     e.isHidden = edgePreview || (!s.wireframe && !s.drawEdges && n.geometry != nil)
                     e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"0C0D10")
                     e.opacity = 1
@@ -533,6 +558,10 @@ final class OrbitView:MouseViewport {
     }
     override func layout(){
         super.layout()
+        if pendingFit && bounds.width>=300 && bounds.height>=200 && activeSheet==nil{
+            pendingFit=false
+            orient(5)
+        }
         refreshEdges()
         updateSheet()
         guides.needsDisplay=true

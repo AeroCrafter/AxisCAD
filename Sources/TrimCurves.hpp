@@ -4,6 +4,8 @@
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom2dAPI_InterCurveCurve.hxx>
 #include <Geom_Ellipse.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Line.hxx>
 #include <GC_MakeSegment.hxx>
@@ -12,6 +14,12 @@ namespace trimcurve {
 static Handle(Geom_Curve) source(const Plane &plane,NSArray *a){
     need(a.count>=7 && a.count<=8195,"无效的剪裁曲线");
     for(NSNumber *v in a)need(isfinite(v.doubleValue)&&abs(v.doubleValue)<1e7,"曲线坐标无效");
+    if([a[0] intValue]==9){
+        need(a.count==9 || a.count==11,"文字曲线控制点不完整");
+        TColgp_Array1OfPnt poles(1,int((a.count-3)/2));
+        for(int i=1;i<=poles.Upper();i++)poles.SetValue(i,plane.pt([a[1+2*i] doubleValue],[a[2+2*i] doubleValue]));
+        return new Geom_BezierCurve(poles);
+    }
     if([a[0] intValue]==2){
         need(a.count==7,"椭圆参数缺失");
         double x=[a[5] doubleValue],y=[a[6] doubleValue];

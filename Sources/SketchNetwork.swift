@@ -225,12 +225,17 @@ struct SketchNetwork:Equatable,Codable {
 }
 
 extension Feature {
+    var usesNewCurves:Bool{
+        sketchPins?.isEmpty==false || net?.edges.contains(where:{($0.source?.kind ?? 0)>=9})==true ||
+        contours?.contains(where:{$0.net?.edges.contains(where:{($0.source?.kind ?? 0)>=9})==true})==true
+    }
     var hasNetwork:Bool{net != nil || contours?.contains(where:{$0.net != nil})==true}
     mutating func adopt(_ g:SketchNetwork){
         setPlaneOrigin();p["profile"]=8
         net=g;detail=nil;points=[];relations=nil;contours=nil
     }
     func wireRecords(sketch:Bool)throws->[Dict]{
+        if profileIndex==9 && !sketch{return []}
         guard let g=net else{return [try contourRecord()]}
         return try g.paths(allowOpen:sketch).map{ path in
             ["p":p,"basis":basis,"chain":path.chain,"construction":path.guide] as Dict

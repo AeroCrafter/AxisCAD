@@ -296,6 +296,121 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             return (try? Data(contentsOf:dest).count) ?? 0 > 32
         })
     }
+    func motif(){
+        s.choosePlane(.top);s.trigger("sketch")
+        s.sketchBlank=false;s.draft?.p["profile"]=1;s.draft?.p["x"]=12;s.draft?.p["d"]=6
+    }
+    for kind in SketchTransform.allCases{
+        let id=kind.rawValue
+        add(id,empty,"在实际草图中确认"+kind.title+"，核对曲线数量和位置",prepare:motif,run:{
+            if kind == .repair{
+                var graph=SketchNetwork()
+                let line=PlanarCurve(a:UV(0,0),b:UV(4,0))
+                graph.append(line);graph.append(line)
+                s.draft?.adopt(graph)
+            }
+            s.trigger(id)
+            if s.transformEdit?.kind==kind{s.confirmOperation()}
+        },verify:{
+            guard let g=s.draft?.net,s.transformEdit==nil,!g.edges.isEmpty else{return false}
+            let first=g.curve(g.edges[0]),last=g.curve(g.edges.last!)
+            switch kind{
+            case .move:return first.center==UV(37,0)
+            case .copy:return g.edges.count==2 && last.center==UV(37,0)
+            case .linear:return g.edges.count==3 && last.center==UV(62,0)
+            case .polar:return g.edges.count==6 && abs((last.center?.mag ?? 0)-12)<1e-6
+            case .mirror:return g.edges.count==2 && last.center==UV(-12,0)
+            case .rotate:return abs((first.center?.y ?? 0)-sqrt(72))<1e-5
+            case .scale:return abs(first.radius-4.5)<1e-5
+            case .repair:return g.edges.count==1 && first.length==4
+            }
+        })
+    }
+    add("rapidSketch",single,"选择平面后直接进入草图",prepare:{s.tab=6;s.rapidSketch=false},run:{
+        s.trigger("rapidSketch");s.select(face());s.rapidSketch=false
+    },verify:{s.sketching && s.draft?.supportID=="plate"})
+    add("instant2D",empty,"切换尺寸直接编辑状态",prepare:motif,run:{
+        s.instant2D=false;s.trigger("instant2D")
+    },verify:{s.instant2D})
+    add("shadedSketch",empty,"切换草图轮廓上色",prepare:motif,run:{
+        s.shadeProfiles=false;s.trigger("shadedSketch")
+    },verify:{s.shadeProfiles})
+    add("surfaceSketchOffset",single,"转换平面边界并打开等距控制",run:{
+        s.select(face());s.trigger("surfaceSketchOffset")
+    },verify:{s.sketching && s.adjustment.command=="sketchOffset"})
+    for id in ["sketchPoint","sketchText"]{
+        add(id,empty,"建立"+tool(id).title+"后检查图元",prepare:{s.choosePlane(.top);s.trigger("sketch")},run:{
+            s.trigger(id)
+            guard s.workshop==id,s.panel=="partTool" else{return}
+            s.panel=""
+            if id=="sketchPoint"{s.placePin(UV(4,7))}
+            else if let glyphs=try? SketchOutlines.text("O",at:.zero,height:10){s.appendText(glyphs)}
+        },verify:{id=="sketchPoint" ? s.draft?.sketchPins==[UV(4,7)]:(s.draft?.net?.edges.count ?? 0)>2})
+    }
+    let beam=try! MemberSizes().build("member")
+    add("member",empty,"矩形管 40 × 25 × 2，长度 180，核实体积",run:{
+        s.trigger("member");guard s.workshop=="member" else{return}
+        s.panel="";s.rebuild(Project(features:[beam]))
+    },verify:{
+        let m=s.kernel.request(["action":"mass","keys":["member"]])
+        return abs((m["volume"] as? Double ?? 0)-180*(40*25-36*21))<0.0001
+    })
+    add("trimMember",Project(features:[beam]),"剪裁直线结构构件到 120 mm",run:{
+        s.trigger("trimMember");s.draft?.p["depth"]=120;s.apply()
+    },verify:{abs(s.visibleSize[0]-120)<1e-4})
+    add("endCap",single,"从选中平面创建 3 mm 端盖",run:{
+        s.select(face());s.trigger("endCap");s.apply()
+    },verify:{abs(volume()-100*80*23)<1e-5})
+    add("cutList",Project(features:[beam]),"核对切割清单、包围框和数量",run:{s.trigger("cutList")},
+        verify:{s.workshop=="cutList" && s.cutRows.count==1 && s.cutRows[0][2]=="1"})
+    add("meshLines",single,"在三维窗口切换三角形边线覆盖层",run:{
+        s.meshLines=false;s.trigger("meshLines")
+    },verify:{
+        let ok=s.meshLines && s.orbit?.partNodes["plate"]?.childNode(withName:"AxisCAD.Facets",recursively:false) != nil
+        s.meshLines=false;return ok
+    })
+    add("meshReport",single,"检查长方体十二个三角面及表面积",run:{s.trigger("meshReport")},verify:{
+        let r=FacetReport(s.inspectionBodies)
+        return s.workshop=="meshReport" && r.count==12 && r.degenerate==0 && abs(r.totalArea-23200)<0.005
+    })
+    add("meshSlice",single,"生成实体截面并检查截面结果",run:{s.trigger("meshSlice")},verify:{
+        s.sectionView && !s.sectionBodies.isEmpty
+    })
+    for id in ["note3D","balloon","weldSymbol","datumTag","finishTag"]{
+        add(id,single,"向实体添加"+tool(id).title+"并核对锚点",run:{
+            s.select(face());s.trigger(id);guard s.workshop==id && s.panel=="partTool" else{return}
+            s.panel="";s.addMarks([id],caption:"A")
+        },verify:{s.doc.marks?.first?.kind==id && s.doc.marks?.first?.body=="plate"})
+    }
+    for id in ["boxDims","dimX","dimY","dimZ","edgeDim"]{
+        add(id,single,"核对模型标注记录及实体尺寸",run:{s.select(face());s.trigger(id)},verify:{
+            guard let marks=s.doc.marks,let part=s.parts.first else{return false}
+            return marks.count==(id=="boxDims" ? 3:1) && !marks[0].label(in:part).isEmpty
+        })
+    }
+    add("diameter3D",drilled,"标注圆孔直径 Ø6",run:{
+        for i in 0..<7{
+            s.select(Pick(id:"plate",face:i,point:[3,0,10]))
+            if s.info["diameter"] != nil{break}
+        }
+        s.trigger("diameter3D")
+    },verify:{s.doc.marks?.first?.text=="Ø6"})
+    add("toggleNotes",single,"切换注解可见状态",run:{s.showMarks=false;s.trigger("toggleNotes")},verify:{s.showMarks})
+    for id in ["noteList","savedViews"]{
+        add(id,single,"进入注解与视图管理器",run:{s.trigger(id)},verify:{s.manager==4 && s.treeVisible})
+    }
+    add("capture3D",single,"保存当前视角、缩放、配置和注解状态",run:{s.trigger("capture3D")},verify:{
+        s.doc.views3D?.first?.valid==true
+    })
+    let page=dir.appendingPathComponent("ModelView.pdf")
+    add("viewPDF",single,"将视图和引线输出到 PDF",run:{s.auditDestination=page;s.trigger("viewPDF")},verify:{
+        guard let d=try? Data(contentsOf:page) else{return false}
+        return d.starts(with:Data("%PDF-".utf8)) && d.count>5000
+    })
+    add("localExtensions",empty,"打开本地扩展列表",run:{s.trigger("localExtensions")},
+        verify:{s.workshop=="localExtensions" && s.panel=="partTool"})
+    add("agentTools",empty,"切换本机建模工具窗格",run:{s.trigger("agentTools")},verify:{s.taskPane=="Agent"})
+    add("nativeSetup",single,"打开原生格式写入设置",run:{s.trigger("nativeSetup")},verify:{s.panel=="send"})
     let missing=Set(toolset.flatMap{$0.map(\.id)}).subtracting(cases.map(\.key))
     var rows=["命令\t名称\t结果\t检查内容\t反馈\t验证"]
     var position=0,phase=0,failed=0

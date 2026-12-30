@@ -338,8 +338,19 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
     // The first contour can itself be construction geometry. Retain the
     // original sketch frame for the feature's axis and depth in that case.
     vector<Shape> wires,refs;
+    if(type=="sketch" && [f[@"layoutPoints"] count]){
+        need([f[@"layoutPoints"] count]<=512,"草图点数量超限");
+        Plane base(@{@"basis":f[@"basis"] ?: @[],@"p":@{@"axis":@(val(p,@"axis"))}});
+        for(NSArray *xy in f[@"layoutPoints"]){
+            need(xy.count==2,"无效的草图点");
+            refs.push_back(BRepBuilderAPI_MakeVertex(base.pt([xy[0] doubleValue],[xy[1] doubleValue])).Vertex());
+        }
+    }
     NSArray *all=[@[f] arrayByAddingObjectsFromArray:loops?:@[]];
     for(D loop in all){
+            if(val(loop[@"p"],@"profile")==9){
+                need(type=="sketch","独立的草图点不能拉伸。");continue;
+            }
             if(type=="sketch" && loop[@"chain"]){
                 refs.push_back(profile(Plane(loop),loop));
                 continue;

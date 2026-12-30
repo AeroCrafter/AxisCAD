@@ -23,8 +23,8 @@ struct Tool: Identifiable {
     let id:String, title:String, symbol:String, key:String
     init(_ id:String,_ t:String,_ s:String,_ k:String=""){self.id=id;title=t;symbol=s;key=k}
 }
-let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图"]
-let tabOrder = [0,6,1,2,3,4,5]
+let tabs = ["特征","曲面","钣金","装配体","评估","输出","草图","焊件","网格建模","标注","MBD Dimensions","SOLIDWORKS 插件","MBD"]
+let tabOrder = partPages + [3,5]
 let toolset:[[Tool]] = [
     [Tool("sketch","草图","pencil.and.outline"),Tool("pad","拉伸凸台/基体","cube","E"),Tool("cut","拉伸切除","cube.transparent","X"),Tool("push","移动面","arrow.up.and.down.square"),Tool("hole","异型孔向导","circle.circle","H"),Tool("fillet","圆角","skew"),Tool("chamfer","倒角","triangle"),Tool("shell","抽壳","shippingbox"),Tool("draft","拔模","trapezoid.and.line.vertical"),
      Tool("rib","筋","triangle"),Tool("split","分割","square.split.2x1"),Tool("dome","圆顶","circle.tophalf.filled"),
@@ -41,7 +41,7 @@ let toolset:[[Tool]] = [
      Tool("ellipse","椭圆","oval"),Tool("arc","三点圆弧","circle.bottomhalf.filled","A"),
      Tool("spline","样条曲线","scribble.variable","B"),Tool("slot","直槽口","capsule"),Tool("centerSlot","中心直槽口","capsule.inset.filled"),
      Tool("polygon","多边形","hexagon"),Tool("trim","剪裁实体","scissors"),Tool("extend","延伸实体","arrow.up.right"),Tool("addRelation","添加几何关系","link.badge.plus"),Tool("autoRelations","自动几何关系","point.3.connected.trianglepath.dotted"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("sketchFillet","草图圆角","angle"),Tool("construction","构造线","line.diagonal"),Tool("relations","显示/删除几何关系","link"),
-     Tool("solve","求解草图","checkmark.circle"),Tool("snap","网格捕捉","grid")]]
+     Tool("solve","求解草图","checkmark.circle"),Tool("snap","网格捕捉","grid")]+sketchActions] + extraPartTools
 func tool(_ k:String)->Tool {toolset.flatMap{$0}.first{$0.id==k} ?? Tool(k,k=="import" ? "导入":"特征","cube")}
 let sections0:[[Double]]=[[0,0,0,62,62,2],[22,3,0,68,58,2],[48,7,0,45,37,2],[76,9,0,19,19,2]]
 let sweep0:[[Double]]=[[-37,-18,0],[-23,8,4],[0,15,12],[24,-8,23],[36,6,33]]
@@ -59,6 +59,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var net:SketchNetwork?
     var planeID:String?
     var supportID:String?
+    var sketchPins:[UV]?
     var contours:[SketchContour]?
     var detail:SketchDetail?
     var openings:[[Double]]?
@@ -88,6 +89,10 @@ struct Feature: Codable, Identifiable, Equatable {
                 throw StatusError(name+" · 缺少支撑面，请重新选择草图平面。")
             }
             out["supportID"]=supportID
+        }
+        if kind=="sketch",let pins=sketchPins{
+            guard pins.count<=512,pins.allSatisfy({abs($0.x)<1e6 && abs($0.y)<1e6}) else{throw StatusError("草图点无效。")}
+            out["layoutPoints"]=pins.map{[$0.x,$0.y]}
         }
         out["sketchSource"]=sketchID
         out["sourcePose"]=sourcePose
@@ -171,6 +176,8 @@ struct Project:Codable,Equatable{
     var currentConfig:String?
     var configurations:[String:ModelConfig]?
     var rollbackBefore:String?
+    var marks:[PartAnnotation]?
+    var views3D:[CapturedView]?
     static func constrained()->Project{
         var a=Feature("pad","全约束矩形",["w":84,"h":58,"depth":6],"","base")
         a.rectangleRelations()
