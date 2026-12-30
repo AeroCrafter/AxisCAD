@@ -12,6 +12,7 @@ struct NativeOpening: Decodable {
     let references: [String:String]?
     let extrusion: NativeSimpleExtrusion?
     let ring: Ring?
+    let replay: NativeReplay?
 
     struct Design {
         let project: Project
@@ -21,10 +22,18 @@ struct NativeOpening: Decodable {
 
     static func read(_ file: URL, in folder: URL) throws -> Design? {
         let json = folder.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at:json) }
+        let proof=json.appendingPathExtension("brep")
+        defer {
+            try? FileManager.default.removeItem(at:json)
+            try? FileManager.default.removeItem(at:proof)
+        }
         var data = Data()
         try NativeSWEngine.run(["editable",file.path,json.path],report:{ data = $0 })
         guard let info = try JSONDecoder().decode(Self?.self, from:data) else { return nil }
+        if let plan=info.replay{
+            let project=try plan.verifiedProject(proof:proof,in:folder)
+            return Design(project:project, input:info, target:nil)
+        }
         if let spec = info.extrusion {
             var project = try spec.project()
             if let material = info.ring?.material, material.valid { project.material = material }
@@ -144,6 +153,9 @@ extension Studio {
                         }
                     }
                     self.nativeTarget = design.target
+                    if let replay=design.input.replay{
+                        self.nativeReplay=NativeReplaySource(url:file,sha:design.input.sha,plan:replay,baseline:self.doc)
+                    }
                     if let ring = design.input.ring {
                         self.nativeRing = NativeRingSource(url:file, baseline:self.doc,
                                                            values:ring.values, sha:design.input.sha)
@@ -152,7 +164,9 @@ extension Studio {
                     self.treeVisible = true
                     self.manager = 0
                     self.remember(file)
-                    if design.input.extrusion == nil {
+                    if let replay=design.input.replay{
+                        self.show("已核对并重建 \(replay.steps.count) 项原始草图和特征 · \(replay.fields.count) 项尺寸可回写")
+                    } else if design.input.extrusion == nil {
                         self.show("已打开设计历史 · 双击草图或特征即可编辑")
                     } else if self.nativeRing != nil {
                         self.show("可编辑原始直径和拉伸深度 · 其他改动请另存为")

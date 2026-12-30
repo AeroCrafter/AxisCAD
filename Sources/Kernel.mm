@@ -1117,6 +1117,7 @@ static D flow(const Shape&body,D args){
 #include "PhysicalProperties.hpp"
 #include "ShapeLinks.hpp"
 #include "SketchSupport.hpp"
+#include "NativeReplay.hpp"
 #include "Constraints.hpp"
 #include "VolumeFlow.hpp"
 // A derived sketch needs the body immediately before the sketch, not the
@@ -1140,6 +1141,7 @@ struct BoundaryStage {
     @autoreleasepool {
         try{
             NSString* action=args[@"action"];
+            if([action isEqual:@"verifyNativeHistory"])return nativeReplay::verify(args);
             if([action isEqual:@"trimCurve"])return trimcurve::query(args);
             if([action isEqual:@"sketch"])return solve::sketch(args);
             if([action isEqual:@"referencePick"]){

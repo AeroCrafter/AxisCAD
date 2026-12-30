@@ -25,6 +25,14 @@ private func tabCapture(_ studio:Studio,_ folder:URL,_ name:String){
 
 func tabsSmoke(_ book:DocumentBook,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
+    if let input=ProcessInfo.processInfo.environment["AXIS_REPLAY_PARTS"]{
+        nativeReplayWindow(book,dir,URL(fileURLWithPath:input),capture:tabCapture)
+        return
+    }
+    if let inputs=ProcessInfo.processInfo.environment["AXIS_REPLAY_FIXTURES"]{
+        nativeReplayBatch(dir, URL(fileURLWithPath:inputs))
+        return
+    }
     let initial=book.current
     let env=ProcessInfo.processInfo.environment
     if let root=env["AXIS_NATIVE_UNIFIED"]{nativeUnifiedSmoke(book,dir,URL(fileURLWithPath:root),capture:tabCapture);return}

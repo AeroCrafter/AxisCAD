@@ -20,6 +20,7 @@ final class Studio:ObservableObject {
     var openedFrom:URL?
     var inspectOriginal = false
     var nativeRing:NativeRingSource?
+    var nativeReplay:NativeReplaySource?
     @Published var expandedProfiles=Set<String>()
     var cachedView:OrbitView?
     @Published var native:NativeDocument?
@@ -201,7 +202,7 @@ final class Studio:ObservableObject {
             if history.count>60{history.removeFirst()}
             if mode != 4{dirty=mode != 3}
             mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
-            if mode==3{nativeTarget=nil;nativeRing=nil;expandedProfiles=[];archiveHash=nil;drawingDestination=nil}
+            if mode==3{nativeTarget=nil;nativeRing=nil;nativeReplay=nil;expandedProfiles=[];archiveHash=nil;drawingDestination=nil}
             if mode==0 && savedSketch?.project==next{dirty=false}
             savedSketch=nil
             let pending=draft

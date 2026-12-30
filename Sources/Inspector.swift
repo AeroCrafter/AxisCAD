@@ -77,6 +77,9 @@ struct Inspector:View{
                     if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
                     if f.kind=="paint"{FinishEditor(f:$f)}
                     if f.isProfile && s.sketching {
+                        if let source=s.nativeReplay,f.kind=="sketch" {
+                            NativeSketchDimensions(s:s,source:source,sketch:f)
+                        }
                         if let inner=f.convertInner {
                             Caption("几何关系")
                             HStack {

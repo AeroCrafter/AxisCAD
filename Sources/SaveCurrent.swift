@@ -100,7 +100,7 @@ extension Studio {
     func noteSaved(_ project:Project,file:URL){
         name=file.deletingPathExtension().lastPathComponent
         savedSketch=sketching ? draft.map{SketchSave(sketch:$0,blank:sketchBlank,project:project)}:nil
-        dirty=false;openedFrom=nil;nativeRing=nil
+        dirty=false;openedFrom=nil;nativeRing=nil;nativeReplay=nil
         remember(file);show("已保存 "+file.lastPathComponent)
     }
     func saveProject(_ file:URL,project:Project)throws{
@@ -159,6 +159,10 @@ extension Studio {
         do{
             if !asCopy, nativeFileURL != nil, !unsaved {
                 show("文件已是最新版本")
+                return
+            }
+            if let source=nativeReplay {
+                saveReplay(source,project:try projectForSave(),copy:asCopy)
                 return
             }
             if !asCopy, let source=nativeRing {

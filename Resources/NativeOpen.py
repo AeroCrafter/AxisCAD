@@ -62,7 +62,13 @@ def editable(source, destination):
     elif ext == ".sldprt" and len(raw) <= 32 * 1024**2:
         import NativeSimple
 
-        spec = NativeSimple.reconstruct(source, raw)
+        try:
+            spec = NativeSimple.reconstruct(source, raw)
+        except (ValueError, KeyError, IndexError, OSError, RuntimeError, ArithmeticError, struct.error, zlib.error):
+            import NativeReplay
+            plan = NativeReplay.plan(source, raw, destination.with_suffix(destination.suffix + ".brep"))
+            depth.check(depth.digest(source.read_bytes()) == sha, "读取期间文件已更改。")
+            return dict(sha=sha, replay=plan)
         result = dict(sha=sha, extrusion=spec)
         try:
             result["ring"] = original_ring(source, raw, spec)
