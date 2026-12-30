@@ -987,7 +987,7 @@ static D details(const Shape&s,int face,P p){
     return d;
 }
 
-// Orthographic hidden-line extraction. Drawing curves are sampled for display and PDF only.
+// Keep projected circles and trimmed arcs analytic for drawing and DXF export.
 #include "ReferencePick.hpp"
 static NSArray* projections(const Shape&s){
     NSMutableArray *views=[NSMutableArray array];
@@ -1004,8 +1004,20 @@ static NSArray* projections(const Shape&s){
                     auto e=TopoDS::Edge(j.Current());if(BRep_Tool::Degenerated(e))continue;
                     BRepAdaptor_Curve curve(e);
                     NSMutableArray*pts=[NSMutableArray arrayWithObject:@(pass>1?1:0)];
-                    if(curve.GetType()==GeomAbs_Circle&&abs(curve.LastParameter()-curve.FirstParameter()-M_PI*2)<1.e-6){
-                        auto c=curve.Circle();[pts addObjectsFromArray:@[@(c.Location().X()),@(c.Location().Y()),@(c.Radius())]];
+                    if(curve.GetType()==GeomAbs_Circle){
+                        const auto c=curve.Circle();
+                        const auto center=c.Location();
+                        [pts addObjectsFromArray:@[@(center.X()),@(center.Y()),@(c.Radius())]];
+                        double first=curve.FirstParameter(),last=curve.LastParameter();
+                        if(last-first<2*M_PI-1.e-9){
+                            // DXF uses counterclockwise angles from +X, independent of the curve frame.
+                            if(c.Axis().Direction().Z()<0)std::swap(first,last);
+                            for(double t:{first,last}){
+                                const auto p=curve.Value(t);
+                                double degrees=atan2(p.Y()-center.Y(),p.X()-center.X())*180/M_PI;
+                                [pts addObject:@(degrees<0 ? degrees+360 : degrees)];
+                            }
+                        }
                     }else for(auto a:samples(e)){[pts addObject:@(a.X())];[pts addObject:@(a.Y())];}
                     if(pts.count>=4)[paths addObject:pts];
                 }

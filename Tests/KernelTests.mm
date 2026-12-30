@@ -25,11 +25,28 @@ static void check(bool ok,const char*tag){printf("%s %s\n",ok?"PASS":"FAIL",tag)
 #include "Machining.mm.inc"
 #include "Direct.mm.inc"
 #include "Properties.mm.inc"
+static void checkSlotProjection(){
+    // The two round ends cross different quadrants and one sweep wraps through zero.
+    NSArray *top=R(@{@"action":@"export",@"keys":@[@"a"],@"format":@"drawing"})[@"views"][0];
+    int arcs=0,lines=0;
+    for(NSArray *path in top){
+        if([path[0] intValue])continue;
+        if(path.count==5){++lines;continue;}
+        check(path.count==6 && fabs([path[3] doubleValue]-4)<1.e-7,"slot preserves analytic 4 mm radius");
+        double start=[path[4] doubleValue],end=[path[5] doubleValue];
+        double sweep=fmod(end-start+360,360),mid=(start+sweep/2)*M_PI/180;
+        double outward=cos(mid)*[path[1] doubleValue]+sin(mid)*[path[2] doubleValue];
+        check(fabs(sweep-180)<1.e-7 && fabs(outward-12)<1.e-7,"projected semicircle faces outwards");
+        ++arcs;
+    }
+    check(arcs==2 && lines==2,"rotated slot projects to two arcs and two straight edges");
+}
 int main(int argc,char**argv){@autoreleasepool{
     engine=[AxisKernel new];wallShellTests();convertedBoundaryTests();sketchSupportTests();faceBlendsTests();edgeSetTests();shapeLinksTests();revolveLimitTests();endConditionTests();physicalTests();directTests();machiningTests();guideTests();modelingTests();relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
     auto slot=op(@"a",@"pad",@{@"profile":@6,@"span":@24,@"d":@8,@"rotation":@37,@"depth":@-7,@"secondDir":@1,@"depth2":@3,@"startOffset":@2});
     NSDictionary *data=build(@[slot])[0][@"mesh"];
     check(fabs(volume()-10*(24*8+16*M_PI))<1e-5 && fabs([data[@"lo"][2] doubleValue]+5)<1e-5 && fabs([data[@"hi"][2] doubleValue]-5)<1e-5,"rotated obround, signed start and asymmetric extrusion");
+    checkSlotProjection();
     build(@[op(@"a",@"pad",@{@"profile":@7,@"sides":@6,@"d":@20,@"rotation":@15,@"depth":@4})]);
     check(fabs(volume()-600*sqrt(3.0))<1e-5,"analytic hexagonal prism");
     check([engine request:@{@"action":@"build",@"features":@[op(@"a",@"pad",@{@"profile":@7,@"sides":@2})]}][@"error"] && fabs(volume()-600*sqrt(3.0))<1e-5,"invalid polygon leaves previous model intact");

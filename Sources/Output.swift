@@ -53,6 +53,18 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL,_ 
         var xs=[Double](),ys=[Double]()
         for p in paths where p.count>=4{
             if p.count==4{xs += [p[1]-p[3],p[1]+p[3]];ys += [p[2]-p[3],p[2]+p[3]]}
+            else if p.count==6 {
+                // An arc can cross 0°. Only include extrema on the trimmed sweep.
+                let start=p[4], end=p[5] < start ? p[5]+360 : p[5]
+                func include(_ degrees:Double) {
+                    let angle=degrees * .pi / 180
+                    xs.append(p[1]+p[3]*cos(angle))
+                    ys.append(p[2]+p[3]*sin(angle))
+                }
+                include(start)
+                include(end)
+                for angle in stride(from:ceil(start/90)*90,through:end,by:90) { include(angle) }
+            }
             else{for j in stride(from:1,to:p.count-1,by:2){xs.append(p[j]);ys.append(p[j+1])}}
         }
         guard let xmin=xs.min(),let xmax=xs.max(),let ymin=ys.min(),let ymax=ys.max() else{continue}
@@ -63,6 +75,10 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL,_ 
             ctx.setStrokeColor((p[0]>0 ? rgb("879BAA"):black).cgColor);ctx.setLineDash(phase:0,lengths:p[0]>0 ? [3,2]:[]);ctx.setLineWidth(p[0]>0 ? 0.45:0.88)
             ctx.beginPath()
             if p.count==4{ctx.addEllipse(in:CGRect(origin:q(p[1]-p[3],p[2]-p[3]),size:CGSize(width:2*p[3]*factor,height:2*p[3]*factor)))}
+            else if p.count==6 {
+                ctx.addArc(center:q(p[1],p[2]),radius:p[3]*factor,
+                           startAngle:p[4] * .pi / 180,endAngle:p[5] * .pi / 180,clockwise:false)
+            }
             else{ctx.move(to:q(p[1],p[2]));for j in stride(from:3,to:p.count-1,by:2){ctx.addLine(to:q(p[j],p[j+1]))}}
             ctx.strokePath()
         }
