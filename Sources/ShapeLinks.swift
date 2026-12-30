@@ -35,7 +35,9 @@ extension Feature {
             if path.count==1{p[slot]=Double(mark.index);continue}
             guard path.count==2 else{continue}
             let side=path[0],field=path[1]
-            if side=="arrayAxis",arraySpec?.first.id.uuidString==field{
+            if side=="surface",let i=surfaceSpec?.items.firstIndex(where:{$0.id.uuidString==field}){
+                surfaceSpec?.items[i].index=mark.index
+            }else if side=="arrayAxis",arraySpec?.first.id.uuidString==field{
                 if arraySpec?.first.edge != nil{arraySpec?.first.edge=mark.index}else{arraySpec?.first.face=mark.index}
             }else if side=="arrayAxis",arraySpec?.second?.id.uuidString==field{
                 if arraySpec?.second?.edge != nil{arraySpec?.second?.edge=mark.index}else{arraySpec?.second?.face=mark.index}

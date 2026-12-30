@@ -19,6 +19,7 @@ static void check(bool ok,const char*tag){printf("%s %s\n",ok?"PASS":"FAIL",tag)
 #include "ConvertedBoundary.mm.inc"
 #include "WallShell.mm.inc"
 #include "MirrorFeatures.mm.inc"
+#include "SurfaceOps.mm.inc"
 #include "Wizard.mm.inc"
 #include "FeatureArray.mm.inc"
 #include "Modeling.mm.inc"
@@ -45,7 +46,7 @@ static void checkSlotProjection(){
     check(arcs==2 && lines==2,"rotated slot projects to two arcs and two straight edges");
 }
 int main(int argc,char**argv){@autoreleasepool{
-    engine=[AxisKernel new];wizardTests();featureArrayTests();mirrorFeatureTests();wallShellTests();convertedBoundaryTests();sketchSupportTests();faceBlendsTests();edgeSetTests();shapeLinksTests();revolveLimitTests();endConditionTests();physicalTests();directTests();machiningTests();guideTests();modelingTests();relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
+    engine=[AxisKernel new];surfaceTests();wizardTests();featureArrayTests();mirrorFeatureTests();wallShellTests();convertedBoundaryTests();sketchSupportTests();faceBlendsTests();edgeSetTests();shapeLinksTests();revolveLimitTests();endConditionTests();physicalTests();directTests();machiningTests();guideTests();modelingTests();relationTests();test3D();testStrip();auto plate=op(@"a",@"pad",@{@"w":@40,@"h":@20,@"depth":@2});
     auto slot=op(@"a",@"pad",@{@"profile":@6,@"span":@24,@"d":@8,@"rotation":@37,@"depth":@-7,@"secondDir":@1,@"depth2":@3,@"startOffset":@2});
     NSDictionary *data=build(@[slot])[0][@"mesh"];
     check(fabs(volume()-10*(24*8+16*M_PI))<1e-5 && fabs([data[@"lo"][2] doubleValue]+5)<1e-5 && fabs([data[@"hi"][2] doubleValue]-5)<1e-5,"rotated obround, signed start and asymmetric extrusion");

@@ -215,7 +215,25 @@ static D bind(const Model &m,D f){
         need(isfinite(index) && index>=0 && index<10000000 && floor(index)==index,"支撑面编号无效。");
         param(@"supportFace",support,Face);
     }
-    if([kind isEqual:@"fillet"] && val(input,@"blendStyle")){
+    if(f[@"surfaceSpec"]){
+        NSMutableDictionary *spec=[f[@"surfaceSpec"] mutableCopy];
+        for(NSString *slot in @[@"faces",@"edges"]){
+            bool edge=[slot isEqual:@"edges"];
+            NSString *field=edge?@"edge":@"face";
+            NSMutableArray *refs=[NSMutableArray array];
+            for(D row in spec[slot]){
+                NSMutableDictionary *ref=[row mutableCopy];
+                NSString *key=[@"surface." stringByAppendingString:ref[@"id"] ?: @""];
+                double n=val(ref,field,-1);
+                need(n>=(edge?1:0) && floor(n)==n && ref[@"body"] && ref[@"id"],"曲面几何参考无效。");
+                if(!edge)need([ref[@"body"] isEqual:target],"请选择同一对象的面。");
+                ref[field]=@(r.resolve(key,ref[@"body"],edge?Edge:Face,int(n)));
+                [refs addObject:ref];
+            }
+            spec[slot]=refs;
+        }
+        out[@"surfaceSpec"]=spec;
+    }else if([kind isEqual:@"fillet"] && val(input,@"blendStyle")){
         param(@"sideA",target,Face);param(@"sideB",target,Face);
         if(val(input,@"blendStyle")==2)param(@"middleFace",target,Face);
     }else if([kind isEqual:@"fillet"] || [kind isEqual:@"chamfer"]){

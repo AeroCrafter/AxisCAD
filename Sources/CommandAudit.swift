@@ -270,6 +270,28 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     add("intersect",pair,"求相交区域并核对体积",run:{
         s.focus=Pick(id:"plate");s.second=Pick(id:"slider");s.trigger("intersect");s.apply()
     },verify:{s.parts.count==1 && abs(volume()-3900)<0.001})
+    let capExample=Project.sealedCase()
+    let opened=Project(features:Array(capExample.features.prefix(2)))
+    let capped=Project(features:Array(capExample.features.prefix(3)))
+    for key in ["planar","fillSurface"]{
+        add(key,opened,"补齐单一矩形开口，核对 3200 平方毫米面积",run:{s.trigger(key);s.apply()},verify:{
+            guard s.parts.count==2,let part=s.parts.first(where:{$0.id != "block"}) else{return false}
+            let out=s.kernel.request(["action":"info","id":part.id,"point":[0,0,10]])
+            return part.sheetBody && abs((out["area"] as? Double ?? 0)-3200)<1e-5
+        })
+    }
+    add("knit",capped,"缝合并生成封闭实体，核对体积",run:{
+        s.trigger("knit");s.draft?.surfaceSpec?.bodies=["block","lid"];s.draft?.surfaceSpec?.solid=true;s.apply()
+    },verify:{s.parts.count==1 && abs(volume()-32000)<1e-5})
+    add("offsetSurface",single,"等距顶面并核对保留的原始实体",run:{
+        s.select(face());s.trigger("offsetSurface");s.draft?.p["t"]=3;s.apply()
+    },verify:{s.parts.count==2 && s.parts.contains(where:{$0.sheetBody && abs($0.lo[2]-23)<1e-5})})
+    let profile=Feature("sketch","测试草图",["w":20,"h":10,"z":10],"","section")
+    var mid=Feature("planar","平面区域",[:],"","mid")
+    mid.surfaceSpec=SurfaceRecipe();mid.setSurfaceSketch(profile)
+    add("thickCut",Project(features:[stock,profile,mid]),"以平面曲面为中心两侧各切 1 mm",run:{
+        s.trigger("thickCut");s.draft?.surfaceSpec?.both=true;s.apply()
+    },verify:{s.parts.count==1 && abs(volume()-159600)<1e-4})
     let tube=Feature("surface","圆柱面",["profile":1,"d":16,"depth":20],"","wall")
     add("thicken",Project(features:[tube]),"加厚圆柱面得到空心管",run:{s.trigger("thicken");s.draft?.p["thickness"]=2;s.apply()},verify:{
         let v=volume()

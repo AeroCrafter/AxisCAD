@@ -479,6 +479,7 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
         if(refs.empty())return wire;
         refs.push_back(wire);return compound(refs);
     }
+    if(type=="planar")return face;
     if(type=="revolve")return turn::revolve(val(p,@"solid",1)?face:wire,f,history,pl);
     need(abs(depth)>.0001,"拉伸长度不能为零");
     Shape seed=type=="surface"?Shape(wire):Shape(face);
@@ -792,6 +793,7 @@ static Shape terminatedShape(const Model &model,D f){
 #include "PatternKernel.hpp"
 #include "MirrorFeatures.hpp"
 #include "FeatureArray.hpp"
+#include "SurfaceFeatures.hpp"
 static Shape placed(const Shape&shape,NSArray*values){
         if(!values.count)return shape;
         need(values.count==12,"固定位置数据不完整");
@@ -810,6 +812,7 @@ static void build(Model&m,D f){
     D p=f[@"p"];if([f[@"skip"] boolValue])return;
     auto put=[&](string id,Shape s,string name,string c){need(!s.IsNull(),"运算没有返回实体");m[id]={s,name,c};};
     string title=str(f[@"name"]),col=str(f[@"color"]);
+    if(f[@"surfaceSpec"]){surfaceOps::apply(m,f);return;}
     if(kind=="import"){
         bool assembly=false;
         Shape all=readCAD(f[@"file"],&assembly);
@@ -1223,6 +1226,22 @@ struct BoundaryStage {
                     mesh[@"newFaces"]=mirrorFeature::previewFaces(base,preview);
                 }
                 return @{@"mesh":mesh,@"count":@(changed.size())};
+            }
+            if([action isEqual:@"surfacePreview"]){
+                const int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"请选择已有草图、曲面或实体。");
+                Model trial=_steps[before-1];
+                D f=linkedShape::bind(trial,args[@"feature"]);
+                auto surface=surfaceOps::apply(trial,f);
+                NSMutableDictionary *mesh=[tessellate(surface) mutableCopy];
+                auto kind=str(f[@"kind"]);
+                if(kind=="heal" || kind=="thickCut"){
+                    auto previous=get(_steps[before-1],str(f[kind=="heal"?@"target":@"other"])).s;
+                    mesh[@"newFaces"]=mirrorFeature::previewFaces(previous,surface);
+                }
+                return @{@"mesh":mesh,@"free":@(surfaceOps::freeEdges(surface).size()),
+                         @"faces":@(countOf(surface,TopAbs_FACE)),@"area":@(area(surface)),
+                         @"volume":@(countOf(surface,TopAbs_SOLID)?vol(surface):0)};
             }
             if([action isEqual:@"holePreview"]){
                 D input=args[@"feature"];

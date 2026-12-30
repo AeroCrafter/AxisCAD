@@ -234,7 +234,7 @@ final class OrbitView:MouseViewport {
                     previewOutline.geometry=surface(lines,nil,rgb("24384C"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
                 }
-            }else if s.draft?.kind=="shell" || ((s.draft?.mirrorSpec != nil || s.draft?.arraySpec != nil) && (data["newFaces"] as? [Int] ?? []).isEmpty){
+            }else if (s.draft?.surfaceSpec != nil && (data["newFaces"] as? [Int] ?? []).isEmpty) || s.draft?.kind=="shell" || ((s.draft?.mirrorSpec != nil || s.draft?.arraySpec != nil) && (data["newFaces"] as? [Int] ?? []).isEmpty){
                 preview.opacity=(s.draft?.mirrorReplaces==true || s.draft?.arrayReplaces==true) ? 1:0.78
                 preview.geometry?.firstMaterial?.isDoubleSided = !replacing
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
@@ -405,7 +405,7 @@ final class OrbitView:MouseViewport {
         floorGrid.isHidden = !s.grid || s.sketching
         let key="\(s.doc.documentProperties.shading)\(s.meshLines)\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(String(describing:s.focus))\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
-        var mirrorPreview=Set<String>()
+        var mirrorPreview=(preview.geometry != nil ? s.draft?.surfaceHidden:nil) ?? Set<String>()
         if let op=s.draft,let spec=op.mirrorSpec,preview.geometry != nil{
             if spec.replaces{
                 mirrorPreview=spec.group == .bodies ? Set(spec.bodies):[op.target]

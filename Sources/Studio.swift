@@ -109,6 +109,8 @@ final class Studio:ObservableObject {
     @Published var arrayPick=ArraySelection.off
     @Published var arrayStation:ArrayCell?
     @Published var showArrayPreview=true
+    @Published var showSurfacePreview=true
+    @Published var surfaceStats=""
     @Published var mirrorSelection=MirrorSelection.plane(0)
     @Published var showMirrorPreview=true
     @Published var shellEdit=ShellEdit()
@@ -307,7 +309,8 @@ final class Studio:ObservableObject {
         ("多厚度壳体","shell",Project.shellCase),
         ("双向镜向安装板","mirror",Project.mirrorPlate),
         ("定位孔阵列板","linear",Project.patternPlate),
-        ("异型孔安装板","hole",Project.wizardPlate)
+        ("异型孔安装板","hole",Project.wizardPlate),
+        ("曲面修补板","knit",Project.sealedCase)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -416,6 +419,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if draft?.surfaceSpec != nil{pickSurface(pick);return}
         if draft?.arraySpec != nil{pickArrayReference(pick);return}
         if draft?.mirrorSpec != nil{pickMirror(pick);return}
         if draft?.kind=="shell"{pickShell(pick);return}
@@ -651,6 +655,7 @@ final class Studio:ObservableObject {
         case "drawing","step","assembly","stl","iges","brep","bom":export(k);return
         default:break
         }
+        if surfaceTools.contains(k){beginSurface(k);return}
         let support=k=="hole" ? selectedSketch?.supportID:nil
         let attached=support.flatMap{owner in parts.contains(where:{$0.id==owner}) ? owner:nil}
         let selected=focus?.id ?? attached ?? (parts.count==1 ? parts[0].id:(["mirror","linear","radial"].contains(k) ? showing.first?.id ?? "":""))
@@ -661,7 +666,7 @@ final class Studio:ObservableObject {
             show(focus==nil ? "选择第一个配合面 · Esc 取消":"选择另一个零部件的配合面 · Esc 取消")
             return
         }
-        if ["rib","heal","dome","split","thicken","draft","push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
+        if ["rib","dome","split","draft","push","cut","hole","fillet","chamfer","shell","linear","radial","mirror","boolean","offset","move","mate","section","delete","paint","scale"].contains(k)&&selected.isEmpty{notice("先选择要操作的实体。");return}
         if ["mate","boolean"].contains(k) && (second==nil || second?.id==selected){pickingPair=true;notice("用 ⇧ 选中两个对象后重试");return}
         if k=="mate" && ((focus?.face ?? -1)<0 || (second?.face ?? -1)<0){notice("在模型上选两个平面或两个圆柱面。");return}
         var q=Feature(k,tool(k).title,[:],selected)

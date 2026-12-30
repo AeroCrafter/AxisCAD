@@ -30,7 +30,7 @@ let toolset:[[Tool]] = [
      Tool("rib","筋","triangle"),Tool("split","分割","square.split.2x1"),Tool("dome","圆顶","circle.tophalf.filled"),
      Tool("intersect","相交","square.on.square.intersection"),Tool("heal","删除面","cube.transparent"),Tool("linear","线性阵列","rectangle.grid.3x2","P"),Tool("radial","圆周阵列","circle.hexagongrid"),Tool("mirror","镜像","rectangle.split.2x1"),Tool("boolean","组合","square.on.square"),Tool("revolveCut","旋转切除","arrow.triangle.2.circlepath"),
      Tool("sweepCut","扫描切除","point.topleft.down.to.point.bottomright.curvepath"),Tool("loftCut","放样切除","hurricane"),Tool("paint","编辑外观","paintpalette"),Tool("material","材质","cube.transparent"),Tool("scale","缩放比例","arrow.up.left.and.arrow.down.right"),Tool("instant","Instant3D","arrow.up.and.down"),Tool("reference","参考几何体","square.3.layers.3d")],
-    [Tool("thicken","加厚","square.3.layers.3d"),Tool("helix","螺旋线/涡状线","tornado"),Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
+    [Tool("planar","平面区域","square.dashed"),Tool("fillSurface","填充曲面","square.on.circle"),Tool("offsetSurface","等距曲面","square.stack.3d.up"),Tool("knit","缝合曲面","square.grid.2x2"),Tool("heal","删除面","cube.transparent"),Tool("thickCut","加厚切除","square.split.2x1"),Tool("thicken","加厚","square.3.layers.3d"),Tool("helix","螺旋线/涡状线","tornado"),Tool("curve","曲线","scribble.variable","B"),Tool("loft","放样","hurricane","O"),Tool("sweep","扫描","point.topleft.down.to.point.bottomright.curvepath"),Tool("revolve","旋转凸台/基体","arrow.triangle.2.circlepath","V"),Tool("surface","拉伸曲面","square.stack.3d.up"),Tool("offset","偏移","square.stack"),Tool("sphere","球体","globe"),Tool("section","截线","scissors")],
     [Tool("strip","多道折弯","rectangle.on.rectangle.angled"),Tool("sheet","折弯板","rectangle.portrait.on.rectangle.portrait.angled"),Tool("flat","展开 / 折叠","map"),Tool("hole","打孔","circle.circle"),Tool("cut","切边","cube.transparent"),Tool("flatDXF","展开 DXF","ruler")],
     [Tool("insert","插入零部件","plus.square.on.square"),Tool("fix","固定 / 浮动","pin"),Tool("duplicate","复制零部件","plus.square.on.square"),Tool("move","移动旋转","move.3d","G"),Tool("mate","配合","link","J"),Tool("boolean","布尔","square.on.square"),Tool("linear","阵列","rectangle.grid.3x2"),Tool("explode","爆炸","arrow.up.left.and.arrow.down.right"),Tool("isolate","隔离","viewfinder"),Tool("collision","干涉","exclamationmark.triangle"),Tool("bom","清单","list.bullet.rectangle")],
     [Tool("dim","快捷尺寸","ruler","⇧D"),Tool("measure","测量","lines.measurement.horizontal","M"),Tool("mass","质量属性","scalemass"),Tool("sectionProps","截面属性","square.split.diagonal.2x2"),Tool("equations","方程式","function"),Tool("collision","干涉","square.on.square.dashed"),Tool("flow","二维流场","wind"),Tool("flow3","三维流场","tornado"),Tool("section","截线","scissors"),Tool("drawing","工程图","doc.text")],
@@ -63,6 +63,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var arraySpec:InstancePattern?
     var wizardSize:WizardSize?
     var holeLocations:HoleLocations?
+    var surfaceSpec:SurfaceRecipe?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -115,6 +116,7 @@ struct Feature: Codable, Identifiable, Equatable {
             guard pins.count<=512,pins.allSatisfy({abs($0.x)<1e6 && abs($0.y)<1e6}) else{throw StatusError("草图点无效。")}
             out["layoutPoints"]=pins.map{[$0.x,$0.y]}
         }
+        if !skip{out["surfaceSpec"]=try surfaceSpec?.record(self)}
         out["sketchSource"]=holeLocations?.source ?? sketchID
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
@@ -135,6 +137,12 @@ struct Feature: Codable, Identifiable, Equatable {
         return out
     }
     var summary:String {
+        if let recipe=surfaceSpec{
+            if kind=="knit"{return String(recipe.bodies.count)+" 组曲面"+(recipe.solid ? " · 形成实体":"")}
+            if kind=="offsetSurface"{return "等距 "+fmt(p["t"] ?? 1)+" mm"}
+            if kind=="thicken" || kind=="thickCut"{return recipe.solid ? "形成实体":(recipe.both ? "两侧 ":"厚度 ")+fmt(p["thickness"] ?? 1)+" mm"}
+            return sketchID != nil ? "草图边界":recipe.items.isEmpty ? "自动选择开口":String(recipe.items.count)+" 项几何参考"
+        }
         if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
         if kind=="hole" && usesHoleSpec{return holeLabel}
@@ -190,7 +198,8 @@ struct Feature: Codable, Identifiable, Equatable {
             case "scale":a=["factor"]
             case "draft":a=["draftAngle"]
             case "fillet","chamfer":a=fullRound ? []:["r"]
-            case "offset","shell":a=["t"]
+            case "offset","shell","offsetSurface":a=["t"]
+            case "thickCut":a=["thickness"]
             case "mate":a=(p["mode"]==3 ? ["angle"]:(p["mode"]==4 || (p["mode"] ?? 0)==0 ? ["gap"]:[]))
             default:break
             }

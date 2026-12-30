@@ -14,6 +14,7 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 
 - [零件功能区](Docs/PART_TOOLS.md)提供草图镜向和阵列、结构构件、网格检查、三维标注、保存视角与 PDF。
 - **装配**。选择装配体，点左侧「开始装配体 → 浏览…」或按 ⌘I 一次插入多个 STEP、IGES、BREP 或 AxisCAD 工程。第一件自动固定。用 G 拖动或输入变换，J 依次选两个面来配合。未预选一对时，干涉检查会检测全部可见实体。设计库提供「定位轴装配」和「三层闭环装配」。
+- 在「异型孔安装板」中切换[公制孔规格](Docs/HOLE_WIZARD.md)，在「定位孔阵列板」中[单独移动或跳过孔位](Docs/FEATURE_ARRAY.md)。打开「曲面修补板」，用回退栏检查[删除面、补齐开口和缝合成实体](Docs/SURFACE_FEATURES.md)的过程。
 - **参数化建模**。打开设计库里的「方程式安装板」，在[方程式](Docs/EQUATIONS.md)中修改板宽，或用[回退栏](Docs/ROLLBACK.md)在已有特征前插入新操作。
 - 打开「导向凸台板」，试用[编辑草图平面与支撑面随动](Docs/SKETCH_SUPPORT.md)。在底板上加孔或改厚后，检查凸台和内孔位置。
 - 在「半圆头耳板」中编辑[面圆角与完整圆角](Docs/FACE_BLENDS.md)，通过两个侧面控制端部半径。
