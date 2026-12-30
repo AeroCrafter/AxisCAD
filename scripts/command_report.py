@@ -67,11 +67,20 @@ def main():
         num=REFERENCE.get(key)
         reference=f'{num} · {names[num]}' if num in names else str(num or "—")
         note=LIMITS.get(key,"")
+        multiple=r.get("验证")=="多步"
+        if multiple:
+            note={
+                "group":"用测试目录替代系统选址。核对 .SLDPRT、.SLDASM 和两个引用零件。未在 Windows 中重建。",
+                "material":"调用材质面板的应用操作，读回 .axis 文件中的两种密度。",
+                "instant":"通过窗口发送按下、拖动和松开事件，检查撤销历史。",
+                "dim":"在快捷尺寸输入框按回车，检查重建后的实体。",
+                "smart":"通过窗口选边并输入尺寸，验证拉伸后的体积。",
+            }.get(key,"")
         if key in EXPORT:
             note="自动指定文件路径。"+("核对导出回读结果。" if key in {"step","assembly"} else "检查输出文件存在和大小。")
         result=r["结果"]
-        kind="bad" if result!="通过" else "entry" if key in {"group","material","instant","dim","smart"} else "ok"
-        data.append(f'<tr data-group="{group}" class="{kind}"><td>{group}</td><th>{escape(r["名称"])}</th>'
+        kind="bad" if result!="通过" else "entry" if not multiple and key in {"group","material","instant","dim","smart"} else "ok"
+        data.append(f'<tr data-group="{group}" data-multiple="{int(multiple)}" class="{kind}"><td>{group}</td><th>{escape(r["名称"])}</th>'
                     f'<td><span>{escape(result)}</span></td><td>{escape(r["检查内容"])}<small>{escape(note)}</small></td>'
                     f'<td>{escape(r["反馈"])}</td><td>{escape(reference)}</td></tr>')
     options="".join(f'<option>{name}</option>' for name in headings if name in {CATEGORY.get(k,"其他") for k in keys})
@@ -93,18 +102,20 @@ span{color:#116a45}.bad span{color:#b33b26}.entry span{color:#88560b}
 tr:hover{background:#f4f9fe}footer{margin-top:24px;color:#666d77}a{color:#1263ab}
 </style><header>AxisCAD　/　macOS</header>
 <h1>命令检查　__PASS__ / __TOTAL__</h1>
-<p>每个命令使用一份新试件。自动测试调用功能区的命令处理程序，部分草图工具通过窗口发送鼠标事件。每行只代表所列操作，黄色结果只验证入口或开关。</p>
+<p>每个命令使用一份新试件。自动测试调用功能区的命令处理程序，尺寸输入、草图落点和拖动使用窗口事件。每行只代表所列操作，多步检查会验证修改后的几何、质量、位置或文件。旧记录中只测入口和开关的项目以黄色标记。</p>
 <p>SP5 列来自安装介质的参考命令号。空白映射用“—”表示。Windows 程序未在这台 Mac 上运行，表中未评估与完整 SOLIDWORKS 的功能等价性。</p>
 <nav><select id="group" aria-label="选择分类"><option value="">全部分类</option>__OPTIONS__</select>
+<label><input type="checkbox" id="multiple"> 只看多步检查</label>
 <input id="filter" type="search" placeholder="搜索名称、反馈或 SP5 命令号" aria-label="搜索"><output id="count"></output></nav>
 <div><table><thead><tr><th>分类</th><th>命令</th><th>结果</th><th>检查内容</th><th>实际反馈</th><th>SP5 参考</th></tr></thead>
 <tbody>__ROWS__</tbody></table></div>
 <footer>本页可以离线打开。<a href="https://help.solidworks.com/2025/English/SolidWorks/Sldworks/HIDD_TRIM_CHOICES.htm">剪裁选项</a>　<a href="https://help.solidworks.com/2025/English/Solidworks/sldworks/c_Description_of_Sketch_Relations.htm">草图关系</a></footer>
 <script>
-const select=document.querySelector('select'),search=document.querySelector('input'),rows=[...document.querySelectorAll('tbody tr')];
-function update(){let shown=0;for(const row of rows){row.hidden=!!((select.value&&row.dataset.group!==select.value)||!row.textContent.toLowerCase().includes(search.value.trim().toLowerCase()));if(!row.hidden)shown++}
+const select=document.querySelector('select'),search=document.querySelector('#filter'),multi=document.querySelector('#multiple'),rows=[...document.querySelectorAll('tbody tr')];
+function update(){let shown=0;for(const row of rows){row.hidden=!!((multi.checked&&row.dataset.multiple!=='1')||(select.value&&row.dataset.group!==select.value)||!row.textContent.toLowerCase().includes(search.value.trim().toLowerCase()));if(!row.hidden)shown++}
 document.querySelector('output').textContent=shown+' 项'}
-select.onchange=search.oninput=update;update();
+multi.parentElement.hidden=!rows.some(r=>r.dataset.multiple==='1');
+multi.onchange=select.onchange=search.oninput=update;update();
 </script></html>"""
     args.output.write_text(doc.replace("__PASS__",str(passed)).replace("__TOTAL__",str(len(rows))).replace("__OPTIONS__",options).replace("__ROWS__","\n".join(data)),encoding="utf-8")
     print(f"{passed}/{len(rows)} cases, {sum(REFERENCE.get(k) in names for k in keys)} reference IDs checked, {len(set(keys)-CATEGORY.keys())} unclassified")

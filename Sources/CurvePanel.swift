@@ -184,7 +184,7 @@ struct CurveDimensionRow:View {
     @State private var value=0.0
     var body:some View{
         HStack{
-            Scalar(title:item.title,value:$value,small:true)
+            Scalar(title:item.title,value:$value,small:true,submit:{s.applyLink(item.kind,to:item.picks,value:value)})
             Button{ s.applyLink(item.kind,to:item.picks,value:value) }label:{Image(systemName:"checkmark")}
                 .help("应用并求解")
         }.onChange(of:item.value,initial:true){_,v in value=v}

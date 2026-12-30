@@ -13,6 +13,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         let run:()->Void
         let verify:Check
         let evidence:String
+        var steps:[()throws->Void]=[]
     }
     var cases=[Audit]()
     let empty=Project()
@@ -24,6 +25,11 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     func add(_ id:String,_ doc:Project,_ note:String,prepare:@escaping()->Void={},run:@escaping()->Void,verify:@escaping Check){
         cases.append(Audit(key:id,project:doc,prepare:prepare,run:run,verify:verify,evidence:note))
     }
+    func exercise(_ key:String,_ model:Project,_ note:String,prepare:@escaping()->Void={},steps:[()throws->Void]){
+        cases.append(Audit(key:key,project:model,prepare:prepare,run:{},verify:{true},evidence:note,steps:steps))
+    }
+    let controls=AuditControls(s,dir)
+    func require(_ ok:Bool,_ message:String)throws{if !ok{throw StatusError(message)}}
     func click(_ x:Double,_ y:Double){
         guard let window=s.ownerWindow ?? NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800}),let root=window.contentView else{preconditionFailure("Missing test window")}
         root.layoutSubtreeIfNeeded()
@@ -65,10 +71,15 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             return f.profileIndex==mode
         })
     }
-    add("smart",empty,"在矩形边上打开尺寸输入",prepare:rectangle,run:{s.trigger("smart");click(0,16)},verify:{
-        let w=s.ownerWindow ?? NSApp.windows.first(where:{$0.isVisible && $0.frame.width>800})
-        return s.smartDimension && w?.firstResponder is NSTextView
-    })
+    exercise("smart",empty,"在矩形边上输入宽度 64，回车、撤销、重做并拉伸 8 mm，体积 16384 mm³",prepare:rectangle,steps:[
+        {s.trigger("smart");click(0,16)},
+        {try controls.enter("64")},
+        {try require(s.draft?.p["w"]==64,"未写入宽度");s.historyStep(false)},
+        {try require(s.draft?.p["w"]==50,"撤销尺寸失败");s.historyStep(true)},
+        {try require(s.draft?.p["w"]==64,"重做尺寸失败");s.trigger("pad")},
+        {try require(s.draft?.kind=="pad","未进入拉伸");s.draft?.p["depth"]=8;s.apply()},
+        {try require(abs(volume()-16384)<0.001,"拉伸体积错误")}
+    ])
     for key in ["convert","convertAll"]{
         add(key,single,"从平面提取边界，校验宽高",run:{s.select(face());s.trigger(key)},verify:{
             guard let f=s.draft else{return false}
@@ -77,11 +88,26 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     }
     add("sketchOffset",empty,"追踪等距关系",prepare:rectangle,run:{s.trigger("sketchOffset");s.adjustment.distance=3;s.apply()},verify:{s.draft?.linkedOffset==true})
     add("sketchFillet",empty,"检查四个真实圆角",prepare:rectangle,run:{s.trigger("sketchFillet");s.adjustment.selected=Set(0..<4);s.apply()},verify:{s.draft?.detail?.radii.count==4})
-    add("construction",empty,"切换构造线",prepare:rectangle,run:{s.trigger("construction")},verify:{s.draft?.construction==true})
-    add("snap",empty,"关闭后恢复网格捕捉",prepare:freshSketch,run:{s.snap=true;s.trigger("snap")},verify:{let ok = !s.snap;s.trigger("snap");return ok && s.snap})
-    add("autoRelations",empty,"关闭自动关系后画水平线",prepare:freshSketch,run:{
-        s.curves.automatic=true;s.trigger("autoRelations");s.trigger("line");click(-10,0);click(10,0)
-    },verify:{let ok=s.draft?.net?.links.isEmpty==true;s.trigger("autoRelations");return ok})
+    exercise("construction",empty,"把矩形转为构造线，在内部画圆，验证只有圆参与 5 mm 拉伸",prepare:rectangle,steps:[
+        {s.trigger("construction");try require(s.draft?.construction==true,"构造线未生效")
+            s.trigger("circle");click(0,0);click(10,0);s.trigger("pad")},
+        {try require(s.draft?.kind=="pad","未进入拉伸");s.draft?.p["depth"]=5;s.apply()},
+        {try require(abs(volume()-500*Double.pi)<0.001,"构造矩形参与了拉伸")}
+    ])
+    exercise("snap",empty,"开关网格捕捉后在相同位置点选，核对两个实际端点",prepare:freshSketch,steps:[
+        {s.snap=true;s.curves.automatic=false;s.trigger("line");click(5.35,6.28);click(18.33,9.32);s.escapeCommand()},
+        {try require(s.draft?.net?.nodes.first==UV(5,6),"未捕捉整数网格")
+            s.trigger("snap");s.trigger("line");click(5.35,6.28);click(18.33,9.32);s.escapeCommand()},
+        {defer{s.snap=true;s.curves.automatic=true}
+            guard let g=s.draft?.net,g.edges.count==2 else{throw StatusError("第二条线没有生成")}
+            try require((g.nodes[g.edges[1].a]-UV(5.35,6.28)).mag<0.02,"关闭捕捉后仍吸附整数网格")}
+    ])
+    exercise("autoRelations",empty,"画两条水平线，分别检查启用和禁用后的实际水平关系",prepare:freshSketch,steps:[
+        {s.curves.automatic=true;s.trigger("autoRelations");s.trigger("line");click(-10,0);click(10,0);s.escapeCommand()},
+        {try require(s.draft?.net?.links.isEmpty==true,"关闭后仍创建关系");s.trigger("autoRelations")
+            s.trigger("line");click(-10,10);click(10,10);s.escapeCommand()},
+        {try require(s.draft?.net?.links.map(\.kind)==[.horizontal],"启用后没有自动添加水平关系")}
+    ])
     add("addRelation",empty,"窗口选边并添加长度约束",prepare:{rectangle();s.trigger("addRelation")},run:{
         click(0,-16);s.applyLink(.length,value:52)
     },verify:{
@@ -153,9 +179,47 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     }
     let sheet=Project(features:[Feature("sheet","折弯板",["w":68,"h":42,"t":1.5,"r":3,"leg":18,"angle":90,"k":0.4],"","fold")])
     add("flat",sheet,"展开折弯板并检查厚度",run:{s.trigger("flat")},verify:{s.doc.features[0].p["flat"]==1 && s.visibleSize[2]<1.51})
-    add("instant",single,"切换直接编辑开关",run:{s.instant3D=true;s.trigger("instant")},verify:{let ok = !s.instant3D;s.trigger("instant");return ok})
-    add("dim",single,"快捷尺寸打开实际特征",run:{s.selectFeature(stock);s.trigger("dim")},verify:{s.quick && s.draft?.id=="plate"})
-    add("material",single,"打开材质管理器",run:{s.trigger("material")},verify:{s.panel=="material"})
+    exercise("instant",single,"点拉伸端面，关闭和启用箭头，取消一次，再拖深度 20 → 26 mm，验证体积及撤销",steps:[
+        {s.instant3D=true;s.select(face());s.trigger("instant")},
+        {try require(s.orbit?.depthHandle==nil && !s.instant3D,"关闭后仍有拖动箭头");s.trigger("instant")},
+        {try controls.dragDepth(4,cancel:true)},
+        {try require(s.draft==nil && s.history.isEmpty && abs(volume()-stockVolume)<0.001,"取消后模型改变")
+            s.selectFeature(stock)},
+        {try controls.dragDepth(6,cancel:false)},
+        {try require(s.draft==nil && s.history.count==1 && abs(volume()-208000)<0.001,"松手未形成正确实体");s.historyStep(false)},
+        {try require(abs(volume()-stockVolume)<0.001,"撤销拖动失败");s.edit(stock)},
+        {try controls.dragDepth(3,cancel:true)
+            try require(s.editing==stock.id && s.draft?.p["depth"]==20,"取消拖动应保留原有草稿")
+            try controls.dragDepth(5,cancel:false)
+            try require(s.draft?.p["depth"]==25 && abs(volume()-stockVolume)<0.001,"属性编辑中的拖动应先更新草稿")
+            s.apply()},
+        {try require(abs(volume()-200000)<0.001,"确认草稿后的体积错误")}
+    ])
+    exercise("dim",single,"快捷尺寸输入深度 24 mm，回车重建、撤销和重做，体积 192000 mm³",steps:[
+        {s.selectFeature(stock);s.trigger("dim")},
+        {try require(s.quick && s.draft?.id==stock.id,"未选中试件");try controls.focusNumber(20)},
+        {try controls.enter("24")},
+        {try require(s.draft==nil && abs(volume()-192000)<0.001,"回车未提交尺寸");s.historyStep(false)},
+        {try require(abs(volume()-stockVolume)<0.001,"撤销快捷尺寸失败");s.historyStep(true)},
+        {try require(abs(volume()-192000)<0.001,"重做快捷尺寸失败")}
+    ])
+    var solids=pair
+    solids.assembly=false;solids.material=Material.examples[0]
+    exercise("material",solids,"只把滑块改为钢，核对总质量 479.1 g、保存重开和撤销",steps:[
+        {s.select(Pick(id:"slider"));s.trigger("material")},
+        {try require(s.panel=="material" && s.materialTargets==["slider"],"材质应用范围错误")
+            s.applyMaterial(Material.examples[1],to:s.materialTargets);s.clearSelection()},
+        {s.trigger("mass")},
+        {try require(s.panel=="mass" && abs((s.panelData["mass"] as? Double ?? -1)-479.1)<1e-5,"混合密度质量错误")
+            s.panel=""
+            let file=dir.appendingPathComponent("Material.axis")
+            s.archive(to:file)
+            let saved=try Project.readProject(file)
+            try require(saved.material(for:"plate")==Material.examples[0] && saved.material(for:"slider")==Material.examples[1],"材质未保存在工程中")},
+        {s.historyStep(false)},
+        {try require(s.doc.material(for:"slider")==Material.examples[0],"撤销未恢复默认材质");s.trigger("mass")},
+        {try require(abs((s.panelData["mass"] as? Double ?? -1)-448.2)<1e-5,"撤销后总质量未恢复");s.panel=""}
+    ])
     add("mass",single,"核对试件体积",run:{s.trigger("mass")},verify:{abs((s.panelData["volume"] as? Double ?? 0)-stockVolume)<1e-4})
     add("sectionProps",single,"计算 100 × 80 平面的面积与周长",run:{s.select(face());s.trigger("sectionProps")},verify:{
         s.panelData["isSection"] as? Bool==true && abs((s.panelData["area"] as? Double ?? 0)-8000)<1e-4 &&
@@ -171,7 +235,15 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     add("flow3",single,"运行三维示例并检查体积误差字段",run:{s.trigger("flow3");s.simulate3(1.8,100,10,0.62)},verify:{s.panelData["volumeError"] != nil})
     add("drawing",single,"实际生成三视图 PDF",run:{s.trigger("drawing")},verify:{s.drawingFile.map{FileManager.default.fileExists(atPath:$0.path)} == true})
     add("insert",Project(assembly:true),"插入可编辑工程快照",run:{s.trigger("insert")},verify:{s.parts.count==1 && s.doc.fixed?.count==1})
-    add("fix",pair,"固定选中的零件",run:{s.select(Pick(id:"slider"));s.trigger("fix")},verify:{s.isFixed("slider")})
+    exercise("fix",pair,"同一路径拖动底板，固定时位置不变，浮动后可移，撤销恢复",steps:[
+        {s.select(Pick(id:"plate"));s.trigger("fix")},
+        {try require(s.isFixed("plate"),"未固定试件");try controls.dragPlate()},
+        {try require(s.doc.features.count==2 && s.history.count==1,"固定后仍然移动");s.select(Pick(id:"plate"));s.trigger("fix")},
+        {try require(!s.isFixed("plate"),"未浮动试件");try controls.dragPlate()},
+        {try require(s.doc.features.last?.kind=="move" && s.parts.first(where:{$0.id=="plate"}).map{abs($0.lo[0]+50)>0.01}==true,"浮动后无法移动")
+            s.historyStep(false)},
+        {try require(s.doc.features.count==2 && s.parts.first(where:{$0.id=="plate"}).map{abs($0.lo[0]+50)<0.001}==true,"移动撤销失败")}
+    ])
     add("explode",pair,"检查两个场景节点分开",run:{s.trigger("explode")},verify:{
         guard let v=s.orbit,let a=v.partNodes["plate"],let b=v.partNodes["slider"] else{return false}
         return a.position.x != b.position.x
@@ -205,10 +277,14 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
     },verify:{abs(volume()-stockVolume)<0.001})
     add("mate",pair,"检查面对面配合重建",run:{s.focus=face("slider",0);s.second=face();s.trigger("mate");s.apply()},verify:{s.doc.features.last?.kind=="mate"})
     add("measure",pair,"计算两处间距",run:{s.focus=face("slider",0);s.second=face();s.trigger("measure")},verify:{!s.measure.isEmpty})
-    add("group",Project.closedLoop(),"检查原生保存面板入口",run:{s.trigger("group")},verify:{
-        if let panel=s.savePanel{panel.cancel(nil);return true}
-        return s.panel=="send"
-    })
+    exercise("group",single,"保存零件及双件装配，回读原生显示几何、引用零件和设计记录",steps:[
+        {try controls.save("Plate.SLDPRT")},
+        {try controls.confirmSave()},
+        {try controls.reopen("Plate.SLDPRT",model:single);s.rebuild(pair,mode:3,fit:true)},
+        {try controls.save("Pair")},
+        {try controls.confirmSave()},
+        {try controls.reopen("Pair/Pair.SLDASM",model:pair)}
+    ])
     for id in ["step","assembly","iges","stl","brep","flatDXF","bom"] {
         let ext=["assembly":"step","flatDXF":"dxf","bom":"csv"][id] ?? id
         let dest=dir.appendingPathComponent(id+"."+ext)
@@ -221,11 +297,12 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         })
     }
     let missing=Set(toolset.flatMap{$0.map(\.id)}).subtracting(cases.map(\.key))
-    var rows=["命令\t名称\t结果\t检查内容\t反馈"]
+    var rows=["命令\t名称\t结果\t检查内容\t反馈\t验证"]
     var position=0,phase=0,failed=0
+    if ProcessInfo.processInfo.environment["AXIS_ACTIONS_ONLY"]=="1"{cases.removeAll{$0.steps.isEmpty}}
     func advance(){
         guard position<cases.count else{
-            for id in missing.sorted(){rows.append("\(id)\t\(tool(id).title)\t未测\t未配置样件\t")}
+            for id in missing.sorted(){rows.append("\(id)\t\(tool(id).title)\t未测\t未配置样件\t\t")}
             try! rows.joined(separator:"\n").write(to:dir.appendingPathComponent("commands.tsv"),atomically:true,encoding:.utf8)
             print("AUDIT",position,"commands",failed,"failures",missing.count,"missing")
             fflush(stdout);try? FileManager.default.removeItem(at:s.temp)
@@ -236,23 +313,26 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             switch phase {
             case 0:
                 s.ownerWindow?.makeFirstResponder(nil)
-                s.dirty=false;s.panel="";s.url=nil;s.drawingFile=nil;s.cancel();s.clearSelection()
+                s.dirty=false;s.panel="";s.url=nil;s.openedFrom=nil;s.nativeTarget=nil;s.archiveHash=nil;s.drawingFile=nil;s.cancel();s.clearSelection()
                 s.rebuild(item.project,mode:3,fit:true)
             case 1:item.prepare()
             case 2:
                 print("RUN",item.key);fflush(stdout);item.run()
+            case _ where phase-3<item.steps.count && s.problem.isEmpty:
+                do{try item.steps[phase-3]()}
+                catch{s.notice("步骤 \(phase-2) · "+error.localizedDescription)}
             default:
                 let ok=s.problem.isEmpty && item.verify()
                 if !ok{failed+=1}
-                let fields=[item.key,tool(item.key).title,ok ? "通过":"失败",item.evidence,s.problem.isEmpty ? s.status:s.problem]
+                let fields=[item.key,tool(item.key).title,ok ? "通过":"失败",item.evidence,s.problem.isEmpty ? s.status:s.problem,item.steps.isEmpty ? "单项":"多步"]
                 rows.append(fields.map{$0.replacingOccurrences(of:"\n",with:" ")}.joined(separator:"\t"))
                 print(ok ? "PASS":"FAIL",rows.last!);fflush(stdout)
                 position+=1;phase = -1
-                s.panel="";s.auditDestination=nil
+                s.savePanel?.cancel(nil);s.panel="";s.auditDestination=nil
             }
             phase+=1
         }
-        let delay=phase==2 && s.sketching ? 0.40:0.16
+        let delay=phase>=2 && (s.sketching || !item.steps.isEmpty) ? 0.40:0.16
         DispatchQueue.main.asyncAfter(deadline:.now()+delay){advance()}
     }
     DispatchQueue.main.asyncAfter(deadline:.now()+0.45){advance()}

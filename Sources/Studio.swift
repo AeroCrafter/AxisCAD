@@ -11,6 +11,7 @@ final class Studio:ObservableObject {
     @Published var drawingFile:URL?
     #if AXIS_TEST
     var auditDestination:URL?
+    var auditSave:((URL)->Void)?
     #endif
     var afterSheet:(()->Void)?
     weak var savePanel:NSSavePanel?
@@ -188,6 +189,7 @@ final class Studio:ObservableObject {
                 if mode==0 && savedSketch?.project==next{dirty=false}
                 savedSketch=nil
                 let pending=draft
+                let editingSolid=editing != nil && pending?.extruded==true && !sketching
                 let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
                 let geometry=rows.map(Piece.init)
                 if sectionView{endSection()}
@@ -208,7 +210,7 @@ final class Studio:ObservableObject {
                     if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
                 }
                 show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
-                if fit || (pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(0)}
+                if fit || (!editingSolid && pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(0)}
                 viewID += 1;success?()
             }
         }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
@@ -475,7 +477,13 @@ final class Studio:ObservableObject {
             return
         }
         if k=="snap" {snap.toggle();return}
-        if k=="instant" {instant3D.toggle();show(instant3D ? "Instant3D 已打开":"Instant3D 已关闭");return}
+        if k=="instant" {
+            orbit?.finishDepthDrag(commit:false)
+            instant3D.toggle()
+            orbit?.guides.needsDisplay=true
+            show(instant3D ? "选拉伸特征或端面，拖箭头修改深度。":"Instant3D 已关闭")
+            return
+        }
         if k=="smart" || k=="relations" || k=="addRelation" || k=="solve" {
             guard sketching else{notice("请先编辑草图。");return}
             guard sketchAnchor==nil,!slotSizing else{notice("请先完成轮廓，或按 Esc 取消。");return}

@@ -39,7 +39,7 @@ final class OrbitView:MouseViewport {
     var partNodes=[String:SCNNode](),renderMemo=[String:Piece]()
     let arrow=SCNNode(),highlight=SCNNode(),hoverNode=SCNNode(),preview=SCNNode(),wires=SCNNode()
     var wireKey="",previewID = -1
-    var depthDrag:DepthHandle?
+    var depthDrag:DepthDrag?
     var blendDrag:FilletDrag?
     var radiusInput:RadiusInput?
     var calloutClick=false
@@ -404,8 +404,8 @@ final class OrbitView:MouseViewport {
         blendDrag=filletHandle(at:last)
         if blendDrag != nil{return}
         if let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
+        if beginDepthDrag(last){return}
         componentDrag=component(at:last,rotate:false,flags:e.modifierFlags)
-        if let h=depthHandle,hypot(last.x-h.tip.x,last.y-h.tip.y)<18 {depthDrag=h}
     }
     override func mouseUp(with e:NSEvent){
         guard leftDown else{return}
@@ -414,7 +414,7 @@ final class OrbitView:MouseViewport {
         if endComponentDrag(local(e)){return}
         if moveStart != nil {moveStart=nil;return}
         if blendDrag != nil{blendDrag=nil;return}
-        if depthDrag != nil{depthDrag=nil;return}
+        if depthDrag != nil{updateDepthDrag(local(e));finishDepthDrag(commit:true);return}
         guard let s=studio else{return}
         let adding = controlClick || !e.modifierFlags.intersection([.shift,.control,.command]).isEmpty
         if dragged {
@@ -452,9 +452,7 @@ final class OrbitView:MouseViewport {
             return
         }
         if let blendDrag,let studio{blendDrag.move(studio,to:local(e));return}
-        if let h=depthDrag{
-            studio?.draft?.p["depth"]=h.depth(local(e));guides.needsDisplay=true;return
-        }
+        if depthDrag != nil{updateDepthDrag(local(e));return}
         let point=local(e)
         if hypot(point.x-last.x,point.y-last.y)>3{dragged=true}
         if dragged{beginWindow(point)}
@@ -481,7 +479,7 @@ final class OrbitView:MouseViewport {
     override func cancelMouse()->Bool{
         let active=componentDrag != nil || leftDown
         componentDrag?.finish(self,commit:false);componentDrag=nil;leftDown=false
-        moveStart=nil;blendDrag=nil;depthDrag=nil
+        moveStart=nil;blendDrag=nil;finishDepthDrag(commit:false)
         return super.cancelMouse() || active
     }
     override var sketchGestures:Bool{studio?.sketching==true}

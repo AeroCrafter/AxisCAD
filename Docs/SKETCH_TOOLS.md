@@ -51,6 +51,14 @@
 
 ## 自动验收
 
-先用 `bash build.sh test` 生成测试应用，再运行 `bash Tests/SketchAudit.sh`。脚本按次创建独立输出目录，记录实际文件、草图截图和命令表。测试版可以指定插入文件和输出路径，跳过系统文件选择窗口。发布构建不包含测试入口。
+先用 `bash build.sh test` 生成测试应用，再运行 `bash Tests/SketchAudit.sh`。脚本按次创建独立输出目录，记录实际文件、草图截图和命令表。测试版可以指定插入文件和输出路径。原生保存检查需要本机已配置 2025 SP5 教程样件。它核对保存面板的目标，使用独立测试目录调用同一格式的保存回调，随后用 Mac 读取器打开零件、装配及其引用件。没有操作系统保存按钮，也未用 Windows 重建。发布构建不包含测试入口。
 
 命令检查从功能区的命令表计算缺项。给工具栏新增命令时，请在 CommandAudit.swift 加入样件、动作和可检验的结果。每行都有独立的检查内容，面板、文件生成和体积校验应分别阅读。
+
+只复查多步操作时，可以在源码目录运行以下脚本。它使用隐藏测试窗口，覆盖尺寸输入与撤销、拖动深度、构造线、捕捉、自动关系、材质与质量、固定与浮动以及原生写出和回读。
+
+```sh
+build="$(cd "${AXIS_BUILD:-.build}" && pwd -P)"
+out="$(mktemp -d "$build/actions.XXXXXXXX")"
+AXIS_ACTIONS_ONLY=1 AXIS_SMOKE="$out" AXIS_AUDIT_TEST="$out" "$build/AxisCAD.app/Contents/MacOS/AxisCAD"
+```

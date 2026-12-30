@@ -174,32 +174,86 @@ struct DepthHandle {
         label.draw(at:CGPoint(x:tip.x+8,y:tip.y-7),withAttributes:attrs)
     }
 }
+// A direct drag starts from a selection and commits one history item on
+// release. A PropertyManager drag only edits its existing draft.
+struct DepthDrag {
+    let handle:DepthHandle
+    let feature:Feature
+    let direct:Bool
+    let initialPoint:CGPoint
+    var changed=false
+}
 extension OrbitView {
-    var depthHandle:DepthHandle?{
-        guard let s=studio,!s.sketching,s.instant3D,let f=s.draft,["pad","surface","cut"].contains(f.kind),f.p["through"] != 1,!f.limited else{return nil}
-        let p=f.p
-        let axis=Int(p["axis"] ?? 0)
-        let start=SIMD3(p["x"] ?? 0,p["y"] ?? 0,p["z"] ?? 0)
-        var origin=start
-        var normal=ReferencePlane(rawValue:axis)?.normal ?? SIMD3<Double>(0,0,1)
-        if f.basis.count==9{
-            let b=f.basis
-            let u=SIMD3(b[3],b[4],b[5]),v=SIMD3(b[6],b[7],b[8])
-            origin+=SIMD3(b[0],b[1],b[2])
-            origin+=u*(p["du"] ?? 0)+v*(p["dv"] ?? 0)
-            normal=simd_cross(u,v)
+    private var depthFeature:Feature?{
+        guard let s=studio,s.instant3D,!s.sketching,!s.choosingPlane,!s.sectionView,s.exploded==0 else{return nil}
+        var f=s.draft
+        if f==nil{
+            guard s.doc.assembly != true,!s.pickingMate,!s.pickingPair,s.selectedBodies.count<=1 else{return nil}
+            if let selected=s.activeFeature{
+                f=selected
+            }else if let pick=s.focus,pick.face>=0,pick.edge==0,pick.vertex==0,
+                     let basis=s.info["basis"] as? [Double],basis.count==9{
+                // Only offer a handle on the end face of an axial extrusion.
+                // A vertical wall or a different feature must not change it.
+                f=s.doc.activeFeatures.reversed().first{op in
+                    guard (op.id==pick.id || op.target==pick.id),op.extruded,!op.skip,
+                          let depth=op.p["depth"] else{return false}
+                    let plane=SketchPlane(op)
+                    let u=SIMD3(basis[3],basis[4],basis[5]),v=SIMD3(basis[6],basis[7],basis[8])
+                    let pos=SIMD3(basis[0],basis[1],basis[2])-plane.origin
+                    let end=(op.p["startOffset"] ?? 0)+depth*(op.p["midplane"]==1 ? 0.5:1)
+                    return abs(simd_dot(simd_normalize(simd_cross(u,v)),plane.normal))>0.999999 &&
+                        abs(simd_dot(pos,plane.normal)-end)<1e-5
+                }
+            }
+            guard let candidate=f,s.showing.contains(where:{$0.id==candidate.id || $0.id==candidate.target}) else{return nil}
         }
-        origin+=normal*(p["startOffset"] ?? 0)
-        let center=cameraNode.convertPosition(SCNVector3(origin.x,origin.y,origin.z),from:nil)
-        let dir=cameraNode.convertVector(SCNVector3(normal.x,normal.y,normal.z),from:nil)
-        let scale=bounds.height/(2*max(cameraNode.camera?.orthographicScale ?? 1,0.0001))
-        let startPoint=CGPoint(x:bounds.midX+center.x*scale,y:bounds.midY+center.y*scale)
-        let span=p["midplane"]==1 ? scale*0.5:scale
-        var dx=dir.x*span,dy=dir.y*span
-        if hypot(dx,dy)<0.001 {dx=0;dy=span}
+        guard let f,!f.skip,["pad","surface","cut"].contains(f.kind),!f.limited,
+              !(f.kind=="cut" && (f.p["through"] ?? 1)==1),
+              !s.doc.equationDrives(f.id,"depth") else{return nil}
+        return f
+    }
+    var depthHandle:DepthHandle?{
+        guard let f=depthFeature else{return nil}
+        let p=f.p,plane=SketchPlane(f),view=projection
+        let origin=plane.world(f.sketchOffset)+plane.normal*(p["startOffset"] ?? 0)
+        let start=view.project(origin)
+        let span=p["midplane"]==1 ? view.scale*0.5:view.scale
+        var dx=simd_dot(plane.normal,view.right)*span,dy=simd_dot(plane.normal,view.up)*span
+        if hypot(dx,dy)<span*0.01 {dx=0;dy=span}
         let depth=p["depth"] ?? 10
         let extensionLength=(depth<0 ? -32.0:32.0)/hypot(dx,dy)
-        let end=CGPoint(x:startPoint.x+dx*(depth+extensionLength),y:startPoint.y+dy*(depth+extensionLength))
-        return DepthHandle(origin:startPoint,tip:end,vector:CGVector(dx:dx,dy:dy),initial:depth)
+        let end=CGPoint(x:start.x+dx*(depth+extensionLength),y:start.y+dy*(depth+extensionLength))
+        return DepthHandle(origin:start,tip:end,vector:CGVector(dx:dx,dy:dy),initial:depth)
+    }
+    func beginDepthDrag(_ point:CGPoint)->Bool{
+        guard let h=depthHandle,hypot(point.x-h.tip.x,point.y-h.tip.y)<16,
+              let f=depthFeature else{return false}
+        depthDrag=DepthDrag(handle:h,feature:f,direct:studio?.draft==nil,initialPoint:point)
+        return true
+    }
+    func updateDepthDrag(_ point:CGPoint){
+        guard let drag=depthDrag,let s=studio,!s.busy else{return}
+        let offset=CGPoint(x:point.x-drag.initialPoint.x,y:point.y-drag.initialPoint.y)
+        guard drag.changed || hypot(offset.x,offset.y)>2 else{return}
+        let tip=drag.handle.tip
+        let depth=drag.handle.depth(CGPoint(x:tip.x+offset.x,y:tip.y+offset.y))
+        if !drag.changed && drag.direct{
+            let visible=s.treeVisible,manager=s.manager
+            s.edit(drag.feature)
+            s.treeVisible=visible;s.manager=manager
+        }
+        guard s.draft?.id==drag.feature.id else{return}
+        depthDrag?.changed=true
+        s.draft?.p["depth"]=depth
+        guides.needsDisplay=true
+    }
+    func finishDepthDrag(commit:Bool){
+        defer{depthDrag=nil;guides.needsDisplay=true}
+        guard let drag=depthDrag,drag.changed,let s=studio,s.draft?.id==drag.feature.id else{return}
+        if drag.direct{
+            if commit && s.draft?.p["depth"] != drag.feature.p["depth"]{s.commitDraft()}
+            else{s.cancel()}
+        }else if !commit{s.draft?.p["depth"]=drag.feature.p["depth"]}
     }
 }

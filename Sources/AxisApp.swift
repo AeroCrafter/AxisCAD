@@ -25,7 +25,8 @@ struct QuickEdit:View {
             }
             if op.net==nil && op.dims.isEmpty && !op.constrained{Text("在完整属性中编辑控制点").font(.callout)}
             ForEach(op.dims.filter{!(op.linkedOffset && s.sketching) && (op.sketchID==nil || !profileKeys.contains($0))},id:\.self){key in
-                Scalar(title:dimNames[key] ?? key,value:Binding(get:{op.p[key] ?? 0},set:{op.p[key]=$0}))
+                Scalar(title:dimNames[key] ?? key,value:Binding(get:{op.p[key] ?? 0},set:{op.p[key]=$0}),
+                       submit:s.sketching ? nil:{s.apply()})
                     .equationStatus(s.doc,op.id,key)
             }
         }.padding(14)

@@ -44,7 +44,7 @@ func saveDialogSmoke(_ book:DocumentBook,folder:String) {
                 guard let p=s.savePanel else{fatalError("missing ribbon sheet")}
                 print("SAVE TO",p.url?.path ?? "nil",p.directoryURL?.path ?? "nil");fflush(stdout)
                 precondition(p.url?.standardizedFileURL==file.standardizedFileURL)
-                print("请在系统保存窗中点“保存”，以检查实际写入和重新导入。");fflush(stdout)
+                try! AuditControls(s,dir).confirmSave()
             case 6:
                 s.auditDestination=nil
                 precondition(!s.dirty && FileManager.default.fileExists(atPath:file.path),s.problem)

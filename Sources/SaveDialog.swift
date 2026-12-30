@@ -63,17 +63,26 @@ final class ModelSaveDialog: NSObject {
     }
 
     func present(in studio: Studio, native: @escaping (URL) -> Void) {
-        let finish: (NSApplication.ModalResponse) -> Void = { [self] result in
-            studio.savePanel = nil
-            guard result == .OK, let url = panel.url else { return }
+        let submit: (URL) -> Void = { [self] url in
             switch selection {
             case 1: studio.archive(to: url)
             case 2: studio.export(assembly ? "assembly" : "step", to: url)
             default: native(url)
             }
         }
+        let finish: (NSApplication.ModalResponse) -> Void = { [self] result in
+            studio.savePanel = nil
+            #if AXIS_TEST
+            studio.auditSave=nil
+            #endif
+            guard result == .OK, let url=panel.url else{return}
+            submit(url)
+        }
         #if AXIS_TEST
-        if let destination=studio.auditDestination { panel.directoryURL=destination.deletingLastPathComponent() }
+        if let destination=studio.auditDestination {
+            panel.directoryURL=destination.deletingLastPathComponent()
+            studio.auditSave=submit
+        }
         #endif
         studio.savePanel = panel
         if let window = studio.ownerWindow ?? NSApp.mainWindow {

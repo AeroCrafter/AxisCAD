@@ -6,6 +6,7 @@ struct Scalar:View {
     var title:String
     @Binding var value:Double
     var small=false
+    var submit:(()->Void)?=nil
     @State private var buffer=""
     @FocusState private var focused:Bool
     var body:some View{
@@ -21,7 +22,14 @@ struct Scalar:View {
             .background(.white,in:RoundedRectangle(cornerRadius:5))
             .overlay(RoundedRectangle(cornerRadius:5).stroke(focused ? teal:Color.gray.opacity(0.23)))
             .focused($focused).onChange(of:focused){_,v in if v{buffer=fmt(value,5)}}
-            .onSubmit{focused=false}
+            .onSubmit{
+                guard let x=Double(buffer.replacingOccurrences(of:",",with:".")),x.isFinite,abs(x)<1e6 else{
+                    if submit==nil{focused=false}else{NSSound.beep()}
+                    return
+                }
+                focused=false
+                submit?()
+            }
         }
     }
 }

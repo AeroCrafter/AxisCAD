@@ -512,7 +512,11 @@ func smoke(_ s:Studio,folder:String){
                 s.choosePlane(.front)
                 precondition(s.sketching && s.draft?.p["profile"]==3 && s.draft?.p["axis"]==1)
                 precondition(key("D",2,.shift) && s.quick)
-                precondition(key("",53) && s.sketching && key("",53) && s.draft==nil)
+                precondition(key("",53) && s.sketching && !s.editingEntity)
+                let idleSketch=s.draft
+                precondition(key("",53) && s.sketching && s.draft==idleSketch)
+                s.trigger("sketch")
+                precondition(!s.sketching && s.draft==nil)
                 precondition(key("",101) && !s.treeVisible && key("",101) && s.treeVisible)
                 precondition(key("",109) && !s.ribbonVisible && key("",109) && s.ribbonVisible)
                 let input=NSTextView(frame:.zero)
