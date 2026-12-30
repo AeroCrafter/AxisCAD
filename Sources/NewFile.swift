@@ -91,7 +91,7 @@ private struct PanelDrag:NSViewRepresentable {
     func makeNSView(context:Context)->Handle{Handle()}
     func updateNSView(_ nsView:Handle,context:Context){}
 }
-private struct FileDialogButton:ButtonStyle {
+struct FileDialogButton:ButtonStyle {
     let primary:Bool
     @State private var hover=false
     func makeBody(configuration:Configuration)->some View {

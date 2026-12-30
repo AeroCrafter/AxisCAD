@@ -958,7 +958,7 @@ func smoke(_ s:Studio,folder:String){
                 s.draft?.name="外观 · 阳极氧化";s.draft?.finish=Finish.library[5];s.draft?.color=Finish.library[5].color
             case 79:
                 precondition(s.orbit?.renderingAPI == .metal)
-                precondition(s.orbit?.looks["disc"]?.body.title==Finish.library[5].title)
+                precondition(s.orbit?.looks["disc"]?.body?.title==Finish.library[5].title)
                 record(dir,"finish-editor");s.apply()
             case 80:
                 guard let stage=s.orbit else{exit(87)}

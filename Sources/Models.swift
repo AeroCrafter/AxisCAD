@@ -9,7 +9,7 @@ let teal = Color(red:0.06,green:0.34,blue:0.64)
 let ink = Color(nsColor:rgb("161616"))
 let infoGray = Color(red:0.35,green:0.42,blue:0.49)
 let paper = Color(red:0.959,green:0.967,blue:0.978)
-let palette = ["A5AFBE","4E86AA","277F7C","D69344","C15F50","838EA5","364D61","93ADA9","B5C5CA"]
+let palette = [ModelShading.standard,"4E86AA","277F7C","D69344","C15F50","838EA5","364D61","93ADA9","B5C5CA"]
 func fmt(_ x:Double,_ n:Int=3)->String {
     guard x.isFinite else {return "—"}
     let a = String(format:"%.*f",n,abs(x)<1e-8 ? 0:x)
@@ -70,7 +70,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var detail:SketchDetail?
     var openings:[[Double]]?
     var relations:[Relation]?
-    var points=[[Double]](), basis=[Double](), target="",other="",color="A5AFBE",skip=false,asset=""
+    var points=[[Double]](), basis=[Double](), target="",other="",color=ModelShading.standard,skip=false,asset=""
     init(_ k:String,_ title:String="",_ params:Params=[:],_ base:String="",_ key:String=""){
         kind=k;name=title.isEmpty ? tool(k).title:title
         p=params;target=base;if !key.isEmpty{id=key}
@@ -195,6 +195,7 @@ struct Project:Codable,Equatable{
     var rollbackBefore:String?
     var marks:[PartAnnotation]?
     var views3D:[CapturedView]?
+    var properties:DocumentProperties?
     static func constrained()->Project{
         var a=Feature("pad","全约束矩形",["w":84,"h":58,"depth":6],"","base")
         a.rectangleRelations()
@@ -211,8 +212,7 @@ struct Project:Codable,Equatable{
         return Project(features:[a,b,c,link("middle","bottom",15),link("cap","middle",15),link("cap","bottom",32)],assembly:true)
     }
     static func demo()->Project{
-        var a=Feature("pad","基板",["w":94,"h":66,"depth":7],"","base")
-        a.color="A5AFBE"
+        let a=Feature("pad","基板",["w":94,"h":66,"depth":7],"","base")
         let b=Feature("fillet","四角圆角",["edges":1,"r":10],"base","f1")
         let c=Feature("hole","安装孔组",["d":6,"four":1,"px":72,"py":46,"through":1,"head":10,"recess":2.6,"z":7],"base","four")
         let d=Feature("pad","中心凸台",["d":40,"profile":1,"depth":14,"z":7,"merge":1],"base","boss")

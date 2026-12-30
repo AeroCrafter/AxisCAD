@@ -7,6 +7,7 @@ final class ViewGuides:NSView {
     var rect:CGRect?
     var crossing=false
     var wheel:CGPoint?
+    var showTriad=true
     var active:Int?
     let actions=[3,1,7,4]
     let sketchActions=["circle","smart","line","rect"]
@@ -30,7 +31,7 @@ final class ViewGuides:NSView {
             model.depthHandle?.draw()
         }
         let c=CGPoint(x:62,y:62)
-        for (i,axis) in view.displayAxes.enumerated(){
+        for (i,axis) in view.displayAxes.enumerated() where showTriad{
             let dir=SCNVector3(axis.x,axis.y,axis.z)
             let d=view.cameraNode.convertVector(dir,from:nil)
             let color=rgb(["BE3033","29843A","2466CB"][i])

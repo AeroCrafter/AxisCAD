@@ -47,11 +47,11 @@ final class ModelArtwork:@unchecked Sendable {
         return FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0]
             .appendingPathComponent("studio.aerocrafter.AxisCAD/Documents",isDirectory:true)
     }
-    static func samplePath(_ i:Int)->URL{directory.appendingPathComponent("Sample-v2-\(i).png")}
+    static func samplePath(_ i:Int)->URL{directory.appendingPathComponent("Sample-v3-\(i).png")}
     static func fileDate(_ url:URL)->Date?{
         try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate
     }
-    private func draw(_ bodies:[Piece])->NSImage?{
+    private func draw(_ bodies:[Piece],project:Project)->NSImage?{
         guard !bodies.isEmpty else{return nil}
         if renderer==nil,let device=MTLCreateSystemDefaultDevice(){renderer=SCNRenderer(device:device,options:nil)}
         guard let renderer else{return nil}
@@ -67,10 +67,10 @@ final class ModelArtwork:@unchecked Sendable {
         for piece in bodies{
             let node=SCNNode()
             if let data=piece.surf["verts"] as? Data,!data.isEmpty,let n=piece.surf["normals"] as? Data{
-                node.geometry=surface(data,n,rgb(piece.color))
-                let mat=node.geometry?.firstMaterial
-                mat?.specular.contents=NSColor(white:0.40,alpha:1)
-                mat?.shininess=0.30
+                let look=project.look(piece)
+                let color=look.body?.color ?? look.baseColor
+                node.geometry=surface(data,n,rgb(color))
+                node.geometry?.materials=[ModelShading.material(color)]
                 count+=1
             }
             if let wire=piece.surf["lines"] as? Data,!wire.isEmpty{
@@ -119,7 +119,7 @@ final class ModelArtwork:@unchecked Sendable {
         let names=Set(project.activeFeatures.filter{["sketch","reference","helix"].contains($0.kind)}.map(\.id))
         let body=raw.map(Piece.init).filter{!project.hidden.contains($0.id)}
         let actual=body.filter{!names.contains($0.id)}
-        return draw(actual.isEmpty ? body:actual)
+        return draw(actual.isEmpty ? body:actual,project:project)
     }
     private func reduced(_ image:NSImage)->NSImage?{
         guard let raw=image.cgImage(forProposedRect:nil,context:nil,hints:nil),

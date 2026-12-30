@@ -109,7 +109,11 @@ struct PropertyReport {
 
 struct MassPanel:View{
     @ObservedObject var s:Studio
-    @State private var digits=4
+    @State private var digits:Int
+    init(s:Studio){
+        self.s=s
+        _digits=State(initialValue:s.doc.documentProperties.massDigits)
+    }
     @State private var details=false
     @State private var copied=false
     private var report:PropertyReport{PropertyReport(data:s.panelData,document:s.doc,parts:s.parts,digits:digits)}

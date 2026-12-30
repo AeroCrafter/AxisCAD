@@ -7,10 +7,12 @@ struct ViewCommands:View {
         ForEach(Studio.directions.indices,id:\.self){i in
             Button(Studio.viewNames[i]+"    ⌘"+String(i+1)){s.goView(Studio.directions[i])}
         }
-        Button("视图选择器    ⌥空格"){s.toggleViewSelector(palette:false)}
-        Button("方向    空格"){s.toggleViewSelector(palette:true)}
         Button("整屏显示全图    F"){s.goView(5)}
-        Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
+        if s.native==nil {
+            Button("视图选择器    ⌥空格"){s.toggleViewSelector(palette:false)}
+            Button("方向    空格"){s.toggleViewSelector(palette:true)}
+            Button(s.zoomBox ? "取消局部放大":"局部放大"){s.toggleZoomBox()}
+        }
         if s.sketching {Toggle("草图网格",isOn:$s.grid)}
     }
 }
@@ -129,15 +131,18 @@ struct Tree:View {
     }
     var body:some View{
         VStack(spacing:0){
-            HStack(spacing:5){DeskGlyph("filterTree","line.3.horizontal.decrease",17)
-                TextField("",text:$s.search).textFieldStyle(.plain).help("过滤设计树").accessibilityLabel("过滤设计树")
-                if !s.search.isEmpty{Button{s.search=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)}
-            }.padding(.horizontal,8).frame(height:25).background(.white).border(lineColor)
+            if s.displayOptions.treeFilter {
+                HStack(spacing:5){DeskGlyph("filterTree","line.3.horizontal.decrease",17)
+                    TextField("",text:$s.search).textFieldStyle(.plain).help("过滤设计树").accessibilityLabel("过滤设计树")
+                    if !s.search.isEmpty{Button{s.search=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)}
+                }.padding(.horizontal,8).frame(height:25).background(.white).border(lineColor)
+            }
             Divider()
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:0){
                     row(s.basename+" ("+s.doc.configurationName+")"+(s.dirty ? " *":""),s.doc.assembly==true ? "asm":"part",level:0,open:root){root.toggle()}
                         .fontWeight(.medium).onTapGesture{s.clearSelection()}
+                        .contextMenu{Button("文档属性…"){s.openOptions(.model)}}
                     if root{
                         if matches("历史记录"){
                             row("历史记录",".clock.arrow.circlepath",open:expanded.contains("history")){fold("history")}
@@ -193,6 +198,11 @@ struct Tree:View {
                                                     }
                                                     Divider()
                                                 }
+                                                Button("编辑外观…"){s.select(Pick(id:p.id));s.trigger("paint")}
+                                                if s.hasAppearance(p){
+                                                    Button("移除实体及面外观"){s.removeAppearances(p.id)}
+                                                }
+                                                Divider()
                                                 Button(s.doc.hidden.contains(p.id) ? "显示":"隐藏"){s.visibility(p.id)}
                                                 Button("隔离"){s.solo=p.id;s.viewID+=1;s.orient(5)}
                                                 Button("移除实体"){s.select(Pick(id:p.id));s.trigger("delete")}
@@ -310,9 +320,17 @@ struct DisplayManager:View {
     var body:some View{
         VStack(alignment:.leading,spacing:9){
             Button("编辑外观…"){s.taskPane="";s.trigger("paint")}.disabled(s.parts.isEmpty)
-            Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
-            Toggle("显示边线",isOn:$s.drawEdges)
-            Toggle("线框图",isOn:$s.wireframe)
+            if let piece=s.selection ?? s.parts.first {
+                let surface=s.look(piece,preview:false)
+                Text("材质    "+(s.doc.material(for:piece.id)?.name ?? "<未指定>"))
+                Text("外观    "+(surface.body?.title ?? (surface.baseColor==s.doc.documentProperties.shading ? "<无>":"纯色")))
+                if !surface.faces.isEmpty{Text("面外观    "+String(surface.faces.count))}
+                if s.hasAppearance(piece){Button("移除实体及面外观"){s.removeAppearances(piece.id)}.disabled(s.hasCommand)}
+            }
+            Picker("显示样式",selection:$s.displayOptions.style){
+                ForEach(DisplayStyle.allCases,id:\.self){mode in Text(mode.name).tag(mode)}
+            }
+            Button("模型显示…"){s.openOptions(.model)}
             Toggle("透明显示未选中实体",isOn:$s.ghost)
             Menu("隐藏/显示基准面"){PlaneCommands(s:s)}
             Toggle("参考网格",isOn:$s.grid)
@@ -344,14 +362,15 @@ struct HeadsUp:View{
             item("section","circle.lefthalf.filled","截面视图",s.sectionView){s.toggleSection()}
             Menu{ViewCommands(s:s)}label:{drop("orient","cube")}.help("视图定向  空格")
             Menu{
-                Button("带边线上色"){s.wireframe=false;s.drawEdges=true}
-                Button("上色"){s.wireframe=false;s.drawEdges=false}
-                Button("线架图"){s.wireframe=true}
+                Picker("显示样式",selection:$s.displayOptions.style){
+                    ForEach(DisplayStyle.allCases,id:\.self){mode in Text(mode.name).tag(mode)}
+                }.pickerStyle(.inline).labelsHidden()
             }label:{drop(s.wireframe ? "wireframe":s.drawEdges ? "shadedEdges":"shaded","cube.fill")}.help("显示样式")
             Menu{
                 PlaneCommands(s:s)
                 Divider()
                 Toggle("网格",isOn:$s.grid)
+                Button("网格线/捕捉…"){s.openOptions(.grid)}
                 Toggle("透明显示未选中实体",isOn:$s.ghost)
                 Button("显示所有实体"){s.showAll()}
                 Button("显示管理器"){s.manager=2;s.treeVisible=true}
@@ -365,7 +384,7 @@ struct HeadsUp:View{
             Menu{
                 Toggle("上色模式中显示阴影",isOn:$s.shadows)
                 Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
-                Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
+                Button("显示选项…"){s.openOptions(.display)}
                 Toggle("显示边线",isOn:$s.drawEdges)
                 Toggle("显示选择过滤器",isOn:$s.showFilters)
                 Button("全屏   F11"){NSApp.mainWindow?.toggleFullScreen(nil)}
@@ -435,7 +454,7 @@ struct CADCanvas:View{
                 if !s.solo.isEmpty {Button("退出隔离"){s.solo="";s.viewID+=1;s.orient(5)}}
                 if s.busy{ProgressView(s.status).controlSize(.small).padding(8).background(.white)}
             }.padding(.bottom,12)
-            if s.hasCommand {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
+            if s.hasCommand && s.displayOptions.confirmationCorner {AcceptCancel(s:s,corner:true).frame(maxWidth:.infinity,alignment:.trailing).padding(6).padding(.trailing,30)}
         }.clipped()
     }
 }
@@ -496,7 +515,7 @@ struct TaskRail:View{
                     HStack(spacing:7){
                         Button{s.taskPane=""}label:{Image(systemName:"chevron.right.2")}.buttonStyle(.plain)
                         Text(s.taskPane).bold();Spacer()
-                        Button{s.panel="options"}label:{DeskGlyph("options","gearshape",15)}.buttonStyle(.plain)
+                        Button{s.openOptions()}label:{DeskGlyph("options","gearshape",15)}.buttonStyle(.plain)
                         Button{s.taskPane=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain)
                     }.padding(.horizontal,8).frame(height:25).background(Color(nsColor:rgb("D2D2D2")))
                     Divider()
@@ -519,7 +538,7 @@ struct TaskRail:View{
                                     Divider()
                                     action("book","学习和样例"){s.presentHome(2)}
                                     action("help","使用手册"){s.openGuide()}
-                                    action("options","系统选项"){s.panel="options"}
+                                    action("options","系统选项"){s.openOptions()}
                                 }else if s.taskPane=="文件探索器"{
                                     action("open","浏览文件…"){s.open()}
                                     ForEach(s.recentFolders,id:\.self){url in
@@ -550,13 +569,10 @@ struct LayoutBody:View{
     @ObservedObject var s:Studio
     @AppStorage("AxisManagerWidth") private var managerWidth:Double=199
     @State private var initialWidth:Double?
-    var body:some View{
-        VStack(spacing:0){
-            StandardBar(s:s).zIndex(10)
-            if let book=s.book,!s.atStart{DocumentTabs(book:book)}
-            if s.atStart || (s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty){
-                Color(nsColor:rgb("D5D6D8")).frame(maxWidth:.infinity,maxHeight:.infinity)
-            }else{
+    @ViewBuilder private var modelingArea:some View{
+        if s.atStart || (s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty){
+            Color(nsColor:rgb("D5D6D8")).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }else{
             if s.ribbonVisible{CommandBar(s:s)}
             Divider()
             HStack(spacing:0){
@@ -580,19 +596,31 @@ struct LayoutBody:View{
             }
             if s.showFilters{SelectionBar(s:s)}
             DocumentStrip(s:s)
-            }
+        }
+        Divider()
+        HStack(spacing:7){
+            Button{s.treeVisible.toggle()}label:{Image(systemName:"sidebar.left")}.buttonStyle(.plain).help("切换设计树  F9")
+            if !s.ribbonVisible {Button("工具栏  F10"){s.ribbonVisible=true}}
+            Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? ink:Color.red).lineLimit(1).help(s.problem.isEmpty ? s.status:s.problem)
+            Spacer(minLength:1)
+            if s.modeling{AgentStatus(s:s,agent:s.agent);Divider()}
+            if s.sketching{Text(s.planeName);Divider();Text(s.sketchFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
+            Text(s.atStart ? "" : s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
             Divider()
-            HStack(spacing:7){
-                Button{s.treeVisible.toggle()}label:{Image(systemName:"sidebar.left")}.buttonStyle(.plain).help("切换设计树  F9")
-                if !s.ribbonVisible {Button("工具栏  F10"){s.ribbonVisible=true}}
-                Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? ink:Color.red).lineLimit(1).help(s.problem.isEmpty ? s.status:s.problem)
-                Spacer(minLength:1)
-                if s.modeling{AgentStatus(s:s,agent:s.agent);Divider()}
-                if s.sketching{Text(s.planeName);Divider();Text(s.sketchFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
-                Text(s.atStart ? "" : s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
-                Divider()
-                Text("MMGS").help("毫米、克、秒")
-            }.font(.system(size:11.5)).frame(height:22).padding(.horizontal,9).background(barColor)
+            Button("MMGS  ▾"){s.openOptions(.units)}.buttonStyle(.plain).help("编辑文档单位…").disabled(s.atStart)
+        }.font(.system(size:11.5)).frame(height:22).padding(.horizontal,9).background(barColor)
+    }
+    var body:some View{
+        VStack(spacing:0){
+            StandardBar(s:s).zIndex(10)
+            if let book=s.book,!s.atStart{DocumentTabs(book:book)}
+            if let native=s.native {
+                NativeContent(s:s,model:native)
+            }else if let file=s.drawingFile {
+                DrawingWorkspace(s:s,file:file)
+            }else{
+                modelingArea
+            }
         }.overlay{
             if s.welcomePage != nil{
                 ZStack{

@@ -7,10 +7,9 @@ struct ContourDrag {
     let start: CGPoint
     let tolerance: Double
 
-    func change(to point: CGPoint, snap: Bool) throws -> Feature {
+    func change(to point: CGPoint, grid: Double) throws -> Feature {
         var f=source
         let center=f.sketchOffset
-        let grid=snap ? 1.0:0.01
         func rounded(_ v:Double)->Double { (v/grid).rounded()*grid }
         let dx=rounded(point.x-start.x),dy=rounded(point.y-start.y)
         let x=start.x-center.x,y=start.y-center.y
@@ -68,7 +67,7 @@ extension SketchView {
         }
         do {
             guard let drag=contourDrag else{return}
-            s.draft=try drag.change(to:b,snap:s.snap)
+            s.draft=try drag.change(to:b,grid:s.sketchStep)
             s.sketchFreedom=nil
             if end{s.show("已调整轮廓")}
         } catch {

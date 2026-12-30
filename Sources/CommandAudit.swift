@@ -175,7 +175,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             case "hole","shell","sweepCut","loftCut","fillet","chamfer":return volume()<stockVolume
             case "move":return abs(s.parts[0].lo[0]+37)<1e-3
             case "mirror","duplicate","section":return s.parts.count==2
-            case "paint":return s.look(s.parts[0]).body.title==Finish.library[5].title
+            case "paint":return s.look(s.parts[0]).body?.title==Finish.library[5].title
             default:return abs(volume()-stockVolume)>1e-4
             }
         })

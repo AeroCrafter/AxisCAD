@@ -99,46 +99,63 @@ struct DesktopMenu:View{
                     Button("新建…     ⌘N"){s.chooseDocument()}
                     Button("打开…     ⌘O"){s.open()}
                     Menu("打开最近"){
-                        ForEach(s.recentFiles.prefix(12),id:\.self){url in Button(url.lastPathComponent){s.open(url)}}
+                        ForEach(s.recentFiles.prefix(DesktopPreferences.recentLimit),id:\.self){url in Button(url.lastPathComponent){s.open(url)}}
                         Divider()
                         Button("浏览最近文档…    R"){s.presentHome(1)}
                     }
                     Divider()
                     Button("保存     ⌘S"){s.save()};Button("另存为…     ⇧⌘S"){s.save(asCopy:true)}
                     Button("全部保存…"){s.book?.saveAll()}.disabled(s.book?.canSaveAll != true)
-                    Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
-                    Menu("导出"){ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
-                    Button("从零件或装配体制作工程图…"){s.startDrawing()}
+                    if s.modeling{
+                        Button("存储可编辑工程副本…"){s.archive(asCopy:true)}
+                        Menu("导出"){ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
+                        Button("从零件或装配体制作工程图…"){s.startDrawing()}
+                    }
+                    if s.drawingFile != nil{Button("俯视 DXF…"){s.saveDrawing(top:true)}}
                 }
-                Menu("编辑"){
-                    Button("撤销     ⌘Z"){s.historyStep(false)}
-                    Button("重做     ⇧⌘Z"){s.historyStep(true)}
-                    if let f=s.activeFeature{Button("编辑特征"){s.edit(f)};if f.isProfile{Button("编辑草图"){s.editSketch(f)}}}
-                    Button("重建模型    ⌘B"){s.rebuildCurrent()}
+                if s.native==nil && s.drawingFile==nil {
+                    Menu("编辑"){
+                        Button("撤销     ⌘Z"){s.historyStep(false)}
+                        Button("重做     ⇧⌘Z"){s.historyStep(true)}
+                        if let f=s.activeFeature{Button("编辑特征"){s.edit(f)};if f.isProfile{Button("编辑草图"){s.editSketch(f)}}}
+                        Button("重建模型    ⌘B"){s.rebuildCurrent()}
+                    }
                 }
                 Menu("视图"){
-                    ViewCommands(s:s);Divider()
-                    Menu("隐藏/显示"){PlaneCommands(s:s);Toggle("网格",isOn:$s.grid)}
-                    Toggle("设计树   F9",isOn:$s.treeVisible)
-                    Toggle("工具栏   F10",isOn:$s.ribbonVisible)
-                    Toggle("选择过滤器   F5",isOn:$s.showFilters)
-                    Toggle("阴影",isOn:$s.shadows)
-                    Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
+                    if s.drawingFile != nil {
+                        Button("返回模型"){s.drawingFile=nil}
+                        Button("工程图选项…"){s.openOptions(.detailing)}
+                    }else{
+                        ViewCommands(s:s);Divider()
+                        if s.native==nil{Menu("隐藏/显示"){PlaneCommands(s:s);Toggle("网格",isOn:$s.grid)}}
+                        Toggle("设计树   F9",isOn:$s.treeVisible)
+                        Toggle("工具栏   F10",isOn:$s.ribbonVisible)
+                        if s.native==nil{
+                            Toggle("选择过滤器   F5",isOn:$s.showFilters)
+                            Toggle("阴影",isOn:$s.shadows)
+                        }
+                        Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
+                        Button("显示选项…"){s.openOptions(.display)}
+                    }
                 }
-                Menu("插入"){
-                    Menu("凸台/基体"){items(["pad","revolve","sweep","loft"])}
-                    Menu("切除"){items(["cut","revolveCut","sweepCut","loftCut"])}
-                    Menu("特征"){items(["hole","fillet","chamfer","rib","draft","shell","dome","split","intersect","boolean","move","heal","scale"])}
-                    Menu("阵列/镜像"){items(["linear","radial","mirror"])}
-                    Menu("曲线"){items(["helix","curve"])}
-                    ForEach([6,1,2,3],id:\.self){i in Menu(tabs[i]){ForEach(toolset[i]){t in Button(t.title){s.trigger(t.id)}}}}
+                if s.native==nil && s.drawingFile==nil {
+                    Menu("插入"){
+                        Menu("凸台/基体"){items(["pad","revolve","sweep","loft"])}
+                        Menu("切除"){items(["cut","revolveCut","sweepCut","loftCut"])}
+                        Menu("特征"){items(["hole","fillet","chamfer","rib","draft","shell","dome","split","intersect","boolean","move","heal","scale"])}
+                        Menu("阵列/镜像"){items(["linear","radial","mirror"])}
+                        Menu("曲线"){items(["helix","curve"])}
+                        ForEach([6,1,2,3],id:\.self){i in Menu(tabs[i]){ForEach(toolset[i]){t in Button(t.title){s.trigger(t.id)}}}}
+                    }
                 }
                 Menu("工具"){
-                    ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}}
-                    Divider()
-                    Button("快捷键"){s.taskPane="快捷键"}
-                    Button("自定义…"){s.panel="customize"}
-                    Button("选项…"){s.panel="options"}
+                    if s.native==nil && s.drawingFile==nil{
+                        ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}}
+                        Divider()
+                        Button("快捷键"){s.taskPane="快捷键"}
+                        Button("自定义…"){s.panel="customize"}
+                    }
+                    Button("选项…"){s.openOptions()}
                 }
                 Menu("窗口"){
                     Button("最小化"){s.ownerWindow?.miniaturize(nil)}
@@ -159,45 +176,5 @@ struct DesktopMenu:View{
     }
     @ViewBuilder func items(_ ids:[String])->some View{
         ForEach(ids,id:\.self){id in Button(tool(id).title){s.trigger(id)}}
-    }
-}
-
-struct DesktopOptions:View{
-    @ObservedObject var s:Studio
-    @AppStorage("AxisSkipWelcome") private var skip=false
-    @AppStorage("AxisHideStartup") private var hideLogo=false
-    @AppStorage("AxisStartupPage") private var initialPage=0
-    @AppStorage("AxisMenuPinned") private var pinned=true
-    @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) private var compact=false
-    @AppStorage("AxisDirectD") private var direct=false
-    @AppStorage("AxisViewAnimation") private var motion=true
-    @AppStorage("AxisAutoNormal") private var autoNormal=true
-    var body:some View{
-        VStack(alignment:.leading,spacing:8){
-            Text("系统选项").font(.headline);Divider()
-            Picker("启动时",selection:Binding(get:{initialPage==1 && skip ? 2:initialPage},set:{value in
-                initialPage=value
-                if value==1{skip=false}
-            })){
-                Text("新建文档窗口").tag(0)
-                Text("欢迎对话框").tag(1)
-                Text("空白工作区").tag(2)
-            }.frame(maxWidth:310)
-            Toggle("显示启动画面",isOn:Binding(get:{!hideLogo},set:{hideLogo = !$0}))
-            Toggle("取消新建后显示欢迎对话框",isOn:Binding(get:{!skip},set:{skip = !$0}))
-            Toggle("固定菜单栏",isOn:$pinned)
-            Toggle("视图切换动画",isOn:$motion)
-            Toggle("创建或编辑草图时自动正视基准面",isOn:$autoNormal)
-            Toggle("紧凑工具栏",isOn:$compact)
-            Toggle("D 直接打开快捷尺寸",isOn:$direct)
-            Toggle("带边线上色",isOn:$s.drawEdges)
-            Toggle("上色模式中显示阴影",isOn:$s.shadows)
-            Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
-            Toggle("显示选择过滤器",isOn:$s.showFilters)
-            Divider()
-            MousePreferences()
-            Divider()
-            HStack{Spacer();Button("确定"){s.panel=""}.keyboardShortcut(.defaultAction)}
-        }.padding(20).frame(width:390).toggleStyle(.checkbox)
     }
 }

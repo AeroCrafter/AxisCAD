@@ -28,7 +28,7 @@ func dxf(_ lines:[[Double]],_ bends:[[Double]]=[])->String{
     }
     return s+"0\nENDSEC\n0\nEOF\n"
 }
-func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL)throws{
+func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL,_ properties:DocumentProperties=DocumentProperties())throws{
     var bounds=CGRect(x:0,y:0,width:842,height:595)
     let data=NSMutableData()
     guard let consumer=CGDataConsumer(data:data),let ctx=CGContext(consumer:consumer,mediaBox:&bounds,nil) else{throw StatusError("无法生成 PDF")}
@@ -45,7 +45,11 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL)th
     line(CGPoint(x:18,y:530),CGPoint(x:824,y:530),black)
     let factor=min(305/max(dim[0],dim[1],0.01),157/max(dim[1],dim[2],0.01))
     for (i,paths) in views.prefix(3).enumerated(){
-        let ox=i==2 ? 597.0:222.0,oy=i==0 ? 416.0:194.0
+        // First angle puts the right view left of the front and the top
+        // view below it. Keep each projection in its own true orientation.
+        let left=properties.firstAngle ? i==2:i != 2
+        let upper=properties.firstAngle ? i != 0:i==0
+        let ox=left ? 222.0:597.0,oy=upper ? 416.0:194.0
         var xs=[Double](),ys=[Double]()
         for p in paths where p.count>=4{
             if p.count==4{xs += [p[1]-p[3],p[1]+p[3]];ys += [p[2]-p[3],p[2]+p[3]]}
@@ -55,6 +59,7 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL)th
         let w=(xmax-xmin)*factor,h=(ymax-ymin)*factor
         func q(_ x:Double,_ y:Double)->CGPoint{CGPoint(x:ox+(x-(xmin+xmax)/2)*factor,y:oy+(y-(ymin+ymax)/2)*factor)}
         for p in paths where p.count>=4{
+            if p[0]>0 && !properties.hiddenLines{continue}
             ctx.setStrokeColor((p[0]>0 ? rgb("879BAA"):black).cgColor);ctx.setLineDash(phase:0,lengths:p[0]>0 ? [3,2]:[]);ctx.setLineWidth(p[0]>0 ? 0.45:0.88)
             ctx.beginPath()
             if p.count==4{ctx.addEllipse(in:CGRect(origin:q(p[1]-p[3],p[2]-p[3]),size:CGSize(width:2*p[3]*factor,height:2*p[3]*factor)))}
@@ -65,18 +70,22 @@ func printViews(_ views:Drawing,_ docTitle:String,_ dim:[Double],_ output:URL)th
         let y=oy-h/2-13,x=ox+w/2+12
         line(.init(x:ox-w/2,y:y),.init(x:ox+w/2,y:y),accent)
         for x in [ox-w/2,ox+w/2]{line(.init(x:x,y:y-4),.init(x:x,y:y+9),accent)}
-        text(fmt(xmax-xmin),ox-12,y-15,10,accent)
+        text(fmt(xmax-xmin,properties.lengthDigits),ox-12,y-15,10,accent)
         line(.init(x:x,y:oy-h/2),.init(x:x,y:oy+h/2),accent)
         for yy in [oy-h/2,oy+h/2]{line(.init(x:x-8,y:yy),.init(x:x+4,y:yy),accent)}
-        text(fmt(ymax-ymin),x+5,oy-6,10,accent)
-        text(["俯视","正视","右视"][i],ox-186,oy+84,10)
+        text(fmt(ymax-ymin,properties.lengthDigits),x+5,oy-6,10,accent)
+        if properties.viewNames{text(["俯视","正视","右视"][i],ox-186,oy+84,10)}
     }
-    text("外形尺寸",460,464,14,black)
-    for (i,label) in ["X","Y","Z"].enumerated(){text(label,465,430-Double(i*24),12);text(fmt(dim[i])+" mm",512,430-Double(i*24),12,accent)}
-    text("孔径、公差与表面要求另行标注。",460,340,10)
-    text("投影尺寸按模型计算，切勿直接量图下料。",460,322,10)
+    let x=properties.firstAngle ? 85.0:460.0,y=properties.firstAngle ? 242.0:464.0
+    text("外形尺寸",x,y,14,black)
+    for (i,label) in ["X","Y","Z"].enumerated(){
+        text(label,x+5,y-34-Double(i*24),12)
+        text(fmt(dim[i],properties.lengthDigits)+" mm",x+52,y-34-Double(i*24),12,accent)
+    }
+    text("孔径、公差与表面要求另行标注。",x,y-124,10)
+    text("投影尺寸按模型计算，切勿直接量图下料。",x,y-142,10)
     line(.init(x:18,y:62),.init(x:824,y:62),black)
-    text("比例  \(fmt(factor*25.4/72,4)) : 1      /      第三角法",35,34)
+    text("比例  \(fmt(factor*25.4/72,4)) : 1      /      "+(properties.firstAngle ? "第一角法":"第三角法"),35,34)
     text("A4     /     01",737,34)
     NSGraphicsContext.restoreGraphicsState();ctx.endPDFPage();ctx.closePDF()
     try (data as Data).write(to:output,options:.atomic)

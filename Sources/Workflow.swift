@@ -81,7 +81,7 @@ extension Studio {
         createModel(assembly,name:assembly ? "装配体1":"零件1")
     }
     func createModel(_ assembly:Bool,name:String) {
-        rebuild(Project(assembly:assembly),mode:3,fit:true){
+        rebuild(Project(assembly:assembly,properties:DocumentProperties.template(assembly)),mode:3,fit:true){
             self.url=nil
             self.name=name
             self.tab=assembly ? 3:0
@@ -305,9 +305,13 @@ extension Studio {
         }else if current.kind != "sketch" && editing==nil {
             sketching=false;tab=0;quick=false;refreshPreview()
         }else{
+            let returningToBody=editing != nil && !parts.isEmpty &&
+                (doc.absorbed.contains(current.id) || current.kind != "sketch")
             commitDraft {
-                if current.kind=="sketch" {self.selectedFeature=current.id}
-                self.tab=0
+                if returningToBody {
+                    self.orbit?.restoreAfterSketch=true
+                }else if current.kind=="sketch" {self.selectedFeature=current.id}
+                self.tab=self.doc.assembly==true ? 3:0
             }
         }
     }

@@ -31,29 +31,16 @@ final class Studio:ObservableObject {
         didSet{if oldValue != propertyMarker{orbit?.guides.needsDisplay=true}}
     }
     @Published var welcomePage:Int?
-    @Published var showFilters=false
     @Published var selectionFilter=SelectionFilter.none
-    @Published var shadows=UserDefaults.standard.object(forKey:"AxisShadows") as? Bool ?? true {
-        didSet{
-            #if !AXIS_TEST
-            UserDefaults.standard.set(shadows,forKey:"AxisShadows")
-            #endif
-        }
-    }
-    @Published var ambientOcclusion=UserDefaults.standard.bool(forKey:"AxisAmbientOcclusion") {
-        didSet{
-            #if !AXIS_TEST
-            UserDefaults.standard.set(ambientOcclusion,forKey:"AxisAmbientOcclusion")
-            #endif
-        }
-    }
+    @Published var displayOptions=DisplayOptions.load() {didSet{shareDisplay(oldValue)}}
+    var receivingDisplay=false
+    var optionsPage=OptionsPage.general
     @Published var sectionView=false
     @Published var sectionBodies=[Piece]()
     @Published var sectionAxis=1
     @Published var station=0.0
     @Published var stationRange=0.0...1.0
     @Published var sectionFlip=false
-    @Published var sceneStyle=0
     @Published var showPlanes=false
     @Published var planeOverrides=[ReferencePlane:Bool]()
     @Published var referenceOverrides=[String:Bool]()
@@ -61,7 +48,6 @@ final class Studio:ObservableObject {
     @Published var peekPlanes=false
     var animateViewRequest=false
     @Published var zoomBox=false
-    @Published var instant3D=true
     @Published var parts=[Piece]()
     @Published var regions=[ExtrudeRegion]()
     @Published var regionProblem=""
@@ -78,8 +64,8 @@ final class Studio:ObservableObject {
     @Published var planeEdit:SketchPlaneEdit?
     @Published var transformEdit:SketchTransformEdit?
     @Published var meshLines=false
-    @Published var rapidSketch=false
-    @Published var instant2D=true
+    var rapidSketch:Bool {get{displayOptions.rapidSketch} set{displayOptions.rapidSketch=newValue}}
+    var instant2D:Bool {get{displayOptions.instant2D} set{displayOptions.instant2D=newValue}}
     @Published var showMarks=true
     var workshop=""
     @Published var outlines=[Piece]()
@@ -89,8 +75,6 @@ final class Studio:ObservableObject {
     @Published var repeatSketchTool=""
     @Published var smartDimension=false
     @Published var sketchBlank=false
-    @Published var snap=true
-    @Published var shadeProfiles=true
     @Published var sketchAnchor:CGPoint?
     @Published var rectangleSecond:UV?
     @Published var rectangleCursor:UV?
@@ -103,7 +87,6 @@ final class Studio:ObservableObject {
     @Published var blendFaceSlot:String?
     @Published var edgePreviewMode=0
     @Published var previewID=0
-    @Published var wireframe=false
     var sketchUndo=[(Feature,Bool)](),sketchRedo=[(Feature,Bool)]()
     var previewJob:DispatchWorkItem?
     var stagedSketch:Feature?
@@ -124,8 +107,6 @@ final class Studio:ObservableObject {
     @Published var status="就绪"
     @Published var problem=""
     @Published var busy=false
-    @Published var drawEdges=true
-    @Published var grid=false
     @Published var ghost=false
     @Published var exploded=0.0
     @Published var panel=""
@@ -168,7 +149,10 @@ final class Studio:ObservableObject {
     var selection:Piece?{parts.first{$0.id==focus?.id}}
     var showing:[Piece]{parts.filter{ !doc.hidden.contains($0.id) && (solo.isEmpty || $0.id==solo)}}
     var basename:String {url?.deletingPathExtension().lastPathComponent ?? name}
-    init(){try? FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)}
+    init(){
+        curves.automatic=displayOptions.automaticRelations
+        try? FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+    }
     func notice(_ s:String){problem=s;status="请检查输入"}
     func clearSelection(){rollSelected=false;selectedFeature=nil;selectedPlane=nil;boxIDs=[];morePicks=[];focus=nil;second=nil;info=[:];measure="";pickingPair=false;pickingMate=false}
     func show(_ s:String){status=s;problem=""}
@@ -455,6 +439,10 @@ final class Studio:ObservableObject {
             notice("该尺寸由方程式控制。请取消当前修改，再用「工具 → 方程式」更改。");return
         }
         if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
+        if f.kind=="paint",editing==nil,let part=parts.first(where:{$0.id==f.target}),
+           f.finish==nil || look(part)==look(part,preview:false) {
+            cancel();success?();return
+        }
         if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
         if f.faceBlend,let side=f.missingSide{notice("请选择"+f.sideTitle(side));return}
         if f.edgeTreatment && !f.faceBlend && (f.p["edges"] ?? 0)==0 && f.firstEdge<=0{notice("请选择一条实体边线。");return}
@@ -492,7 +480,7 @@ final class Studio:ObservableObject {
         showPalette=false;floatingBar="";problem=""
         if k=="trim" || k=="extend"{beginTrim(k=="extend" ? .extend:.power);return}
         if k=="construction" && sketching && draft?.net != nil {modifySelectedCurve(delete:false);return}
-        if k=="autoRelations" {curves.automatic.toggle();show(curves.automatic ? "自动几何关系已打开":"自动几何关系已关闭");return}
+        if k=="autoRelations" {automaticRelations.toggle();show(curves.automatic ? "自动几何关系已打开":"自动几何关系已关闭");return}
         if sectionView{endSection()}
         if adjustment.active{if adjustment.command==k{endAdjustment()}else{notice("请先确定或取消当前草图操作。")};return}
         if ["sketchOffset","sketchFillet","construction"].contains(k){startAdjustment(k);return}
@@ -618,9 +606,9 @@ final class Studio:ObservableObject {
             if let piece=parts.first(where:{$0.id==selected}){
                 let surface=look(piece),face=focus?.face ?? -1
                 let finish=surface.faces[face] ?? surface.body
-                q.finish=finish;q.color=finish.color;q.name="外观 · "+finish.title
+                q.finish=finish;q.color=finish?.color ?? surface.baseColor
+                q.name=finish.map{"外观 · "+$0.title} ?? "编辑外观"
                 q.p["faceOnly"]=face>=0 ? 1:0
-                wireframe=false
             }
         case "scale":add(["factor":1.5])
         case "reference":

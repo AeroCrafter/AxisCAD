@@ -56,7 +56,7 @@ extension Studio {
     }
     func angledRectangle(_ start:UV,_ point:UV,end:Bool){
         guard var f=draft else{return}
-        let grid=snap ? 1.0:0.01
+        let grid=sketchStep
         func snapped(_ p:UV)->UV{(p/grid).rounded(.toNearestOrAwayFromZero)*grid}
         let center=sketchTool=="center3",skew=sketchTool=="parallelogram"
         let a=snapped(sketchAnchor.map(UV.init) ?? start)

@@ -189,7 +189,7 @@ struct WelcomeDialog:View{
                 Text("AxisCAD 资源").font(.system(size:15,weight:.medium))
                 Button("打开样例模型"){s.welcomePage=2}
                 Button("使用手册"){s.openGuide()}
-                Button("系统选项…"){s.panel="options"}
+                Button("系统选项…"){s.openOptions()}
                 Spacer()
             }.buttonStyle(.plain).foregroundStyle(blueInk).frame(width:218,alignment:.leading)
         }.id(reload)

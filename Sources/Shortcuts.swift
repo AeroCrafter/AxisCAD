@@ -30,6 +30,10 @@ extension Studio {
         return simd_length(n)>0.0001 ? simd_normalize(n):nil
     }
     func goView(_ id:Int) {
+        if let native {
+            if id==5{native.mouseView?.fitMouseView()}else{native.mouseView?.standardView(id)}
+            return
+        }
         orbit?.selector?.finish(nil)
         if id==8 && planeNormal==nil {orbit?.alignNormal(nil);return}
         animateViewRequest=true;orient(id)
@@ -155,6 +159,8 @@ extension Studio {
             }
         }
         if !modeling {
+            if native != nil && flags.isEmpty && code==101{treeVisible.toggle();return true}
+            if native != nil && flags.isEmpty && code==109{ribbonVisible.toggle();return true}
             if flags == .control && key=="o" {open();return true}
             if flags == .control && key=="n" {chooseDocument();return true}
             if ctrl && !flags.contains(.option) && key=="s",drawingFile != nil {saveDrawing(asCopy:shift);return true}

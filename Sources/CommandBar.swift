@@ -185,21 +185,23 @@ struct StandardBar:View{
             if wide{
                 Menu{
                     Button("另存为…"){s.save(asCopy:true)}
-                    ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}
+                    if s.modeling{ForEach(toolset[5]){t in Button(t.id=="group" ? "保存为 ."+s.saveExtension+"…":t.title){s.trigger(t.id)}}}
                 }label:{TriangleMenuMark()}.fixedSize()
-                button("print","printer","生成可打印工程图"){s.startDrawing()}
+                if s.modeling{button("print","printer","生成可打印工程图"){s.startDrawing()}}
             }
-            button("undo","arrow.uturn.backward","撤销  ⌘Z"){s.historyStep(false)}
-                .disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
-            button("redo","arrow.uturn.forward","重做  ⇧⌘Z"){s.historyStep(true)}
-                .disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
-            Divider().frame(height:21).padding(.horizontal,3)
-            button("select","cursorarrow","选择   Esc"){s.escapeCommand()}
-            button("rebuild","arrow.triangle.2.circlepath","重建  ⌘B"){s.rebuildCurrent()}
-            if wide{
-                button("properties","list.bullet.rectangle","属性"){s.taskPane=s.taskPane=="属性" ? "":"属性"}
-                button("options","gearshape","选项"){s.panel="options"}
+            if s.modeling{
+                button("undo","arrow.uturn.backward","撤销  ⌘Z"){s.historyStep(false)}
+                    .disabled(s.sketching ? s.sketchUndo.isEmpty:s.history.isEmpty)
+                button("redo","arrow.uturn.forward","重做  ⇧⌘Z"){s.historyStep(true)}
+                    .disabled(s.sketching ? s.sketchRedo.isEmpty:s.future.isEmpty)
+                Divider().frame(height:21).padding(.horizontal,3)
+                button("select","cursorarrow","选择   Esc"){s.escapeCommand()}
+                button("rebuild","arrow.triangle.2.circlepath","重建  ⌘B"){s.rebuildCurrent()}
+                if wide{
+                    button("properties","list.bullet.rectangle","属性"){s.taskPane=s.taskPane=="属性" ? "":"属性"}
+                }
             }
+            button("options","gearshape","选项"){s.openOptions()}
         }.fixedSize()
     }
     var body:some View{
@@ -208,10 +210,10 @@ struct StandardBar:View{
                 DesktopMenu(s:s)
                 Divider().frame(height:28)
                 buttons(geo.size.width>=1140)
-                Text(s.atStart || (s.welcomePage != nil && s.doc.features.isEmpty) ? "AxisCAD":s.basename+(s.dirty ? " *":""))
+                Text(s.atStart || (s.welcomePage != nil && s.doc.features.isEmpty) ? "AxisCAD":s.basename+(s.unsaved ? " *":""))
                     .lineLimit(1).truncationMode(.middle).frame(minWidth:26,maxWidth:.infinity)
                     .padding(.horizontal,4).frame(height:30).overlay(TitleDrag())
-                if geo.size.width>1060{search.frame(width:geo.size.width>1200 ? 172:122)}
+                if geo.size.width>1060 && s.native==nil && s.drawingFile==nil{search.frame(width:geo.size.width>1200 ? 172:122)}
                 button("help","questionmark.circle","帮助"){s.openGuide()}
                 CaptionButtons(studio:s)
             }.frame(width:geo.size.width,height:30)

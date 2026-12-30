@@ -177,11 +177,11 @@ final class SWDisplay {
     let image = SWLook.texture(item.texture)
     if image != nil { sources.append(SWLook.uv(xyz,surface.normals)) }
     let geometry = SCNGeometry(sources:sources, elements: [indices])
-    let paint = SCNMaterial()
-    paint.isDoubleSided = true
-    paint.lightingModel = .blinn
-    paint.diffuse.contents = NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.68, alpha: 1)
-    paint.specular.contents = NSColor(white: 0.22, alpha: 1)
+    let paint = ModelShading.material(ModelShading.standard)
+    if item.appearance != nil || item.texture != nil {
+      paint.lightingModel = .blinn
+      paint.specular.contents = NSColor(white:0.22,alpha:1)
+    }
     SWLook.apply(paint,item,image)
     geometry.materials = [paint]
     return geometry
@@ -505,7 +505,11 @@ final class NativeDocument: ObservableObject {
   }
 }
 
-private struct SWInspector: View {
+// Original SOLIDWORKS records use the same document window, menus, tabs and
+// view settings. Keep their specialist editors available when there is no
+// complete sketch/feature history that the modeling kernel can rebuild.
+struct NativeContent: View {
+  @ObservedObject var s:Studio
   @ObservedObject var model: NativeDocument
   @State private var reset = 0
 
@@ -529,78 +533,36 @@ private struct SWInspector: View {
   var isAssembly: Bool { model.kind == .assembly }
   func workspace(_ display: SWDisplay) -> some View {
     VStack(spacing: 0) {
-      HStack {
-        Text(model.source.pathExtension.uppercased()).font(.headline)
-        Text(display.file.configurations.joined(separator: " · ")).foregroundStyle(.secondary)
-        Spacer()
-        Picker("显示", selection: $model.original) {
-          Text("三维").tag(false)
-          Text("原图").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 148).disabled(display.image == nil || display.nodes.isEmpty)
-        Button {
-          if model.treeInputs.isEmpty { model.treeInstance = nil; model.isolated = nil }
-          model.original = false
-          model.showHidden = false
-          model.saved = true
-          display.frameVisible()
-          reset += 1
-        } label: {
-          Image(systemName: "viewfinder")
-        }.help("还原视角和可见零件")
-        Spacer()
-        if isAssembly, let i = model.isolated, model.treeInstance == nil,
-           display.file.items.indices.contains(i), let key=display.file.items[i].component,
-           display.file.catalog?[key] != nil {
-          Button("原始特征树"){ model.inspectTree(i) }.disabled(model.busy)
-        }
-        Menu("转换") {
-          Button("恢复 AxisCAD 设计历史…") {
-            model.owner?.book?.restoreDesign(model)
-          }.disabled(model.busy)
-          if model.canRebuildExtrusion {
-            Button("重建为可编辑拉伸副本") { model.rebuildExtrusion() }
-              .disabled(model.owner?.unsaved != false)
-              .help("核对原草图和整个实体后在新标签重建。保留几何尺寸，材料、属性和原约束不随副本复制。")
-          }
-          Divider()
-          if let part = selectedPart(display) {
-            Button("经 STEP 转为独立实体副本…"){model.editSolid(part)}
-          }
-          Button(model.exchange==nil ? "打开配套 STEP…":"打开同名 STEP"){model.importSolid()}
-        }.fixedSize().disabled(model.busy)
-        Button((model.hasNativeEdits || !model.treeInputs.isEmpty) ? "保存原生修改…" : "另存为 ."+model.source.pathExtension.uppercased()+"…") { model.save() }.disabled(model.busy)
-      }.padding(.horizontal, 16).padding(.vertical, 10).background(Color.white,ignoresSafeAreaEdges:[])
+      if s.ribbonVisible {
+        NativeCommands(s:s,model:model,display:display,reset:$reset)
+      }
       Divider()
-      HStack(spacing: 0) {
-        VStack(spacing: 0) {
-          Picker("检查器", selection: $model.pane) {
-            Text(isAssembly ? "装配树" : "零件").tag(0).disabled(model.driveEdited)
-            Text(isAssembly ? "配合" : "特征").tag(1)
-            Text("原生").tag(3).disabled(!model.changes.isEmpty || model.driveEdited)
-            Text("属性").tag(2).disabled(model.hasNativeEdits)
-          }.pickerStyle(.segmented).labelsHidden().padding(12)
-            .disabled(!model.treeInputs.isEmpty || model.busy)
-          if model.pane == 0, let i = model.treeInstance, display.file.items.indices.contains(i),
-             let key = display.file.items[i].component, let rows = display.file.catalog?[key] {
-            SWFeatureList(model:model, history:rows, instance:i)
-          } else if model.pane == 3 {
-            NativeParameterEditor(model:model)
-          } else if model.pane == 1, let history = display.file.history, !history.isEmpty {
-            SWFeatureList(model:model, history:history)
-          } else if model.pane == 1, isAssembly, let summary=display.file.mateInfo,
-                    let rows=display.file.mateRows, !rows.isEmpty {
-            SWAssemblyMates(model:model, file:display.file, summary:summary, rows:rows)
-          } else if model.pane == 1 {
-            SWRecords(file:display.file,assembly:isAssembly, onEdit:{ model.selectParameter($0) })
-          } else if model.pane == 2 {
-            properties(display)
-          } else if let tree = display.file.structure, !tree.isEmpty {
-            SWComponentTree(model:model, file:display.file, rows:tree)
-          } else {
-            parts(display)
-          }
-        }.frame(width: 306).background(.background)
-        Divider()
+      HStack(spacing:0) {
+        if s.treeVisible {
+          VStack(spacing:0) {
+            NativeManagerTabs(model:model)
+            if model.pane == 0, let i = model.treeInstance, display.file.items.indices.contains(i),
+               let key = display.file.items[i].component, let rows = display.file.catalog?[key] {
+              SWFeatureList(model:model, history:rows, instance:i)
+            } else if model.pane == 3 {
+              NativeParameterEditor(model:model)
+            } else if model.pane == 1, let history = display.file.history, !history.isEmpty {
+              SWFeatureList(model:model, history:history)
+            } else if model.pane == 1, isAssembly, let summary=display.file.mateInfo,
+                      let rows=display.file.mateRows, !rows.isEmpty {
+              SWAssemblyMates(model:model, file:display.file, summary:summary, rows:rows)
+            } else if model.pane == 1 {
+              SWRecords(file:display.file,assembly:isAssembly, onEdit:{ model.selectParameter($0) })
+            } else if model.pane == 2 {
+              properties(display)
+            } else if let tree = display.file.structure, !tree.isEmpty {
+              SWComponentTree(model:model, file:display.file, rows:tree)
+            } else {
+              parts(display)
+            }
+          }.frame(width:306).background(.white)
+          Divider()
+        }
         if model.original || display.nodes.isEmpty, let image = display.image {
           Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
@@ -611,6 +573,8 @@ private struct SWInspector: View {
       }
       Divider()
       HStack {
+        Button{s.treeVisible.toggle()}label:{Image(systemName:"sidebar.left")}.buttonStyle(.plain).help("切换设计树  F9")
+        if !s.ribbonVisible {Button("工具栏  F10"){s.ribbonVisible=true}}
         if model.busy { ProgressView().controlSize(.small) }
         if !model.problem.isEmpty {
           Text(model.problem).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
@@ -645,15 +609,9 @@ private struct SWInspector: View {
         if display.file.unplaced > 0 || display.textureFailures > 0 {
           Button("查找引用…") { model.chooseLibrary() }.disabled(model.busy)
         }
-      }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 8)
+      }.font(.system(size:11.5)).frame(minHeight:22).padding(.horizontal,9).background(barColor)
     }
   }
-  func selectedPart(_ display:SWDisplay) -> URL? {
-    if !isAssembly { return model.source }
-    guard let i=model.isolated,display.file.items.indices.contains(i),let path=display.file.items[i].part else{return nil}
-    return URL(fileURLWithPath:path)
-  }
-
   func parts(_ display: SWDisplay) -> some View {
     let items=display.file.items
     let indices=items.indices.filter{model.search.isEmpty || items[$0].label.localizedCaseInsensitiveContains(model.search)}
@@ -737,26 +695,4 @@ private struct SWInspector: View {
       }.padding(14)
     }
   }
-}
-
-struct NativeWorkspace:View {
-    @ObservedObject var s:Studio
-    @ObservedObject var book:DocumentBook
-    @ObservedObject var model:NativeDocument
-    var body:some View{
-        VStack(spacing:0){
-            HStack(spacing:10){
-                Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
-                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  ⌘N")
-                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  ⌘O")
-                Button{model.saveCurrent()}label:{DeskGlyph("save","externaldrive",18)}.help("保存  ⌘S")
-                    .disabled(model.display==nil || model.busy)
-                Text(s.tabTitle).lineLimit(1).truncationMode(.middle).frame(maxWidth:.infinity).overlay(TitleDrag())
-                CaptionButtons(studio:s)
-            }.buttonStyle(.plain).frame(height:31).background(barColor).zIndex(10)
-            DocumentTabs(book:book)
-            Divider()
-            SWInspector(model:model)
-        }.background(Color.white)
-    }
 }

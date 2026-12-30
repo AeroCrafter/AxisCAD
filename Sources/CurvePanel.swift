@@ -69,7 +69,7 @@ struct CurveRelationsPanel:View {
             }
             if !s.problem.isEmpty{Text(s.problem).foregroundStyle(.red).fixedSize(horizontal:false,vertical:true)}
             Divider()
-            Toggle("自动添加几何关系",isOn:$s.curves.automatic)
+            Toggle("自动添加几何关系",isOn:$s.automaticRelations)
             Toggle("仅显示所选实体的关系",isOn:$selectedOnly)
             Caption("几何关系  \(visible.count)")
             ForEach(visible){link in

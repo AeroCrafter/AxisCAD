@@ -178,8 +178,16 @@ struct Inspector:View{
                         Caption("相对基准面位置");param("du");param("dv")
                     }
                     if ["pad","sphere","sheet","revolve","sweep","loft"].contains(f.kind){
-                        Caption("外观")
-                        HStack(spacing:6){ForEach(palette,id:\.self){c in Button{f.color=c}label:{Circle().fill(Color(nsColor:rgb(c))).frame(width:19,height:19).overlay(Circle().stroke(.white,lineWidth:f.color==c ? 3:0).padding(2))}.buttonStyle(.plain)}}
+                        DisclosureGroup("外观"){
+                            HStack(spacing:5){
+                                ForEach(palette,id:\.self){c in
+                                    Button{f.color=c}label:{
+                                        Circle().fill(Color(nsColor:rgb(s.doc.shading(c)))).frame(width:17,height:17)
+                                            .overlay(Circle().stroke(.black.opacity(0.15)))
+                                    }.buttonStyle(.plain).help(c==ModelShading.standard ? "使用文档上色颜色":"颜色 #"+c)
+                                }
+                            }
+                        }.font(.system(size:12))
                     }
                     if f.kind=="push"{Text("正值拉伸，负值切除。请复核邻面。").font(.caption).foregroundColor(infoGray)}
                     if f.kind=="resize"{Text("仅改当前实体的完整圆柱面。").font(.caption).foregroundColor(infoGray)}
@@ -205,12 +213,12 @@ struct Properties:View{
                 VStack(alignment:.leading,spacing:10){
                     if let part=s.selection{
                         Text(part.name).font(.headline).lineLimit(2)
-                        Text(part.dims+" mm").font(.callout.monospacedDigit()).foregroundColor(teal)
+                        Text(zip(part.hi,part.lo).map{fmt($0-$1,s.doc.documentProperties.lengthDigits)}.joined(separator:" × ")+" mm").font(.callout.monospacedDigit()).foregroundColor(teal)
                         if let k=s.info["type"] as? String {item("几何",k)}
                         ForEach(["diameter","length","faceArea","area","volume"],id:\.self){k in
                             if let val=s.info[k] as? Double{
                                 let labels=["diameter":"直径 Ø","length":"最近边长","faceArea":"选面 mm²","area":"表面积 mm²","volume":"体积 mm³"]
-                                item(labels[k] ?? k,fmt(val))
+                                item(labels[k] ?? k,fmt(val,s.doc.documentProperties.lengthDigits))
                             }
                         }
                         if let p=s.second{Text("第二项  "+(s.parts.first{$0.id==p.id}?.name ?? "")).font(.caption).lineLimit(2)}
@@ -228,7 +236,7 @@ struct Properties:View{
                         Divider()
                     }
                     Caption("模型范围")
-                    ForEach(0..<3,id:\.self){i in item(["X","Y","Z"][i],fmt(s.visibleSize[i])+" mm")}
+                    ForEach(0..<3,id:\.self){i in item(["X","Y","Z"][i],fmt(s.visibleSize[i],s.doc.documentProperties.lengthDigits)+" mm")}
                     item("显示 / 合计","\(s.showing.count) / \(s.parts.count)")
                     Divider()
                     Caption("特征尺寸")

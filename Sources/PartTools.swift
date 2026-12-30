@@ -205,7 +205,7 @@ extension Studio {
             return
         }
         if doc.hidden != item.hidden{doc.hidden=item.hidden;dirty=true;viewID+=1}
-        showMarks=item.notes;wireframe=item.wire;drawEdges=item.edges
+        showMarks=item.notes;displayOptions.style=item.wire ? .wire:item.edges ? .shadedEdges:.shaded
         view.eye=item.eye;view.lift=item.lift;view.roll=item.roll;view.radius=item.distance
         view.cameraNode.camera?.orthographicScale=item.zoom
         view.focusPoint=SCNVector3(item.focus);view.locate();view.guides.needsDisplay=true

@@ -47,14 +47,13 @@ struct SketchView:View {
     @FocusState private var editingDimension:Bool
     @State private var started=false
     @State private var controlPoint:Int?
-    var snap:Bool{s.snap}
     @State var pointDrag:Int?
     @State var contourDrag:ContourDrag?
     func update(_ p:CGPoint,_ start:CGPoint,_ end:Bool,_ scale:Double,_ mid:CGPoint){
         guard var f=s.draft else{return}
         let mode=Int(f.p["profile"] ?? 0)
         func coord(_ q:CGPoint)->[Double]{
-            let grid=snap ? 1.0:0.01
+            let grid=s.sketchStep
             return [((q.x-mid.x)/scale/grid).rounded()*grid,((mid.y-q.y)/scale/grid).rounded()*grid]
         }
         var a=coord(start),b=coord(p)

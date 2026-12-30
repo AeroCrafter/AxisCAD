@@ -236,9 +236,11 @@ extension SketchView {
                 path.move(to:CGPoint(x:a.x,y:a.y));path.addLine(to:CGPoint(x:b.x,y:b.y))
             }
             if s.grid && projection.editable {
-                var pitch=projection.scale*projection.foreshortening/length
-                while pitch<12 {pitch*=10}
-                while pitch>120 {pitch/=10}
+                let settings=s.doc.documentProperties
+                var pitch=settings.step*projection.scale*projection.foreshortening/length
+                guard pitch.isFinite,pitch>0 else{return}
+                if pitch<8 {pitch*=Double(settings.subdivisions)}
+                while pitch<8 {pitch*=10}
                 var grid=Path()
                 let start=distance.truncatingRemainder(dividingBy:pitch)
                 for i in -Int(span/pitch+1)...Int(span/pitch+1) {

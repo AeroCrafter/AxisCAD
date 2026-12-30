@@ -35,15 +35,8 @@ struct QuickEdit:View {
 struct Workspace:View{
     @ObservedObject var s:Studio
     var body:some View{
-        Group {
-            if let native=s.native,let book=s.book {
-                NativeWorkspace(s:s,book:book,model:native).ignoresSafeArea(.container,edges:.top)
-            }else if let file=s.drawingFile {
-                DrawingWorkspace(s:s,file:file).ignoresSafeArea(.container,edges:.top).disabled(s.busy)
-            } else {
-                LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).tint(teal)
-            }
-        }.frame(minWidth:920,minHeight:638).allowsHitTesting(s.chooser == nil).preferredColorScheme(.light)
+        LayoutBody(s:s).ignoresSafeArea(.container,edges:.top).disabled(s.busy).foregroundStyle(ink).tint(teal)
+        .frame(minWidth:920,minHeight:638).allowsHitTesting(s.chooser == nil).preferredColorScheme(.light)
         .navigationTitle(s.atStart ? "AxisCAD" : s.tabTitle+" — "+s.documentKind.rawValue+" · AxisCAD")
         .sheet(isPresented:Binding(get:{!s.panel.isEmpty},set:{if !$0{s.panel=""}}),onDismiss:{
             let action=s.afterSheet;s.afterSheet=nil;action?()
@@ -180,6 +173,10 @@ struct AxisApp:App{
             Workspace(s:studio).id(studio.tabID).onAppear{delegate.bind(book)}
         }.windowStyle(.hiddenTitleBar).defaultSize(width:1360,height:862).windowResizability(.contentMinSize)
         .commands{
+            CommandGroup(replacing:.appSettings){
+                Button("选项…"){studio.openOptions()}.keyboardShortcut(",")
+                    .disabled(!studio.panel.isEmpty || studio.chooser != nil || studio.working)
+            }
             CommandGroup(replacing:.newItem){
                 Button("新建…"){studio.chooseDocument()}.keyboardShortcut("n")
                 Button("打开项目或模型…"){studio.open()}.keyboardShortcut("o")

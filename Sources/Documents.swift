@@ -54,15 +54,23 @@ extension Studio {
                     throw StatusError("三视图不完整，请检查模型。")
                 }
                 let url = temp.appendingPathComponent(UUID().uuidString + ".pdf")
-                try printViews(views,title,size,url)
+                try printViews(views,title,size,url,doc.documentProperties)
                 guard let page=PDFDocument(url:url),page.pageCount==1,NSImage(contentsOf:url) != nil else{
                     throw StatusError("工程图预览未能读取，请重试。")
                 }
                 panelData = result
+                panelData["drawingSize"]=size;panelData["drawingTitle"]=title
                 drawingFile = url
                 show("工程图 · " + title)
             } catch { notice(error.localizedDescription) }
         }
+    }
+    func refreshDrawing(_ options:DocumentProperties)throws {
+        guard let views=panelData["views"] as? Drawing,let size=panelData["drawingSize"] as? [Double],
+              let title=panelData["drawingTitle"] as? String else{throw StatusError("请重新生成三视图。")}
+        let url=temp.appendingPathComponent(UUID().uuidString+".pdf")
+        try printViews(views,title,size,url,options)
+        drawingFile=url
     }
     func saveDrawing(top: Bool = false,asCopy:Bool=false) {
         guard let drawingFile,
@@ -85,15 +93,6 @@ struct DrawingWorkspace: View {
     let file: URL
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:8){
-                Text("AxisCAD").italic().font(.system(size:18,weight:.bold)).foregroundStyle(Color(nsColor:rgb("BC2026"))).padding(.leading,9)
-                Button{s.chooseDocument()}label:{DeskGlyph("new","doc",18)}.help("新建  ⌘N")
-                Button{s.open()}label:{DeskGlyph("open","folder",18)}.help("打开  ⌘O")
-                Button{s.saveDrawing()}label:{DeskGlyph("save","externaldrive",18)}.help("保存 PDF  ⌘S")
-                Text(s.basename+" — 工程图").frame(maxWidth:.infinity).overlay(TitleDrag())
-                CaptionButtons(studio:s)
-            }.buttonStyle(.plain).frame(height:31).background(barColor)
-            if let book=s.book{DocumentTabs(book:book)}
             Divider()
             HStack(spacing:14) {
                 Button("返回模型",systemImage:"chevron.backward") { s.drawingFile=nil;s.show("返回模型") }
@@ -103,7 +102,7 @@ struct DrawingWorkspace: View {
                 Button("更换模型…"){s.open(forDrawing:true)}
                 Button("俯视 DXF…"){s.saveDrawing(top:true)}
                 Button("另存为 PDF…"){s.saveDrawing(asCopy:true)}.buttonStyle(.borderedProminent)
-            }.padding(14)
+            }.padding(.horizontal,12).frame(height:43).background(barColor)
             Divider()
             PreviewPDF(url:file).id(file).id(s.drawingReset)
             Divider()
@@ -111,7 +110,7 @@ struct DrawingWorkspace: View {
                 Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? Color.secondary:Color.red)
                 Spacer()
                 Text("外形尺寸校核图，俯视 DXF 仅含可见线。").foregroundStyle(.secondary)
-            }.font(.callout).padding(10)
+            }.font(.system(size:11.5)).padding(.horizontal,9).frame(height:22).background(barColor)
         }
     }
 }

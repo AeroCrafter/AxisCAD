@@ -22,6 +22,7 @@ extension Studio {
         }
     }
     func completedPrimitive(){
+        if displayOptions.singleCommand {endEntity();return}
         repeatSketchTool=sketchTool
         sketchTool=""
         show("单击继续绘制，或点绿色勾结束当前工具。")

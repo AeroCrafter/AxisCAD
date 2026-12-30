@@ -177,7 +177,7 @@ extension Studio {
         return (try? all.unifiedNetwork()) ?? current
     }
     func drawPoint(_ p:UV,in g:SketchNetwork,from start:UV?=nil)->UV{
-        let grid=snap ? 1.0:0.01
+        let grid=sketchStep
         var q=UV((p.x/grid).rounded(),(p.y/grid).rounded())*grid
         guard curves.inferRelations else{return q}
         let vertices=Set(g.edges.flatMap{$0.circle ? [$0.center!]:$0.indices})

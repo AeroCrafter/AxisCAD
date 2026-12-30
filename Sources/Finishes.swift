@@ -18,21 +18,36 @@ struct Finish:Codable,Equatable {
         Finish("烤漆","B73B33",0.18,0.20),Finish("陶瓷","F2F0E8",0.04,0.23),
         Finish("胡桃木","97613C",0,0.47,.wood),Finish("碳纤维","4E5359",0.38,0.30,.weave)
     ]
-    static func base(_ color:String)->Finish{
-        color=="A5AFBE" ? Finish("默认灰色","DDDDDD",0,0.87) : Finish("缎面",color,0.48,0.38)
-    }
+    static func plain(_ color:String)->Finish{ Finish("纯色",color,0,0.75) }
     var valid:Bool{
         (0...1).contains(metal) && (0.06...1).contains(roughness) &&
         (0.1...10).contains(scale) && (-360...360).contains(angle)
     }
 }
 
+// A diffuse display color is not a material or an appearance feature.
+// Older projects used A5AFBE as their default RGB. Only an explicit paint
+// operation may supply grain, metalness or reflection.
+enum ModelShading {
+    static let standard="B3B3B3"
+    static func isDefault(_ color:String)->Bool{color==standard || color=="A5AFBE"}
+    static func material(_ color:String)->SCNMaterial {
+        let m=SCNMaterial()
+        m.lightingModel = .lambert
+        m.isDoubleSided=true
+        m.diffuse.contents=rgb(color)
+        m.specular.contents=NSColor.black
+        return m
+    }
+}
+
 struct Look:Equatable {
-    var body:Finish
+    let baseColor:String
+    var body:Finish?
     var faces:[Int:Finish]=[:]
     mutating func apply(_ op:Feature){
         guard !op.skip else{return}
-        var next=op.finish ?? Finish.base(op.color)
+        var next=op.finish ?? Finish.plain(op.color)
         next.color=op.color
         if op.p["faceOnly"]==1,let face=op.p["face"],face>=0,face<1e6{
             faces[Int(face)]=next
@@ -42,20 +57,46 @@ struct Look:Equatable {
     }
 }
 
+extension Project {
+    func shading(_ color:String)->String {
+        ModelShading.isDefault(color) ? documentProperties.shading:color
+    }
+    func look(_ piece:Piece,editing:String?=nil,draft:Feature?=nil)->Look {
+        // The kernel has already composited whole-body color changes. Start
+        // from the generating feature so cancel and suppression restore it.
+        let base=features.first{$0.id==piece.id}?.color ?? piece.color
+        var result=Look(baseColor:shading(base))
+        for op in activeFeatures where op.kind=="paint" && op.target==piece.id {
+            result.apply(op.id==editing ? draft ?? op : op)
+        }
+        if editing==nil,let op=draft,op.kind=="paint",op.target==piece.id,op.finish != nil{result.apply(op)}
+        return result
+    }
+}
+
 extension Studio {
     func look(_ piece:Piece, preview:Bool=true)->Look{
-        var result=Look(body:.base(doc.features.first{$0.id==piece.id && $0.kind != "import"}?.color ?? piece.color))
-        for op in doc.activeFeatures where op.kind=="paint" && op.target==piece.id {
-            result.apply(preview && op.id==editing ? draft ?? op : op)
+        doc.look(piece,editing:editing,draft:preview ? draft:nil)
+    }
+    func hasAppearance(_ part:Piece)->Bool{
+        let visible=look(part,preview:false)
+        return visible.body != nil || !visible.faces.isEmpty || visible.baseColor != doc.documentProperties.shading
+    }
+    func removeAppearances(_ id:String){
+        guard modeling,!busy,!hasCommand else{return}
+        var next=doc
+        let paint=Set(doc.activeFeatures.filter{$0.kind=="paint" && $0.target==id && !$0.skip}.map(\.id))
+        next.features.removeAll{paint.contains($0.id)}
+        if let i=next.features.firstIndex(where:{$0.id==id}),!ModelShading.isDefault(next.features[i].color){
+            next.features[i].color=ModelShading.standard
         }
-        if preview,editing==nil,let op=draft,op.kind=="paint",op.target==piece.id{result.apply(op)}
-        return result
+        if next != doc {rebuild(next)}
     }
 }
 
 struct FinishEditor:View {
     @Binding var f:Feature
-    private var current:Finish {f.finish ?? .base(f.color)}
+    private var current:Finish {f.finish ?? .plain(f.color)}
     private func field(_ key:WritableKeyPath<Finish,Double>)->Binding<Double>{
         Binding(get:{current[keyPath:key]},set:{v in var updated=current;updated[keyPath:key]=v;f.finish=updated})
     }
@@ -73,7 +114,7 @@ struct FinishEditor:View {
                 Text("整个实体").tag(false)
                 Text("所选面").tag(true).disabled((f.p["face"] ?? -1)<0)
             }.pickerStyle(.segmented).labelsHidden()
-            Caption("外观")
+            HStack{Caption("外观");Spacer();Text(f.finish?.title ?? "无外观").foregroundStyle(infoGray)}
             LazyVGrid(columns:[GridItem(.flexible(),spacing:3),GridItem(.flexible())],spacing:3){
                 ForEach(Finish.library,id:\.title){v in
                     Button{
@@ -92,7 +133,9 @@ struct FinishEditor:View {
             Divider()
             ColorPicker("颜色",selection:Binding(get:{Color(nsColor:rgb(f.color))},set:{value in
                 guard let c=NSColor(value).usingColorSpace(.sRGB) else{return}
-                f.color=String(format:"%02X%02X%02X",Int(c.redComponent*255),Int(c.greenComponent*255),Int(c.blueComponent*255))
+                let code=String(format:"%02X%02X%02X",Int(round(c.redComponent*255)),Int(round(c.greenComponent*255)),Int(round(c.blueComponent*255)))
+                var updated=current;updated.color=code
+                f.finish=updated;f.color=code;f.name="外观 · "+updated.title
             }),supportsOpacity:false)
             slider("粗糙度",\.roughness,0.06...1,fmt(current.roughness*100,0)+"%")
             slider("金属度",\.metal,0...1,fmt(current.metal*100,0)+"%")
@@ -170,21 +213,8 @@ enum StudioLighting {
         return pixels
     }
     static func material(_ finish:Finish)->SCNMaterial {
+        if finish == .plain(finish.color){return ModelShading.material(finish.color)}
         let m=SCNMaterial()
-        // An unpainted part should not carry an implicit brushed-metal texture.
-        // Use camera-relative diffuse shading, keeping explicit finishes on PBR.
-        if finish==Finish.base("A5AFBE"){
-            m.lightingModel = .constant
-            m.isDoubleSided=true
-            m.diffuse.contents=NSColor.white
-            m.shaderModifiers=[.surface:"""
-            #pragma body
-            float3 n0 = normalize(_surface.normal);
-            float shade = 0.38 + 0.45 * max(n0.z, 0.0) + 0.12 * max(n0.y, 0.0) + 0.54 * max(n0.x, 0.0);
-            _surface.diffuse.rgb = float3(min(shade, 1.0));
-            """]
-            return m
-        }
         m.lightingModel = .physicallyBased
         m.isDoubleSided=true
         m.diffuse.contents=rgb(finish.color)
@@ -227,7 +257,7 @@ extension OrbitView {
     // to OCCT faces after a single face receives a different material.
     func shade(_ id:String,_ node:SCNNode,_ piece:Piece,_ look:Look){
         guard let geometry=node.geometry,let ends=piece.surf["ends"] as? [Int],let total=ends.last,total>0 else{return}
-        var ranges=[(Int,Int,Finish)]()
+        var ranges=[(Int,Int,Finish?)]()
         var cursor=0
         for index in look.faces.keys.sorted() where ends.indices.contains(index){
             let first=index==0 ? 0:ends[index-1],after=ends[index]
@@ -237,14 +267,22 @@ extension OrbitView {
         }
         if cursor<total{ranges.append((cursor,total,look.body))}
         let offsets=ranges.map{$0.0}
-        if offsets != (faceOffsets[id] ?? [0]) {
+        let needsUV=ranges.contains{($0.2?.grain ?? .smooth) != .smooth}
+        let mapped = !geometry.sources(for:.texcoord).isEmpty
+        if offsets != (faceOffsets[id] ?? [0]) || needsUV != mapped {
             let elements=ranges.map{a,b,_ in
                 SCNGeometryElement(indices:Array(UInt32(a*3)..<UInt32(b*3)),primitiveType:.triangles)
             }
-            node.geometry=SCNGeometry(sources:geometry.sources,elements:elements)
+            var sources=geometry.sources.filter{$0.semantic != .texcoord}
+            if needsUV,let vertices=piece.surf["verts"] as? Data,let normals=piece.surf["normals"] as? Data {
+                sources.append(StudioLighting.coordinates(vertices,normals))
+            }
+            node.geometry=SCNGeometry(sources:sources,elements:elements)
             faceOffsets[id]=offsets
         }
-        node.geometry?.materials=ranges.map{StudioLighting.material($0.2)}
+        node.geometry?.materials=ranges.map{range in
+            range.2.map(StudioLighting.material) ?? ModelShading.material(look.baseColor)
+        }
         looks[id]=look
     }
 }

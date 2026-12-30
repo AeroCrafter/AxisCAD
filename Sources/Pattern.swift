@@ -157,6 +157,7 @@ extension Project {
         func usesRegions(_ f:Feature)->Bool{f.selectedRegions != nil || f.extraSketchIDs != nil}
         if revision>=21 || features.contains(where:usesRegions) ||
            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:usesRegions)}) {return 21}
+        if revision>=20 || properties != nil{return 20}
         if revision>=19 || marks?.isEmpty==false || views3D?.isEmpty==false ||
             features.contains(where:{$0.usesNewCurves}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.usesNewCurves})}){return 19}

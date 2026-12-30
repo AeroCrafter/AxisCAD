@@ -15,6 +15,38 @@ final class NativeMouseView:MouseViewport {
     private var controlClick=false
     private weak var display:SWDisplay?
 
+    private var options=DisplayOptions()
+    func applyDisplay(_ value:DisplayOptions) {
+        guard let display else{return}
+        restoreAppearance()
+        options=value;hover=nil
+        scene?.background.contents=value.background()
+        guides.showTriad=value.triad;guides.needsDisplay=true
+        let camera=cameraNode.camera
+        camera?.screenSpaceAmbientOcclusionIntensity=value.occlusion && value.style.shadedFaces ? 0.52:0
+        camera?.screenSpaceAmbientOcclusionRadius=max(0.2,radius*0.065)
+        camera?.screenSpaceAmbientOcclusionBias=max(0.002,radius*0.003)
+        // A saved preview can consist of triangles only. Never hide a mesh
+        // without boundary data or replace the source's colors and textures.
+        var used=Set<ObjectIdentifier>()
+        func update(_ geometry:SCNGeometry) {
+            guard used.insert(ObjectIdentifier(geometry)).inserted,
+                  geometry.elements.contains(where:{$0.primitiveType == .line}) else{return}
+            for (element,m) in zip(geometry.elements,geometry.materials) {
+                if element.primitiveType == .line {
+                    m.diffuse.contents=rgb(value.edgeColor)
+                    m.colorBufferWriteMask=value.style.edges ? .all:[]
+                    m.readsFromDepthBuffer=value.style != .wire && value.style != .hiddenVisible
+                }else{
+                    m.colorBufferWriteMask=value.style.shadedFaces ? .all:[]
+                    m.writesToDepthBuffer=value.style != .wire && m.transparency==1
+                }
+            }
+        }
+        for node in display.nodes {if let g=node.geometry{update(g)}}
+        for (_,pair) in display.variants {update(pair.0);update(pair.1)}
+        repaint()
+    }
     func attach(_ document:NativeDocument,_ display:SWDisplay){
         model=document;self.display=display;document.mouseView=self
         scene=display.scene;cameraNode=display.camera;pointOfView=cameraNode
@@ -22,6 +54,7 @@ final class NativeMouseView:MouseViewport {
         backgroundColor=rgb("E8EBEF");antialiasingMode = .multisampling4X
         for (i,node) in display.nodes.enumerated(){indices[ObjectIdentifier(node)]=i}
         adoptCamera()
+        applyDisplay(document.owner?.displayOptions ?? .load())
     }
     func adoptCamera(){
         guard let display else{return}
@@ -89,6 +122,7 @@ final class NativeMouseView:MouseViewport {
         addTrackingArea(next);tracking=next
     }
     override func mouseMoved(with e:NSEvent){
+        guard options.highlight else{return}
         let next=index(at:local(e))
         if hover != next{hover=next;repaint()}
     }
@@ -120,7 +154,7 @@ final class NativeMouseView:MouseViewport {
         for i in all where display.nodes.indices.contains(i) && !display.nodes[i].isHidden {
             let node=display.nodes[i]
             guard let original=node.geometry,let copy=original.copy() as? SCNGeometry else{continue}
-            let ink=rgb(model.mouseSelection.contains(i) ? "09559C":"A74B11")
+            let ink=rgb(model.mouseSelection.contains(i) ? options.selectedColor:options.highlightColor)
             copy.materials=original.materials.map{ material in
                 let m=material.copy() as! SCNMaterial
                 m.emission.contents=ink

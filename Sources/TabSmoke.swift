@@ -27,6 +27,7 @@ func tabsSmoke(_ book:DocumentBook,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     let initial=book.current
     let env=ProcessInfo.processInfo.environment
+    if env["AXIS_DISPLAY_TEST"]=="1"{displaySmoke(book,dir,capture:tabCapture);return}
     if let input=env["AXIS_DIRECT_PARTS"] {
         directOpenSmoke(book,dir:dir,input:URL(fileURLWithPath:input),desktop:env["AXIS_DIRECT_DESKTOP"],capture:tabCapture)
         return

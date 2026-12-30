@@ -792,14 +792,13 @@ static void build(Model&m,D f){
             need(countOf(all,TopAbs_SOLID)>0,"装配零部件需要封闭实体");
             put(key,all,title,col);return;
         }
-        int j=0;const char*palette[]={"5A879F","71B3A3","DF9B51","95A6B8","49747C","8498BC","B87054"};
+        int j=0;
         // Keep separately selectable solids and all surface / curve components.
         for(auto typ:{TopAbs_SOLID,TopAbs_SHELL,TopAbs_FACE,TopAbs_WIRE,TopAbs_EDGE}){
             TopAbs_ShapeEnum skip=typ==TopAbs_SOLID?TopAbs_SHAPE:TopAbs_ShapeEnum(int(typ)-1);
             for(TopExp_Explorer e(all,typ,skip);e.More();e.Next()){
-                string c=palette[(j/3)%7];
                 string id=j?key+"_"+to_string(j):key;
-                put(id,e.Current(),title+" · "+to_string(j+1),c);++j;
+                put(id,e.Current(),title+" · "+to_string(j+1),col);++j;
                 need(j<=15000,"单次导入限制为 15000 个体");
             }
         }

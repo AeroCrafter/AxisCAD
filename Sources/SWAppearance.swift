@@ -91,8 +91,12 @@ final class SWTextures {
   }
 
   func material(_ group: SWStripGroup) -> SCNMaterial {
+    if group.texture==nil && group.normal==nil && group.specular==nil && group.gloss==nil &&
+       group.emission==nil && group.transparency==nil {
+      return ModelShading.material(group.rgb ?? ModelShading.standard)
+    }
     let m = SCNMaterial()
-    let rgb = UInt32(group.rgb ?? "", radix: 16) ?? 0xA0A7B3
+    let rgb = UInt32(group.rgb ?? ModelShading.standard, radix: 16) ?? 0xB3B3B3
     let color = NSColor(srgbRed: CGFloat(rgb >> 16 & 255)/255,
                         green: CGFloat(rgb >> 8 & 255)/255, blue: CGFloat(rgb & 255)/255, alpha: 1)
     m.lightingModel = .blinn
