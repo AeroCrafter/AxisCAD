@@ -42,6 +42,16 @@ struct SWFeatureRecord: Decodable {
   let number, name, type, state, config: String
   let dimensions: [Dimension]
   let curves, relations: Int?
+  struct SketchText: Decodable {
+    let index: Int
+    let value: String
+  }
+  struct StoredSpline: Decodable {
+    let index, degree: Int
+    let poles: [[Double]]
+  }
+  let texts: [SketchText]?
+  let splines: [StoredSpline]?
   let plane, segments: [[Double]]?
   let guides: [Bool]?
   let partial: Bool?

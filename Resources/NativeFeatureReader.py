@@ -83,6 +83,28 @@ def sketch_edge(row):
     raise ValueError
 
 
+def planar_spline(row, index):
+    degree = int(row[4])
+    knots = list(map(float, row[5].split()))
+    poles = [list(map(float, item.split())) for item in row[6].split(",")]
+    points = [list(map(float, item.split())) for item in row[7].split(",") if item.strip()]
+    if not (
+        1 <= degree < len(poles) <= 4096
+        and degree <= 25
+        and len(knots) == len(poles) + degree + 1
+        and knots == sorted(knots)
+        and all(math.isfinite(x) for x in knots)
+        and knots[degree] < knots[-degree - 1]
+        and all(len(v) == 3 and v[2] > 0 for v in poles)
+        and all(len(q) == 2 for q in points)
+        and all(math.isfinite(x) and abs(x) < 1e5 for row in poles + points for x in row)
+    ):
+        raise ValueError
+    return dict(
+        index=index, degree=degree, knots=knots, poles=poles, points=points, guide=row[2] == "construction"
+    )
+
+
 def parse(text, *, wires=False):
     result, ids = {}, {}
     config = ""
@@ -120,11 +142,25 @@ def parse(text, *, wires=False):
                     pass
             elif tag in ("relation", "curve"):
                 if wires and tag == "curve":
-                    try:
-                        entry.setdefault("segments", []).append(sketch_edge(row))
-                        entry.setdefault("guides", []).append(row[2] == "construction")
-                    except (ValueError, IndexError, ArithmeticError):
-                        entry["partial"] = True
+                    # References use the full record sequence, which can also
+                    # contain text. Never index the compacted line/arc list
+                    # with a reference number from the original sketch.
+                    if len(row) >= 6 and row[3] == "text":
+                        entry.setdefault("texts", []).append({"index": entry["curves"], "value": row[5]})
+                    elif len(row) >= 8 and row[3] == "spline":
+                        try:
+                            spline = planar_spline(row, entry["curves"])
+                            entry.setdefault("splines", []).append(spline)
+                        except (ValueError, IndexError, ArithmeticError):
+                            entry["partial"] = True
+                    else:
+                        try:
+                            segment = sketch_edge(row)
+                            entry.setdefault("segments", []).append(segment)
+                            entry.setdefault("guides", []).append(row[2] == "construction")
+                            entry.setdefault("segmentIDs", []).append(entry["curves"])
+                        except (ValueError, IndexError, ArithmeticError):
+                            entry["partial"] = True
                 if tag == "curve" and len(row) >= 6 and row[2:4] == ["-", "line"]:
                     for coordinate in row[4:6]:
                         try:

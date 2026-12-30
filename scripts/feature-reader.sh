@@ -1,6 +1,7 @@
 #!/bin/bash
 # Optional local feature reader. No CAD files or proprietary libraries are used.
 set -euo pipefail
+patch_file="$(cd "$(dirname "$0")" && pwd)/feature-reader.patch"
 kit="${1:-"$HOME/Library/Application Support/studio.aerocrafter.AxisCAD/FeatureReader/82a1ac8"}"
 work="${AXIS_READER_BUILD:-"$PWD/.build/feature-reader"}"
 mkdir -p "$work" "$kit"
@@ -25,8 +26,16 @@ for src in pugi njson; do
   reader_cmake -S "$src" -B "build-$src" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$work/vendor" -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 -DJSON_BuildTests=OFF -DJSON_Install=ON
   reader_cmake --build "build-$src" --target install -j 5
 done
-reader_cmake -S openswx/libopenswfeat -B read-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$work/vendor" -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 -DBUILD_TESTING=OFF -DOPENPARASOLID_BUILD_TOOLS=OFF
-reader_cmake --build read-build --target swx_features -j 5
-cp read-build/swx_features "$kit/AxisFeatureReader"
-codesign --force --sign - --timestamp=none "$kit/AxisFeatureReader"
+# Keep the pinned upstream checkout pristine on every invocation. Apply
+# AxisCAD's sketch disambiguation only to this isolated source directory.
+mkdir -p axis-source
+git -C openswx archive HEAD | tar -x -C axis-source
+(cd axis-source && git apply --unidiff-zero --no-index "$patch_file")
+reader_cmake -S axis-source/libopenswfeat -B read-axis -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$work/vendor" -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 -DBUILD_TESTING=OFF -DOPENPARASOLID_BUILD_TOOLS=OFF
+reader_cmake --build read-axis --target swx_features -j 5
+codesign --force --sign - --timestamp=none read-axis/swx_features
+codesign --verify --strict read-axis/swx_features
+tmp="$(mktemp "$kit/.reader.XXXXXX")"
+install -m 755 read-axis/swx_features "$tmp"
+mv -f "$tmp" "$kit/AxisFeatureReader"
 cat openswx/LICENSE pugi/LICENSE.md njson/LICENSE.MIT > "$kit/FeatureReader-Licenses.txt"

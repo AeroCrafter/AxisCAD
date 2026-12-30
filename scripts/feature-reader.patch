@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+# Derived from openswx 82a1ac8. Copyright (c) 2026 openswx contributors.
+--- a/libopenswfeat/src/feature_stream.cc
++++ b/libopenswfeat/src/feature_stream.cc
+@@ -530,0 +531,21 @@
++  // Folders, planes and the origin marker cannot contain a placed sketch with a nonempty
++  // and internally consistent list of curves. Disambiguate only
++  // these classes and never rely on a localized tree name.
++  for (std::size_t i = 0; i < nodes.size(); ++i) {
++    auto& f = nodes[i].feature;
++    const auto& choices = f.possible_classes;
++    if (!f.class_name.empty() || choices.size() < 2 ||
++        !std::ranges::all_of(choices, [](std::string_view type) {
++            return type == "moOriginProfileFeature_c" || type == kSketchClass ||
++                   type == "moMaterialFolder_c" || type == "moRefPlane_c";
++        }) ||
++        std::ranges::find(choices, "moOriginProfileFeature_c") == choices.end() ||
++        std::ranges::find(choices, kSketchClass) == choices.end()) continue;
++    const auto end = i + 1 < nodes.size() ? nodes[i + 1].object.begin : data.size();
++    const auto candidate = ReadSketch(data, nodes[i].object.begin, end, SketchKind::kPlane);
++    if (!candidate.has_geometry || !candidate.sketch ||
++        !candidate.sketch->placement || candidate.sketch->curves.empty()) continue;
++    f.class_name = kSketchClass;
++    f.possible_classes.clear();
++  }
++
+--- a/libopenswfeat/src/sketch_relation_stream.cc
++++ b/libopenswfeat/src/sketch_relation_stream.cc
+@@ -123,0 +124,12 @@
++  // A radial or diametric constraint on a single sketch element
++  // identifies the arc handle class even if class numbering is ambiguous.
++  void BindArc(const Link& link) {
++    if (link.is_outdated || link.references.size() != 1 ||
++        (link.type != SketchRelationType::kDiameter &&
++         link.type != SketchRelationType::kRadius)) return;
++    const auto& ref = link.references.front();
++    if (ref.class_number && ClassesOf(ref).contains("sgArcHandle") &&
++        Find(EntryKind::kArc, ref.position))
++      arcs_.insert(ref.class_number);
++  }
++
+@@ -184,0 +197,2 @@
++    if (arcs_.size() == 1 && arcs_.contains(reference.class_number))
++      return Find(EntryKind::kArc, reference.position).value_or(UnknownReference{});
+@@ -203,0 +218 @@
++  std::set<uint32_t> arcs_;
+@@ -349 +364 @@
+-  const ReferenceFinder finder(declarations, classes, layout);
++  ReferenceFinder finder(declarations, classes, layout);
+@@ -373,0 +389 @@
++  for (const auto& item : listed) finder.BindArc(item.link);

@@ -141,8 +141,18 @@ struct SWFeatureList: View {
         }.help(row.name + " · ID " + row.number)
       if expanded && details {
         if let count = row.curves, count > 0 {
-          Text("\(count) 条曲线 · \(row.relations ?? 0) 个几何关系")
+          let labels = row.texts ?? []
+          Text("\(count - labels.count) 条曲线 · \(row.relations ?? 0) 个几何关系")
             .font(.caption).foregroundStyle(.secondary).padding(.leading, 33).padding(.bottom, 4)
+          ForEach(labels, id: \.index) { label in
+            Label(label.value, systemImage: "textformat")
+              .font(.caption).lineLimit(2).padding(.leading, 33).padding(.bottom, 3)
+              .help("原始草图文字 · ID " + String(label.index))
+          }
+          ForEach(row.splines ?? [], id: \.index) { curve in
+            Label("\(curve.degree) 次样条 · \(curve.poles.count) 个控制点", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+              .font(.caption).padding(.leading, 33).padding(.bottom, 3)
+          }
           if row.editableOutline {
             Button("编辑草图副本…") {
               do {
