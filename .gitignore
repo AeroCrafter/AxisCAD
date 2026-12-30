@@ -21,3 +21,6 @@ AxisConvert.txt
 *.exe
 *.msi
 *.cab
+
+# Local-only reference media and analysis output
+/.local-reference/

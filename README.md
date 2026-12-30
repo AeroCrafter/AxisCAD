@@ -4,6 +4,8 @@ A mechanical CAD workbench for Apple silicon, built with SwiftUI, AppKit, SceneK
 
 **[Build on a Mac](#build-and-run--构建运行) · [Start contributing](CONTRIBUTING.md) · [Report a problem](https://github.com/AeroCrafter/AxisCAD/issues/new/choose) · [Local SOLIDWORKS export](Docs/Mac-Save.md)**
 
+**[开发者与 AI Agent 必读 · Contributor and agent guide](AGENTS.md)**　功能对齐目标、界面风格、本机参考介质与验收方法。
+
 ## 0.7.0 · 从零件到装配体
 
 启动时，在独立的「新建 AxisCAD 文件」窗口选择零件、装配体或工程图。双击模板直接创建，也可用方向键选择后按回车。Esc 取消。⌘N 或 Ctrl+N 再次打开。双击已有工程或交换文件可直接打开。新建、打开或多选文件会在同一窗口顶部生成独立标签。按 ⇧⌘] 或 ⇧⌘[ 切换，⌘W 只关闭当前文档。
