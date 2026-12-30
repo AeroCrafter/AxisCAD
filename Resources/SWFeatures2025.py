@@ -10,6 +10,8 @@ import zlib
 
 import SWArchive2025 as archive
 import SWBody2025 as body
+import SWCoincidence2025 as mates
+import SWDrill2025 as drill
 
 
 def drilled(item, assembly):
@@ -53,42 +55,29 @@ def drilled(item, assembly):
     return dict(item, kind="plate", bore=(x, y, r))
 
 
-def contact_ok(items, links):
-    if len(links) != 1 or links[0]["type"] != 0 or len(items) != 2:
-        return False
-    if sorted(i["kind"] for i in items) != ["box", "plate"]:
-        return False
-    a, b = links[0]["left"], links[0]["right"]
-    if {a["index"], b["index"]} != {0, 1}:
-        return False
-    for face in (a, b):
-        part = items[face["index"]]
-        h = (part["high"][2] - part["low"][2]) / 1000
-        # OCCT reports box faces relative to the bottom, general bodies
-        # relative to their centre. Both selected faces must be upper caps.
-        top = h if part["kind"] == "box" else h / 2
-        if face["radius"] != 0 or abs(face["axis"][2]) < 1 - 1e-12 or abs(face["point"][2] - top) > 1e-9:
-            return False
-    return abs(items[0]["high"][2] - items[1]["high"][2]) < 1e-7
-
-
 def plan(w, folder, job):
     items = list(job["parts"])
     allow = (folder / w.SAMPLES["plate"][0]).is_file()
+    circles = (folder / w.SAMPLES["drill"][0]).is_file()
     for i, item in enumerate(items):
         w.require(item["kind"] in ("box", "cylinder", "tube", "polyhedron"))
-        if allow and not job.get("links"):
-            items[i] = drilled(item, job["assembly"]) or item
+        if not job.get("links"):
+            if circles:
+                items[i] = drill.classify(item, job["assembly"]) or item
+            if allow and items[i] is item:
+                items[i] = drilled(item, job["assembly"]) or item
     count = job.get("mateCount", 0)
-    contact = bool(
-        job["assembly"]
-        and count == 1
-        and (folder / w.SAMPLES["contact"][0]).is_file()
-        and contact_ok(items, job.get("nativeContacts", []))
-    )
-    if contact and items[0]["kind"] == "plate":
-        # The two persistent references are ordered boss end, then sketch plane.
-        items.reverse()
+    contacts = []
+    if job["assembly"] and count and (folder / w.SAMPLES["contact"][0]).is_file():
+        # Even in geometry-only mode, never invent a relation for a missing
+        # reference, or publish half a constraint network as a solved design.
+        for link in job.get("nativeContacts", []):
+            pair = mates.selected(items, link)
+            if pair is None:
+                break
+            contacts.append(pair)
+        if len(contacts) != count:
+            contacts = []
     if job.get("strict"):
         w.require(not job.get("links"), "原生记录检查不允许宏。")
         w.require(
@@ -96,10 +85,10 @@ def plan(w, folder, job):
             "当前形状需要导入实体。请检查 SP5 样件，或取消「拒绝」选项以保留几何。",
         )
         w.require(
-            count == int(contact),
-            f"{count} 条配合中有未支持的原生记录，未保存。当前仅支持长方体与单通孔板的顶面齐平。",
+            count == len(contacts),
+            f"{count} 条配合中有未支持的原生记录，未保存。目前仅支持长方体、矩形通孔板的水平端面重合。",
         )
-    return items, contact
+    return items, contacts
 
 
 def partition(w, data, old, box, bore):
@@ -262,6 +251,8 @@ def display(w, d, old, box, bore):
 
 
 def plate(w, folder, item, assembly, filename):
+    if "holes" in item:
+        return drill.write(w, folder, item, assembly, filename)
     doc, s = w.sample(folder, "plate")
     low, high = [tuple(x / 1000 for x in item[k]) for k in ("low", "high")]
     shift = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, high[2]) if assembly else (0.0, 0.0, 0.0)
@@ -314,41 +305,3 @@ def plate(w, folder, item, assembly, filename):
     mesh = w.read_saved_mesh(w.read_blocks(data))
     w.verify_mesh(mesh, box, "plate", 0.0)
     return data, box, shift, mesh, d
-
-
-def coincidence(w, s, parts, names, filename):
-    # Mate 19 references the end face of boss 24 and the sketch plane
-    # of the second boss. Preserve both original persistent references.
-    data = s[w.CONFIG + "-MatesList"]
-    w.require(len(data) == 3976 and b"moEndFaceSurfIdRep_c" in data and b"moFromSktEntSurfIdRep_c" in data)
-    w.require(abs(parts[0][1][5] + parts[0][2][2] - parts[1][2][2]) < 1e-9)
-    for i, (origins, points, limits, constant, elevation) in enumerate(
-        [
-            ((515, 2881, 2917), (897, 1138, 3026), 2994, 3091, 3124),
-            ((1490, 3701, 3737), (1846, 2087, 3846), 3814, 3911, 3944),
-        ]
-    ):
-        box, offset = parts[i][1:3]
-        x, y, z = offset
-        height = z + box[5]
-        for at in origins:
-            w.put(data, at, *offset)
-        for at in points:
-            w.put(data, at, x, y, height)
-        w.put(data, limits, x + box[3], x + box[6], y + box[4], y + box[7])
-        w.put(data, constant, -height)
-        w.put(data, elevation, height)
-    w.text_records(data, names, filename)
-    for key in ("P00001", "P00002"):
-        w.require((key + "-1@AxisSet").encode("utf-16le") in data)
-    # The manager also includes a human-readable label with length prefix.
-    manager = s[w.MANAGER]
-    old = "Coincident1 (testpart100<1>,holecube<1>)"
-    new = "Coincident1 (P00001<1>,P00002<1>)"
-
-    def label(t):
-        return bytes([len(t)]) + t.encode("utf-16le")
-
-    w.require(label(old) in manager)
-    # Keep offsets stable until all placements have been written.
-    return label(old), label(new)

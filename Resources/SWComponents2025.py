@@ -9,6 +9,7 @@ import copy
 import struct
 from xml.etree import ElementTree as ET
 
+import SWCoincidence2025 as mates
 from SWArchive2025 import check, pack, uint, word
 
 CONFIG = "Contents/Config-0"
@@ -114,15 +115,18 @@ def config(w, s, children, filename):
     s[CONFIG] = data
 
 
-def managers(w, s, children, filename):
+def managers(w, s, children, filename, pairs):
     d = s[MANAGER]
     check(word(d, 311) == 3 and word(d, 951) == 0x8009)
     set16(d, 311, len(children) + 1)
+    mate_rows = mates.manager(w, d, pairs, len(children))
     records = []
     for i, (_, offset, _, _) in enumerate(children):
         start, stop, pos = (0, 951, 850) if i == 0 else (951, 1267, 1190)
         row = record(d, start, stop, [(625 if i == 0 else 953, identity(i))])
         w.put(row, pos - start, *offset)
+        if not i and pairs:
+            row[595:595] = mate_rows
         records.append(rename(w, row, i, filename))
     s[MANAGER] = bytearray().join(records) + d[1267:]
     c = s[CMGR]
@@ -135,15 +139,15 @@ def managers(w, s, children, filename):
     s[CMGR] = bytearray().join(rows) + c[2290:]
 
 
-def header(w, s, children, filename):
+def header(w, s, children, filename, pairs, donor):
     h = s["Header2"]
     n = len(children)
     check(word(h, 233) == 28 and word(h, 2261) == 2 and uint(h, 2234) == 29)
-    set16(h, 233, 28 + n - 2)
+    set16(h, 233, 28 + n - 2 + len(pairs))
     set16(h, 2261, n)
-    set32(h, 2234, 29 + n - 2)
+    set32(h, 2234, 29 + n - 2 + len(pairs))
     set32(h, 3082, n)
-    extra = 3 * (n - 2)
+    extra = 3 * (n - 2) + 2 * len(pairs)
     for i in [2469, 2546, 2548, 2720, 2807, 2809, 2975]:
         set16(h, i, word(h, i) + extra)
     # Keep the original header's feature log and add a creation entry for
@@ -158,6 +162,7 @@ def header(w, s, children, filename):
         else:
             row = record(h, 2546, 2803, [(2749, created), (2779, i)])
         refs.append(rename(w, row, i, filename))
+    logs.extend(mates.logs(donor, pairs, n))
     tail = rename(w, h[2803:], 1, filename)
     full = bytearray().join(logs) + h[1644:2263] + bytearray().join(refs) + tail
     s["Header2"] = full
@@ -287,7 +292,7 @@ def cache(w, s, parts, items, children, filename):
     s[key] = records
 
 
-def build(w, folder, items, parts, filename):
+def build(w, folder, items, parts, filename, pairs=()):
     doc, s = w.sample(folder, 2)
     children = []
     for raw, box, offset, mesh, display_data in parts:
@@ -298,8 +303,14 @@ def build(w, folder, items, parts, filename):
     overall = w.bounds(lo, hi)
     w.model_bounds(s, overall)
     config(w, s, children, filename)
-    managers(w, s, children, filename)
-    header(w, s, children, filename)
+    donor = w.sample(folder, "contact")[1] if pairs else {}
+    managers(w, s, children, filename, pairs)
+    header(w, s, children, filename, pairs, donor)
+    s[CONFIG + "-MatesList"] = (
+        mates.build(w, donor, items, parts, pairs)
+        if pairs
+        else struct.pack("<IH", 177 + 4 * (len(parts) - 2), 0)
+    )
     display(w, s, children, filename)
     tree(w, s, children, overall, filename)
     cache(w, s, parts, items, children, filename)

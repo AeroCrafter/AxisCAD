@@ -84,7 +84,7 @@ extension Studio {
         facets.state = .off
         let strict=NSButton(checkboxWithTitle:assembly ? "拒绝导入实体或缺少原生配合的导出":"拒绝将零件写成导入实体",target:nil,action:nil)
         strict.state = .on
-        strict.toolTip="支持基本拉伸、矩形板单通孔及一类顶面重合。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
+        strict.toolTip="支持基本拉伸、矩形板多通孔及多个水平端面重合。只检查写入记录，不能保证原版重建或完整保留建模步骤。"
         let options=NSStackView(views:[history,strict,facets])
         options.orientation = .vertical
         options.alignment = .leading
@@ -110,14 +110,16 @@ extension Studio {
             $0.kind=="mate" && !$0.skip && (keys.count==parts.count || visible.contains($0.target) || visible.contains($0.other))
         }
         let mateCount=assembly ? activeMates.count:0
-        // Only request face data when the active design fits the single-plane layout.
-        // The writer checks component geometry, picked planes and their actual positions.
+        // Resolve both selected faces in the exported model. The writer checks
+        // cap identities and world positions before committing any mate records.
         var candidates=[Dict]()
-        if mateCount==1,keys.count==2,keys.count==parts.count,let mate=activeMates.first,
-           (mate.p["mode"] ?? 0)==0,abs(mate.p["gap"] ?? 0)<1e-8,(mate.p["flip"] ?? 0) != 0,
-           keys.contains(mate.target),keys.contains(mate.other),
-           (mate.p["face"] ?? -1)>=0,(mate.p["ref"] ?? -1)>=0 {
-            candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])
+        if assembly {
+            for mate in activeMates {
+                guard (mate.p["mode"] ?? 0)==0,abs(mate.p["gap"] ?? 0)<1e-8,
+                      visible.contains(mate.target),visible.contains(mate.other),
+                      (mate.p["face"] ?? -1)>=0,(mate.p["ref"] ?? -1)>=0 else {continue}
+                candidates.append(["target":mate.target,"other":mate.other,"p":mate.p])
+            }
         }
         let mateLinks=candidates
         let exportKernel:AxisKernel

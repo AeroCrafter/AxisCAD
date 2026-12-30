@@ -318,7 +318,11 @@ class NativeFiles(unittest.TestCase):
             dest = self.output / str(i)
             dest.mkdir()
             item = self.plate(depth, radius, cx, cy, base)
-            sw.write(LOCAL, dest, "bore.SLDPRT", dict(strict=True, assembly=False, parts=[item]))
+            # Existing installations without the optional dimensioned sketch.
+            from unittest.mock import patch
+
+            with patch.dict(sw.SAMPLES, drill=("uninstalled.sldprt", "")):
+                sw.write(LOCAL, dest, "bore.SLDPRT", dict(strict=True, assembly=False, parts=[item]))
             s = self.verify(dest / "bore.SLDPRT")
             self.assertNotIn(SWArchive2025.DESIGN, s)
             f = s[sw.FEATURES]
@@ -368,9 +372,7 @@ class NativeFiles(unittest.TestCase):
         self.assertIn(b"moEndFaceSurfIdRep_c", m)
         self.assertIn(b"moFromSktEntSurfIdRep_c", m)
         self.assertNotIn("testpart100".encode("utf-16le"), m)
-        self.assertIn(
-            "Cut-Extrude1".encode("utf-16le"), self.verify(self.output / "P00002.SLDPRT")[sw.FEATURES]
-        )
+        self.assertIn("Extrude2".encode("utf-16le"), self.verify(self.output / "P00001.SLDPRT")[sw.FEATURES])
         dest = self.root / "unmated"
         dest.mkdir()
         sw.write(LOCAL, dest, "Loose.SLDASM", dict(assembly=True, parts=job["parts"]))
@@ -378,6 +380,80 @@ class NativeFiles(unittest.TestCase):
             "Coincident1".encode("utf-16le"),
             self.verify(dest / "Loose.SLDASM").get(sw.CONFIG + "-MatesList", b""),
         )
+
+    def test_independent_driving_diameters(self):
+        import SWArchive2025
+        import SWDrill2025
+
+        # Exercise the native feature path separately from the Mac history
+        # and the display. Multi-digit names change the MFC record lengths.
+        for n in (1, 4, 12, 32):
+            doc, stream = sw.sample(LOCAL, "drill")
+            old = sw.doubles(stream[sw.LW], 4, 10)
+            box = sw.bounds((-0.006 * n, -0.016, 0), (0.006 * n, 0.016, 0.008))
+            holes = [((j - (n - 1) / 2) * 0.012, 0.0, 0.002 + (j % 8) * 0.0002) for j in range(n)]
+            f = SWDrill2025.sketch(sw, stream[sw.FEATURES], old, box, holes)
+            marker = f.index(b"sgCircleDim")
+            self.assertEqual(struct.unpack_from("<H", f, marker - 8)[0], 2 * n)
+            self.assertEqual(struct.unpack_from("<H", f, f.index(b"moDisplayRadialDim_c") - 8)[0], n)
+            for j, (x, y, r) in enumerate(holes):
+                at = 11595 if not j else 11904 + (j - 1) * 294
+                self.assertLess(math.dist(sw.doubles(f, at, 2), (x, y)), 1e-12)
+                self.assertAlmostEqual(sw.doubles(f, at + 142, 1)[0], x + r)
+                encoded = f"D{j + 1}".encode("utf-16le")
+                label = b"\xff\xfe\xff" + bytes([len(encoded) // 2]) + encoded
+                at = f.index(label, f.index(label, marker) + len(label))
+                self.assertAlmostEqual(sw.doubles(f, at + len(label) + 22, 1)[0], 2 * r)
+            p = SWDrill2025.partition(sw, stream[sw.BODY], old, box, holes)
+            xt, _, _ = sw.read_partition(p)
+            for j, (x, y, r) in enumerate(holes):
+                self.assertIn(struct.pack(">3d", x, y, box[5]), xt)
+                self.assertIn(struct.pack(">3d", x, y, 0.0), xt)
+                self.assertIn(struct.pack(">d", r), xt)
+        item = self.plate(depth=11, radius=4.25, x=3, y=-2)
+        sw.write(LOCAL, self.output, "drive.SLDPRT", dict(strict=True, assembly=False, parts=[item]))
+        s = self.verify(self.output / "drive.SLDPRT")
+        self.assertNotIn(SWArchive2025.DESIGN, s)
+        self.assertIn(b"sgCircleDim", s[sw.FEATURES])
+        self.assertNotIn(b"moBaseBody_c", s[sw.FEATURES])
+        self.assertEqual(len(list(sw.iter_tables(s[sw.DISPLAY]))), 7)
+
+    def test_stack_graph_and_partial_mate_failure(self):
+        import SWArchive2025
+
+        parts = []
+        links = []
+        for j in range(7):
+            parts.append(dict(BOX, low=[-40, -20, 8 * j], high=[40, 20, 8 * j + 8]))
+            if j:
+                left = dict(index=j, point=[0, 0, 0], axis=[0, 0, 1], radius=0)
+                links.append(dict(type=0, left=left, right=dict(left, index=j - 1, point=[0, 0, 0.008])))
+        job = dict(assembly=True, parts=parts, nativeContacts=links, mateCount=6, strict=True)
+        for changed in (
+            links[:-1],
+            links[:-1] + [dict(links[-1], type=5)],
+            links[:-1] + [dict(links[-1], left=dict(links[-1]["left"], axis=[1, 0, 0]))],
+        ):
+            with self.assertRaises(ValueError):
+                sw.write(LOCAL, self.output, "partial.SLDASM", job | dict(nativeContacts=changed))
+            self.assertEqual(list(self.output.iterdir()), [])
+        sw.write(LOCAL, self.output, "stack.SLDASM", job)
+        s = self.verify(self.output / "stack.SLDASM")
+        self.assertNotIn(SWArchive2025.DESIGN, s)
+        self.assertEqual(len(list(self.output.iterdir())), 8)
+        m = s[sw.CONFIG + "-MatesList"]
+        self.assertEqual(struct.unpack_from("<IH", m), (177 + 4 * 5, 6))
+        self.assertEqual(m.count(b"moMateCoincident"), 1)
+        for j in range(6):
+            title = f"Coincident{j + 1}".encode("utf-16le")
+            for stream in (m, s[sw.MANAGER], s["Header2"], s[sw.CONFIG + "-ModelHeader"]):
+                self.assertIn(title, stream)
+            for k in range(2):
+                tag = struct.pack("<5I", 34 + j, 2 * j + k, k, 2, 4813)
+                pos = m.index(tag)
+                self.assertAlmostEqual(sw.doubles(m, pos + 84, 1)[0], 0.008 * (j + 1))
+                self.assertAlmostEqual(sw.doubles(m, pos + 108, 1)[0], -1 if not k else 1)
+                self.assertIn(f"P{j + 2 - k:05d}-1@AxisSet".encode("utf-16le"), m)
 
     def test_replay_is_explicit_and_numeric(self):
         import SWMates2025

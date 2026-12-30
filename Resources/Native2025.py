@@ -30,6 +30,7 @@ from swformat.io.reader import read_document_bytes
 from swformat.io.writer import SpanPreserveError, serialize_with_toc
 
 SAMPLES = {
+    "drill": ("simplehole.sldprt", "7fb72891478d0289cd3e05d10b36c2553d8d275a3e9d53fe5c17e23683a2eb4e"),
     "plate": ("holecube.sldprt", "6420ddbc510cf97d08c8f52161a7d951f8d4fa06c5c1c406a5f281d3d668dc16"),
     "contact": (
         "testsmartassembly.sldasm",
@@ -592,7 +593,9 @@ def face_record(entry, stamp, display, box, bore, poly=False):
         # list. In an assembly that tail is replaced by a 12-byte stamp.
         first = display.index(b"\xff\xfe\xff", t.end + 92)
         second = display.index(b"\xff\xfe\xff", first + 4)
-        require(320 <= first - t.end <= 360 and 416 <= second - t.end <= 620)
+        # A drilled cap carries one more edge reference for each inner wire.
+        extra = 36 * max(0, len(faces) - 7) if poly else 0
+        require(320 <= first - t.end <= 360 + extra and 416 <= second - t.end <= 620 + extra)
         if poly or len(faces) == 6:
             out.extend(display[t.start - 40 : t.end])
         else:
@@ -666,14 +669,10 @@ def instance_xml(data, names, parts, overall, filename):
     return b'<?xml version="1.0" encoding="UTF-8"?>\r\n' + ET.tostring(root, encoding="utf-8")
 
 
-def fixed_layout(folder, items, parts, filename, contact=False):
-    doc, s = sample(folder, "contact" if contact else len(parts))
+def fixed_layout(folder, items, parts, filename):
+    doc, s = sample(folder, len(parts))
     keys = ["P%05d" % (i + 1) for i in range(len(parts))]
-    if contact:
-        names = {"testpart100": keys[0], "holecube": keys[1], "testsmartassembly": "AxisSet"}
-        positions = [(308, 5842, 1146, 7877), (1085, 8831, 1478, 10878)]
-        label = SWFeatures2025.coincidence(sys.modules[__name__], s, parts, names, filename)
-    elif len(parts) == 2:
+    if len(parts) == 2:
         names = {"block20": keys[0], "cylinder20": keys[1], "assem20": "AxisSet"}
         positions = [(280, 5912, 850, 7923), (1013, 8861, 1190, 10480)]
     else:
@@ -712,8 +711,6 @@ def fixed_layout(folder, items, parts, filename, contact=False):
             )
         )
     s[key] = updated
-    if contact:
-        s[MANAGER][:] = s[MANAGER].replace(*label)
     s[TREE] = instance_xml(s[TREE], names, parts, overall, filename)
     for stream in [
         CONFIG,
@@ -736,11 +733,11 @@ def fixed_layout(folder, items, parts, filename, contact=False):
     return serialize(doc, s)
 
 
-def assembly(folder, items, parts, filename, contact=False):
-    if len(parts) > 2:
-        data, back = SWComponents2025.build(sys.modules[__name__], folder, items, parts, filename)
+def assembly(folder, items, parts, filename, contacts=()):
+    if len(parts) > 2 or contacts:
+        data, back = SWComponents2025.build(sys.modules[__name__], folder, items, parts, filename, contacts)
     else:
-        data, back = fixed_layout(folder, items, parts, filename, contact)
+        data, back = fixed_layout(folder, items, parts, filename)
     keys = ["P%05d" % (i + 1) for i in range(len(parts))]
     _, components, report = read_assembly(read_blocks(data))
     require(len(components) == len(parts) and not report.no_cached_mesh, "装配体显示记录不完整。")
@@ -771,6 +768,7 @@ def assembly(folder, items, parts, filename, contact=False):
 def install(folder, source):
     # Validate the set before publishing even the first sample.
     paths = {
+        "drill": "api",
         "plate": "api",
         "contact": "api",
         "polyhedron": "motionstudies",
@@ -783,7 +781,7 @@ def install(folder, source):
     pending = {}
     for key, (name, _) in SAMPLES.items():
         base = source if (source / name).exists() else source / paths[key]
-        if key in ("plate", "contact") and not (base / name).exists():
+        if key in ("plate", "contact", "drill") and not (base / name).exists():
             continue
         doc, _ = sample(base, key)
         pending[name] = doc.reconstruct()
@@ -863,12 +861,12 @@ def write(folder, dest, filename, job):
         and filename.lower().endswith(".sldasm" if is_set else ".sldprt"),
         "文件名含不兼容字符或扩展名不符。",
     )
-    items, contact = SWFeatures2025.plan(sys.modules[__name__], folder, job)
+    items, contacts = SWFeatures2025.plan(sys.modules[__name__], folder, job)
     labels = ["P%05d.SLDPRT" % (i + 1) for i in range(len(items))] if is_set else [filename]
     parts = [part(folder, item, is_set, name) for item, name in zip(items, labels)]
     files = {name: part_info[0] for name, part_info in zip(labels, parts)}
     if is_set:
-        files[filename] = assembly(folder, items, parts, filename, contact)
+        files[filename] = assembly(folder, items, parts, filename, contacts)
     if job.get("history"):
         embed(files, filename, job["history"], is_set)
     if job.get("links"):

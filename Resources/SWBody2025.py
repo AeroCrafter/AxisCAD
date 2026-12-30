@@ -481,6 +481,31 @@ def descriptor(size, count, payload):
     return struct.pack("<4I", size, 100 if size == 12 else 8, 2, count) + payload
 
 
+def append_triangles(out, head, vertices, normal, tris):
+    n = len(tris)
+    pts = [vertices[k] for tri in tris for k in tri]
+    out.extend(struct.pack("<II", n, n) + head)
+    out.extend(descriptor(4, n, struct.pack("<I", 3) * n))
+    out.extend(descriptor(12, 3 * n, b"".join(struct.pack("<3f", *p) for p in pts)))
+    if len(normal) == 4:
+        center, axis, radius, outer = normal
+        normals = []
+        for p in pts:
+            delta = sub(p, center)
+            along = dot(delta, axis)
+            normals.append(
+                tuple((a - along * b) / (radius if outer else -radius) for a, b in zip(delta, axis))
+            )
+        raw = b"".join(struct.pack("<3f", *v) for v in normals)
+    else:
+        raw = struct.pack("<3f", *normal) * (3 * n)
+    out.extend(descriptor(12, 3 * n, raw))
+    out.extend(descriptor(4, 4 * n, struct.pack("<4I", 1, 0, 0, 0) * n))
+    out.extend(descriptor(4, n, struct.pack("<I", 4) * n))
+    out.extend(descriptor(1, 4 * n, bytes(4 * n)))
+    return pts
+
+
 def display(w, d, vertices, faces):
     # Indexed display strips are separate from the exact model. A planar
     # region may have internal holes and arbitrarily many triangles.
@@ -490,27 +515,7 @@ def display(w, d, vertices, faces):
     for i, (normal, loops, tris) in enumerate(faces):
         if i:
             out.extend(b"\x36\x80")
-        n = len(tris)
-        pts = [vertices[k] for tri in tris for k in tri]
-        out.extend(struct.pack("<II", n, n) + d[4596:4628])
-        out.extend(descriptor(4, n, struct.pack("<I", 3) * n))
-        out.extend(descriptor(12, 3 * n, b"".join(struct.pack("<3f", *p) for p in pts)))
-        if len(normal) == 4:
-            center, axis, radius, outer = normal
-            normals = []
-            for p in pts:
-                delta = sub(p, center)
-                along = dot(delta, axis)
-                normals.append(
-                    tuple((a - along * b) / (radius if outer else -radius) for a, b in zip(delta, axis))
-                )
-            raw = b"".join(struct.pack("<3f", *v) for v in normals)
-        else:
-            raw = struct.pack("<3f", *normal) * (3 * n)
-        out.extend(descriptor(12, 3 * n, raw))
-        out.extend(descriptor(4, 4 * n, struct.pack("<4I", 1, 0, 0, 0) * n))
-        out.extend(descriptor(4, n, struct.pack("<I", 4) * n))
-        out.extend(descriptor(1, 4 * n, bytes(4 * n)))
+        pts = append_triangles(out, d[4596:4628], vertices, normal, tris)
         face = bytearray(tail)
         lo = [min(a) for a in zip(*pts)]
         hi = [max(a) for a in zip(*pts)]
