@@ -511,7 +511,7 @@ final class OrbitView:MouseViewport {
         window?.makeFirstResponder(self)
         last=local(e);dragged=false;leftDown=true;pivot=nil;clearHover()
         if studio?.zoomBox==true{return}
-        calloutClick=toggleArrayMark(last) || editCallout(at:last)
+        calloutClick=toggleHoleMark(last) || toggleArrayMark(last) || editCallout(at:last)
         if calloutClick{return}
         blendDrag=filletHandle(at:last)
         if blendDrag != nil{return}

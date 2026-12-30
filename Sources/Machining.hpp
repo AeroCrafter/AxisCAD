@@ -2,6 +2,7 @@
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <gp_Pln.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 
 // All offsets and depths for a hole series are measured from its placement
 // plane. A drill-point depth may include the apex or stop at the shoulder.
@@ -24,7 +25,38 @@ static Shape taper(const Plane &frame,double r0,double r1,double distance,double
     need(skin.IsDone(),"锥形沉头槽口构造失败");
     return skin.Shape();
 }
-static vector<Shape> holes(D f) {
+struct Flare{
+    double outer=0,height=0,slope=0;
+    Flare(D p,NSString *key,double inner){
+        NSString *size=[key stringByAppendingString:@"Bore"];
+        if(!p[size])return;
+        outer=pos(p,size)/2;
+        double angle=pos(p,[key stringByAppendingString:@"Angle"],90);
+        need(angle>=10 && angle<=179,"锥形沉头夹角应为 10° 至 179°。");
+        need(outer>inner+1.e-5,"锥形沉头直径须大于相接直径。");
+        slope=tan(angle*M_PI/360.);
+        height=(outer-inner)/slope;
+    }
+};
+
+// Work in a signed coordinate along the drilling axis. Resolve the actual
+// second wall at every station, including stepped plates and tilted workplanes.
+static double exitDepth(IntCurvesFace_ShapeIntersector &tester,P start,V direction,double reach){
+    const double tol=1.e-5;
+    tester.Perform(gp_Lin(start,gp_Dir(direction)),-tol,reach);
+    need(tester.IsDone() && tester.NbPnt()==2,"远端锥形沉头需要穿过一段连续的材料。请检查所选面和开孔方向。");
+    double a=tester.WParameter(1),b=tester.WParameter(2);
+    if(a>b)swap(a,b);
+    need(abs(a)<tol && b>tol,"请在开孔一侧的实体表面定位。");
+    for(int i=1;i<=2;i++){
+        BRepAdaptor_Surface surface(tester.Face(i));
+        need(tester.State(i)==TopAbs_IN && surface.GetType()==GeomAbs_Plane &&
+             surface.Plane().Axis().Direction().IsParallel(gp_Dir(direction),1.e-6),
+             "远端锥形沉头仅支持与钻孔轴垂直的一对平面。");
+    }
+    return b;
+}
+static vector<Shape> holes(D f,const Shape &support=Shape()) {
     D p=f[@"p"];Plane placement(f);
     const double r=pos(p,@"d",4)/2,outer=val(p,@"head")/2;
     double span=val(p,@"slotHole")?pos(p,@"span",12):0;
@@ -47,8 +79,27 @@ static vector<Shape> holes(D f) {
             double opening=pos(p,@"sinkAngle",90);
             need(opening>=10 && opening<=179,"沉头夹角应为 10° 至 179°");
             slope=tan(opening*M_PI/360.);depth=(outer-r)/slope;
-        }else depth=pos(p,@"recess",2);
+        }else{
+            depth=pos(p,@"recess",2)+val(p,@"headGap");
+            need(depth>1.e-5,"头部间隙使沉头深度无效。");
+        }
         need(through || depth<blind-1.e-6,"沉头深度必须小于直孔深度");
+    }
+    Flare near(p,@"near",outer>0?outer:r),under(p,@"bottom",r),far(p,@"far",r);
+    need(!p[@"headGap"] || (outer>0 && !slope),"头部间隙需要柱形沉头孔。");
+    need(!span || !(near.height || under.height || far.height),"直槽口不支持附加锥形沉头。");
+    need(!near.height || !slope,"同一入口不能有两个锥形沉头。");
+    need(!under.height || (!slope && outer>under.outer),"肩部锥孔应小于柱形沉头。");
+    need(!near.height || outer==0 || near.height<depth-1.e-6,"近端锥形沉头过深。");
+    double front=max(near.height,depth+under.height);
+    need(through || front<blind-1.e-6,"锥形沉头超过底孔深度。");
+    IntCurvesFace_ShapeIntersector tester;
+    double reach=0;
+    if(far.height){
+        need(through && !support.IsNull(),"远端锥形沉头需要贯穿实体。");
+        auto b=boxOf(support);
+        reach=b.CornerMin().Distance(b.CornerMax())+.1;
+        tester.Load(support,1.e-7);
     }
     vector<P> centers;
     if(val(p,@"positions")){
@@ -67,6 +118,12 @@ static vector<Shape> holes(D f) {
     for(auto center:centers){
         auto [lo,hi]=throughSpan(f,center,n);
         const double margin=.01;
+        double exit=0;
+        if(far.height){
+            exit=exitDepth(tester,center,n,reach);
+            need(exit>front+far.height+1.e-5,"近端和远端加工之间没有剩余直孔。");
+            lo=-margin;hi=exit+margin;
+        }
         double start=(through && !val(p,@"oneWayHole"))?lo:-margin;
         Plane frame=placement;
         frame.o=center.Translated(start*n);
@@ -82,6 +139,15 @@ static vector<Shape> holes(D f) {
                              :prism(frame,outer,span,angle,n,depth+margin);
             tool=booleanOp(tool,head,"union");
         }
+        auto countersink=[&](Flare flare,double station,V direction,double inner){
+            if(!flare.height)return;
+            frame.o=center.Translated(station*n-margin*direction);
+            auto bevel=taper(frame,flare.outer+margin*flare.slope,inner,0,0,direction,flare.height+margin);
+            tool=booleanOp(tool,bevel,"union");
+        };
+        countersink(near,0,n,outer>0?outer:r);
+        countersink(under,depth,n,r);
+        countersink(far,exit,-n,r);
         result.push_back(tool);
     }
     return result;

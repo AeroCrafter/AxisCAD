@@ -11,6 +11,7 @@ extension Feature {
     // The persistent reference is a feature ID. Use its current dimensions,
     // including linked sketches, when rebuilding or previewing a pattern.
     func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
+        if !skip{try checkWizard()}
         var record=try modelingRecord(file)
         record["mirrorSpec"]=try mirrorRecord(project)
         record["arraySpec"]=try arrayRecord(project)
@@ -156,6 +157,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=26 || features.contains(where:{$0.usesHoleSpec}) ||
+            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.usesHoleSpec})}){return 26}
         if revision>=25 || features.contains(where:{$0.arraySpec != nil}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.arraySpec != nil})}){return 25}
         if revision>=24 || features.contains(where:{$0.mirrorSpec != nil}) ||

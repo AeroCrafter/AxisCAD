@@ -185,7 +185,7 @@ struct Inspector:View{
                         Caption(f.kind=="fillet" ? "圆角参数":"驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}
                     }
-                    if !s.sketching && (f.kind != "hole" || s.holePage==1) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
+                    if !s.sketching && (f.kind != "hole" || (s.holePage==1 && f.holeLocations==nil)) && f.hasPlacement && f.net==nil && f.planeID==nil && !f.linkedOffset && f.sketchID==nil && !s.sketchBlank {
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}

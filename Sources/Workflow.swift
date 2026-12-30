@@ -39,6 +39,10 @@ extension Project {
             }
             features[index].basis=source.offsetBasis
         }
+        if let layout=features[index].holeLocations{
+            guard let sketch=features[..<index].first(where:{$0.id==layout.source}) else{throw StatusError("定位草图缺失或在孔之后。")}
+            try features[index].positionHoles(layout,sketch:sketch)
+        }
         try features[index].validateContours()
         if let source=features[index].sketchID {
             guard features[index].kind != "sketch",
@@ -96,6 +100,7 @@ extension Studio {
             else{notice("请选择基准面或模型平面。")}
             return
         }
+        if draft?.kind=="hole",holePage==1,feature.kind=="sketch"{linkHoleSketch(feature);return}
         if draft?.arraySpec != nil{toggleArraySeed(feature);return}
         if mirrorPickedFeature(feature) {return}
         if selectGuide(feature) { return }
@@ -414,6 +419,8 @@ extension Studio {
             let r:Dict
             if choosingEdges{
                 r=baseKernel.request(["action":"edgeSource","id":f.target,"indices":f.kind=="shell" ? []:f.edgeIndices,"before":before])
+            }else if f.kind=="hole" && f.usesHoleSpec{
+                r=baseKernel.request(["action":"holePreview","feature":record,"before":before])
             }else if f.arraySpec != nil{
                 r=baseKernel.request(["action":"arrayPreview","feature":record,"before":before])
             }else if f.mirrorSpec != nil{
@@ -431,7 +438,7 @@ extension Studio {
                 guard let self,self.draft==f,!self.sketching,self.planeEdit?.cleared != true,(self.sourceEdgeMode || self.sourceWallMode)==choosingEdges,self.edgePreviewMode==previewStyle else{return}
                 if f.arraySpec != nil && !self.showArrayPreview{return}
                 if f.mirrorSpec != nil && !self.showMirrorPreview{return}
-                if f.edgeTreatment || f.kind=="shell" || f.arraySpec != nil || f.mirrorSpec != nil{self.edgeError=r["error"] as? String}
+                if f.edgeTreatment || f.usesHoleSpec || f.kind=="shell" || f.arraySpec != nil || f.mirrorSpec != nil{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1
             }

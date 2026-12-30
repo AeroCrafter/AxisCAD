@@ -143,7 +143,7 @@ final class Studio:ObservableObject {
     @Published var measure=""
     @Published var pickingPair=false
     @Published var ribPoint = 0
-    @Published var holePage = 0
+    @Published var holePage = 0 {didSet{orbit?.guides.needsDisplay=true}}
     @Published var pickNeutral=false
     @Published var pickingLimit=false
     @Published var pickingTurn:String?
@@ -306,7 +306,8 @@ final class Studio:ObservableObject {
         ("带孔导向条","convertAll",Project.linkedStrip),
         ("多厚度壳体","shell",Project.shellCase),
         ("双向镜向安装板","mirror",Project.mirrorPlate),
-        ("定位孔阵列板","linear",Project.patternPlate)
+        ("定位孔阵列板","linear",Project.patternPlate),
+        ("异型孔安装板","hole",Project.wizardPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -650,7 +651,9 @@ final class Studio:ObservableObject {
         case "drawing","step","assembly","stl","iges","brep","bom":export(k);return
         default:break
         }
-        let selected=focus?.id ?? (parts.count==1 ? parts[0].id:(["mirror","linear","radial"].contains(k) ? showing.first?.id ?? "":""))
+        let support=k=="hole" ? selectedSketch?.supportID:nil
+        let attached=support.flatMap{owner in parts.contains(where:{$0.id==owner}) ? owner:nil}
+        let selected=focus?.id ?? attached ?? (parts.count==1 ? parts[0].id:(["mirror","linear","radial"].contains(k) ? showing.first?.id ?? "":""))
         if k=="mate", (focus?.face ?? -1)<0 || (second?.face ?? -1)<0 || second?.id==selected {
             guard showing.count>1 else{notice("请先插入第二个零部件。");return}
             if (focus?.face ?? -1)<0 {clearSelection()}
@@ -728,12 +731,13 @@ final class Studio:ObservableObject {
         }
         prepareBodyOperation(&q)
         prepareMachining(&q)
-        if k=="hole",let sketch=selectedSketch,let pins=sketch.sketchPins,!pins.isEmpty{
-            q.setHoleLayout(2);q.points=pins.map{[$0.x,$0.y]}
-            q.basis=sketch.basis;q.p["axis"]=sketch.p["axis"]
-            if let id=sketch.supportID,id==selected,let index=sketch.p["supportFace"] {
-                q.mount(on:Pick(id:id,face:Int(index)))
-                q.shapeLinks=sketch.shapeLinks
+        if k=="hole",let sketch=selectedSketch{
+            do{try q.positionHoles(HoleLocations(source:sketch.id),sketch:sketch)}
+            catch{
+                if sketch.profileIndex==1{
+                    do{try q.positionHoles(HoleLocations(source:sketch.id,centers:true),sketch:sketch)}
+                    catch{notice(error.localizedDescription);return}
+                }else{notice(error.localizedDescription);return}
             }
         }
         if q.usesGuideEditor{prepareGuides(&q)}

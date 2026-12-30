@@ -68,12 +68,14 @@ extension Studio {
                 show("已选拔模面  " + String(chosen.count))
             }
         } else {
+            if op.holeLocations != nil{show("点选已关联的草图位置可跳过或恢复，手动添加前请先取消关联。");return true}
             guard let base=props["basis"] as? [Double],base.count==9 else{notice("请在平面上指定孔中心。");return true}
             if op.basis.isEmpty {
                 guard op.holeLayout != 2 || op.points.isEmpty else {
                     notice("已有手动坐标。请清空后重新选择定位面。");return true
                 }
                 op.basis=base
+                if doc.assembly != true{op.mount(on:hit)}
                 for key in ["du","dv","x","y","z"] {op.p[key]=0}
             }
             do {
@@ -105,6 +107,10 @@ struct MachiningPanel: View {
         })
     }
     @ViewBuilder private var positions:some View{
+        HolePositionPanel(s:s,f:$f)
+        if f.holeLocations==nil{manualPositions}
+    }
+    @ViewBuilder private var manualPositions:some View{
         Caption("定位方式")
         Picker("排列方式",selection:Binding(get:{f.holeLayout},set:{f.setHoleLayout($0)})){
             Text("单孔").tag(0);Text("四角").tag(1);Text("多点").tag(2)
@@ -141,13 +147,26 @@ struct MachiningPanel: View {
         if s.holePage==1 {
             positions
         } else {
+            WizardCatalogPanel(s:s,f:$f)
+            if f.wizardSize==nil || f.wizardSize?.overrideSize==true{
+            if f.wizardSize?.type != .tap && f.wizardSize?.type != .dowel{
             Caption("孔类型")
-            Picker("孔类型",selection:Binding(get:{f.holeHeader},set:{f.setHoleHeader($0)})){
+            Picker("孔类型",selection:Binding(get:{f.holeHeader},set:{v in
+                var q=f;q.setHoleHeader(v)
+                if v != 1{q.p["headGap"]=nil;q.clearSink("bottom")}
+                if v==2{q.clearSink("near")}
+                f=q
+            })){
                 Text("直孔").tag(0)
                 Text("柱形沉头孔").tag(1)
                 Text("锥形沉头孔").tag(2)
             }.labelsHidden()
-            flag("slotHole","直槽口")
+            Toggle("直槽口",isOn:Binding(get:{f.p["slotHole"]==1},set:{value in
+                var q=f;q.p["slotHole"]=value ? 1:0
+                if value{q.clearSink("near");q.clearSink("bottom");q.clearSink("far")}
+                f=q
+            }))
+            }
             Caption("自定义大小")
             input("d",f.p["slotHole"]==1 ? "槽宽":"直径",4)
             if f.p["slotHole"]==1 {input("span","中心距",12);input("rotation","角度 °")}
@@ -156,16 +175,20 @@ struct MachiningPanel: View {
                 if f.holeHeader==2{input("sinkAngle","沉头角度 °",90)}
                 else{input("recess","沉头深度",2)}
             }
+            }
             Caption("终止条件")
             Picker("终止条件",selection:Binding(get:{
                 f.p["through"]==0 ? 0:f.p["oneWayHole"]==1 ? 1:2
             },set:{v in
-                f.p["through"]=v==0 ? 0:1;f.p["oneWayHole"]=v==1 ? 1:0
+                var q=f;q.p["through"]=v==0 ? 0:1;q.p["oneWayHole"]=v==1 ? 1:0
+                if v==0{q.clearSink("far")}
+                f=q
             })){
                 Text("给定深度").tag(0);Text("完全贯穿").tag(1);Text("双向完全贯穿").tag(2)
             }.labelsHidden()
             if f.p["through"]==0{
-                input("depth","深度",5)
+                input("depth",f.wizardSize?.type == .tap ? "底孔深度":"深度",5)
+                if f.wizardSize?.type == .tap{input("threadDepth","螺纹深度",6)}
                 if f.p["slotHole"] != 1 {
                     flag("drillPoint","钻尖")
                     if f.p["drillPoint"]==1 {
@@ -175,7 +198,9 @@ struct MachiningPanel: View {
                 }
             }
             flag("reverse","反向开孔")
+            HoleOptionsPanel(f:$f)
         }
+        if let error=f.wizardWarning ?? s.edgeError{Text(error).font(.caption).foregroundStyle(.red)}
     }
     @ViewBuilder private var taper:some View {
         Caption("拔模角度")

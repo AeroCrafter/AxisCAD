@@ -61,6 +61,8 @@ struct Feature: Codable, Identifiable, Equatable {
     var shellFaces:[ShellFace]?
     var mirrorSpec:MirrorDefinition?
     var arraySpec:InstancePattern?
+    var wizardSize:WizardSize?
+    var holeLocations:HoleLocations?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -113,7 +115,7 @@ struct Feature: Codable, Identifiable, Equatable {
             guard pins.count<=512,pins.allSatisfy({abs($0.x)<1e6 && abs($0.y)<1e6}) else{throw StatusError("草图点无效。")}
             out["layoutPoints"]=pins.map{[$0.x,$0.y]}
         }
-        out["sketchSource"]=sketchID
+        out["sketchSource"]=holeLocations?.source ?? sketchID
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
         out["shapeLinks"]=try shapeLinkRecords()
@@ -135,6 +137,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var summary:String {
         if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if kind=="hole" && usesHoleSpec{return holeLabel}
         if arraySpec != nil{return String(arrayTotal)+" 个位置 · "+String(arraySpec?.changes.count ?? 0)+" 项修改"}
         if let spec=mirrorSpec{
             return spec.group.title+" "+String(spec.selectedCount)+" · "+String(spec.instances)+" 个镜向位置"
@@ -170,6 +173,8 @@ struct Feature: Codable, Identifiable, Equatable {
         }else{
             switch kind {
             case "hole":a=["d"];if p["four"]==1{a+=["px","py"]};if p["through"] != 1{a+=["depth"]};a+=["head"];if (p["head"] ?? 0)>0 && p["cone"] != 1{a+=["recess"]}
+                if wizardSize?.type == .tap && p["through"]==0{a+=["threadDepth"]}
+                a+=["headGap","nearBore","nearAngle","farBore","farAngle","bottomBore","bottomAngle"].filter{p[$0] != nil}
             case "move":a=["x","y","z","rx","ry","rz"]
             case "linear":
                 if let spec=arraySpec{a=["count","spacing"];if spec.second != nil{a+=["rows","pitch"]}}

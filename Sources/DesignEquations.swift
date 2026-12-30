@@ -71,13 +71,14 @@ extension Feature {
         if (kind=="fillet" && p["variable"]==1) || (kind=="chamfer" && p["chamferMode"]==1){keys.append("r2")}
         if kind=="chamfer",p["chamferMode"]==2{keys.append("chamferAngle")}
         if limited,p["limitPlane"]==2{keys.append("surfaceGap")}
-        let labels=["revGap":"方向 1 等距","revGap2":"方向 2 等距","draftAngle":"拔模角度","angle2":"反向角度","axisAngle":"轴线角度","height":"高度","wall":"壁厚","wall2":"另一侧厚度","surfaceGap":"等距距离","chamferAngle":"倒角角度",
+        let labels=["threadDepth":"螺纹深度","headGap":"头部间隙","nearBore":"近端直径","nearAngle":"近端夹角","bottomBore":"肩部直径",
+                    "bottomAngle":"肩部夹角","farBore":"远端直径","farAngle":"远端夹角","revGap":"方向 1 等距","revGap2":"方向 2 等距","draftAngle":"拔模角度","angle2":"反向角度","axisAngle":"轴线角度","height":"高度","wall":"壁厚","wall2":"另一侧厚度","surfaceGap":"等距距离","chamferAngle":"倒角角度",
                     "thickness":"厚度","r2":"终点半径","turns":"圈数","startAngle":"起始角度"]
         let countKeys=["sides","count","rows"]
         for k in keys {
             guard let n=p[k],(sketchID==nil || !profileKeys.contains(k)),
                   (!linkedOffset || !profileKeys.contains(k)),(net==nil || !profileKeys.contains(k)) else{continue}
-            let a=["angle","angle2","chamferAngle","draftAngle","startAngle","axisAngle","rotation","rx","ry","rz"].contains(k)
+            let a=["angle","angle2","chamferAngle","draftAngle","startAngle","axisAngle","rotation","rx","ry","rz","nearAngle","farAngle","bottomAngle"].contains(k)
             let scalar=countKeys.contains(k) || ["k","turns","factor"].contains(k)
             let label=k=="pitch" && kind=="helix" ? "螺距":(labels[k] ?? dimNames[k] ?? k)
             add(k,label,EquationValue(n,a || scalar ? 0:1,a ? 1:0),integer:countKeys.contains(k))
@@ -98,7 +99,7 @@ extension Feature {
                 add(point.radiusKey,"控制点 \(index+1) 半径",EquationValue(point.radius,1))
             }
         }
-        if sketchID==nil {
+        if sketchID==nil && holeLocations==nil {
             for r in net?.pointRules ?? relations ?? [] where [3,4,5,9,14,15].contains(r.type){
                 add("relation."+r.id,r.description,r.type==9 ? EquationValue(r.goal,0,1):EquationValue(r.goal,1))
             }

@@ -351,7 +351,9 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
         return BRepOffsetAPI_MakePipe(w,prof).Shape();
     }
     if(type=="hole"){
-        auto tools=machining::holes(f);
+        Shape support;
+        if(history && p[@"farBore"])support=get(*history,str(f[@"target"])).s;
+        auto tools=machining::holes(f,support);
         if(tools.size()==1)return tools.front();
         return compound(tools);
     }
@@ -868,7 +870,8 @@ static void build(Model&m,D f){
     }else if(kind=="draft"){
         out=machining::draft(get(m,a).s,f);replace=true;
     }else if(kind=="hole" && val(p,@"positions")){
-        out=patternCut(get(m,a).s,machining::holes(f));replace=true;
+        auto support=get(m,a).s;
+        out=patternCut(support,machining::holes(f,support));replace=true;
     }else if(kind=="mate"){out=mate(get(m,a).s,get(m,b).s,p);replace=true;}
     else if(kind=="boolean"){
         need(a!=b,"请选择两个不同的实体");
@@ -1220,6 +1223,19 @@ struct BoundaryStage {
                     mesh[@"newFaces"]=mirrorFeature::previewFaces(base,preview);
                 }
                 return @{@"mesh":mesh,@"count":@(changed.size())};
+            }
+            if([action isEqual:@"holePreview"]){
+                D input=args[@"feature"];
+                const int before=int(val(args,@"before"));
+                need([input[@"kind"] isEqual:@"hole"] && before>0 && before<=int(_steps.size()),"请先选择要钻孔的实体。");
+                const auto &prior=_steps[before-1];
+                auto base=get(prior,str(input[@"target"])).s;
+                D f=sketchSupport::mount(linkedShape::bind(prior,input),input);
+                Shape result=patternCut(base,machining::holes(f,base));
+                need(valid(result),"异型孔预览失败，请检查尺寸和孔位。");
+                NSMutableDictionary *mesh=[tessellate(result) mutableCopy];
+                mesh[@"newFaces"]=mirrorFeature::previewFaces(base,result);
+                return @{@"mesh":mesh,@"volume":@(vol(result))};
             }
             if([action isEqual:@"shellPreview"]){
                 D f=args[@"feature"];

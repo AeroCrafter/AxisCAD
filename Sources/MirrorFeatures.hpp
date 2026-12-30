@@ -96,7 +96,7 @@ static vector<Tool> featureChanges(NSArray *members,const vector<Model>&history,
              (kind=="hole" || kind=="cut" || kind=="pad" || kind=="revolve" || kind=="sweep" || kind=="loft"),
              "此特征需要使用几何体阵列。");
         if(kind=="hole" && val(p,@"positions")){
-            for(const auto &tool:machining::holes(seed))result.push_back({tool,true});
+            for(const auto &tool:machining::holes(seed,original))result.push_back({tool,true});
         }else result.push_back({terminatedShape(history[index-1],seed),cut});
     }
     return result;
