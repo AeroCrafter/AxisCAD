@@ -167,7 +167,7 @@ struct EdgeTreatment:View {
             Toggle("变半径",isOn:Binding(get:{f.p["variable"]==1},set:{v in
                 f.p["variable"]=v ? 1:0
                 if v{f.p["edges"]=0;f.p["r2"]=f.p["r2"] ?? 2}
-            })).toggleStyle(.checkbox)
+            })).toggleStyle(.checkbox).disabled(f.hasExtraEdges)
             if f.p["variable"]==1{
                 Scalar(title:"起点半径",value:Binding(get:{f.p["r"] ?? 1},set:{f.p["r"]=$0})).equationStatus(s.doc,f.id,"r")
                 Scalar(title:"终点半径",value:Binding(get:{f.p["r2"] ?? 2},set:{f.p["r2"]=$0})).equationStatus(s.doc,f.id,"r2")
@@ -179,7 +179,7 @@ struct EdgeTreatment:View {
                 if v != 0 && f.p["edges"] != 2{f.p["edges"]=0}
             })){
                 Text("等距离").tag(0.0);Text("距离 - 距离").tag(1.0);Text("角度 - 距离").tag(2.0)
-            }.labelsHidden()
+            }.labelsHidden().disabled(f.hasExtraEdges)
             if f.p["chamferMode"]==1{Scalar(title:"距离 2",value:Binding(get:{f.p["r2"] ?? 2},set:{f.p["r2"]=$0}))}
             if f.p["chamferMode"]==2{Scalar(title:"角度 °",value:Binding(get:{f.p["chamferAngle"] ?? 45},set:{f.p["chamferAngle"]=$0}))}
         }

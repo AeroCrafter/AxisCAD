@@ -299,7 +299,9 @@ func smoke(_ s:Studio,folder:String){
     let rotationOnly=ProcessInfo.processInfo.environment["AXIS_REVOLVE_TEST"]==folder
     let filletOnly=ProcessInfo.processInfo.environment["AXIS_FILLET_TEST"]==folder
     let referencesOnly=ProcessInfo.processInfo.environment["AXIS_LINKS_TEST"]==folder
-    var i = referencesOnly ? 164:(filletOnly ? 153:(rotationOnly ? 145:-24))
+    let edgeOnly=ProcessInfo.processInfo.environment["AXIS_EDGES_TEST"]==folder
+    var i = edgeOnly ? 173:(referencesOnly ? 164:(filletOnly ? 153:(rotationOnly ? 145:-24)))
+    if edgeOnly{s.openSample(20)}
     if referencesOnly{s.openSample(19)}
     if filletOnly{s.openSample(18)}
     if rotationOnly{s.openSample(17)}
@@ -1530,6 +1532,114 @@ func smoke(_ s:Studio,folder:String){
                 precondition(result["error"]==nil)
                 record(dir,"links-raised")
                 print("PASS persistent vertex, plane and edge references across rollback, suppress, undo, save and upstream resizing")
+                s.dirty=false;s.openSample(20)
+            case 173:
+                precondition(s.doc.fileRevision==16 && s.doc.features[1].edgeIndices==[4,10])
+                let v=s.kernel.request(["action":"mass","keys":["base"]])["volume"] as! Double
+                let expected=96.0*44*14-96*58*(1-Double.pi/4)-Double.pi*49*14
+                precondition(abs(expected-v)<1e-4)
+                record(dir,"edge-guide")
+                s.url=dir.appendingPathComponent("GuidePlate.axis");s.archive()
+                let e=s.kernel.request(["action":"export","format":"step","keys":["base"],"file":dir.appendingPathComponent("GuidePlate.step").path])
+                precondition(e["error"]==nil)
+                s.edit(s.doc.features[1])
+            case 174:
+                precondition((s.previewMesh?["newFaces"] as? [Int])?.count==2)
+                record(dir,"edge-radii")
+                let view=s.orbit!,window=view.window!
+                let mark=view.edgeCallouts.first{$0.index==10}!
+                let position=view.convert(CGPoint(x:mark.frame.midX,y:mark.frame.midY),to:nil)
+                for type:NSEvent.EventType in [.leftMouseDown,.leftMouseUp]{
+                    let event=NSEvent.mouseEvent(with:type,location:position,modifierFlags:[],timestamp:1,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                    window.sendEvent(event)
+                }
+                guard let editor=view.radiusInput else{
+                    print("Missing inline editor", type(of:window.firstResponder), view.last, mark.frame, s.status)
+                    fflush(stdout);exit(126)
+                }
+                let text=editor.currentEditor() as! NSTextView
+                text.string="0"
+                text.doCommand(by:#selector(NSResponder.insertNewline(_:)))
+                precondition(s.draft?.extraEdges?[0].radius==7 && view.radiusInput != nil)
+                text.string="6,5"
+                text.doCommand(by:#selector(NSResponder.insertNewline(_:)))
+                precondition(view.radiusInput==nil && s.draft?.extraEdges?[0].radius==6.5)
+                s.editSelectedEdges()
+            case 175:
+                precondition(s.previewMesh?["edgeSource"] as? Bool==true && s.sourceEdgeMode)
+                let stage=s.orbit!,window=stage.window!
+                let source=stage.projection.project(SIMD3(47.5,0,14))
+                let pick=stage.hit(source)
+                precondition(pick != nil)
+                let request=s.filtered(pick,tolerance:1)
+                precondition(request?.edge ?? 0 > 0)
+                for type:NSEvent.EventType in [.leftMouseDown,.leftMouseUp]{
+                    let click=NSEvent.mouseEvent(with:type,location:stage.convert(source,to:nil),modifierFlags:[],timestamp:1,
+                        windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
+                    window.sendEvent(click)
+                }
+                precondition(s.draft?.edgeIndices.count==3)
+                s.draft?.extraEdges?[1].radius=4
+            case 176:
+                let data=s.previewMesh!["selectedEdges"] as! Data
+                precondition(!data.isEmpty)
+                record(dir,"edge-before")
+                s.escapeCommand()
+                precondition(s.draft?.edgeIndices==[4,10])
+                s.editSelectedEdges()
+            case 177:
+                s.select(s.filtered(Pick(id:"base",face:5,point:[0,22,14]),tolerance:1))
+                precondition(s.draft?.edgeIndices==[4])
+                s.select(s.filtered(Pick(id:"base",face:5,point:[0,22,14]),tolerance:1))
+                precondition(s.draft?.edgeIndices==[4,10])
+                s.draft?.p["multipleRadius"]=1
+                s.draft?.extraEdges?[0].radius=5
+                s.finishSelectingEdges(cancel:false)
+            case 178:
+                precondition(s.previewMesh?["edgeSource"]==nil && s.edgeError==nil)
+                s.apply()
+            case 179:
+                precondition(s.doc.features[1].extraEdges?[0].radius==5)
+                s.historyStep(false)
+            case 180:
+                precondition(s.doc.features[1].extraEdges?[0].radius==7)
+                s.dirty=false;s.open(dir.appendingPathComponent("GuidePlate.axis"))
+            case 181:
+                precondition(s.doc.fileRevision==16 && s.doc.features[1].extraEdges?[0].edge==10)
+                var p=s.doc
+                let radius=p.features[1].extraEdges![0].dimension
+                p.equations=[DesignRule(target:EquationTarget("rounds",radius),input:"4mm")]
+                s.rebuild(p)
+            case 182:
+                precondition(s.doc.features[1].extraEdges?[0].radius==4)
+                let v=s.kernel.request(["action":"mass","keys":["base"]])["volume"] as! Double
+                let expected=96.0*44*14-96*25*(1-Double.pi/4)-Double.pi*49*14
+                precondition(abs(expected-v)<1e-4)
+                var q=s.doc;q.equations=nil
+                q.features[1].kind="chamfer";q.features[1].name="双边倒角"
+                q.features[1].p["multipleRadius"]=nil;q.features[1].p["r"]=2
+                s.rebuild(q)
+            case 183:
+                precondition(s.doc.features[1].kind=="chamfer" && s.doc.features[1].edgeIndices==[4,10])
+                s.url=dir.appendingPathComponent("GuideChamfer.axis");s.archive()
+                let e=s.kernel.request(["action":"export","format":"step","keys":["base"],"file":dir.appendingPathComponent("GuideChamfer.step").path])
+                precondition(e["error"]==nil)
+                record(dir,"edge-chamfer")
+                print("PASS window event selection on original edges, multiple radii, linked dimensions, undo, save, reopen and dual chamfers")
+                s.dirty=false;s.rebuild(Project(features:[s.doc.features[0]]),mode:3,fit:true)
+            case 184:
+                s.selectionFilter = .edge
+                for hit in [[0.0,-22.0,14.0],[0.0,22.0,14.0],[48.0,0.0,14.0]]{
+                    let selected=s.filtered(Pick(id:"base",face:5,point:hit),tolerance:0.1)
+                    s.selectPointer(selected,adding:s.focus != nil)
+                }
+                precondition(s.morePicks.count==1)
+                s.trigger("fillet")
+                precondition(s.draft?.edgeIndices==[4,10,7])
+            case 185:
+                precondition(s.previewMesh != nil)
+                s.cancel()
+                print("PASS three preselected edges enter a single fillet with command-click")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

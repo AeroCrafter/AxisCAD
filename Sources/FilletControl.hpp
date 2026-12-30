@@ -79,6 +79,9 @@ static Shape finishEdges(Builder &builder,const vector<TopoDS_Edge> &edges,NSMut
         TopTools_IndexedMapOfShape generated;
         for(const auto &edge:edges){
             for(const auto &face:builder.Generated(edge))generated.Add(face);
+            for(TopExp_Explorer it(edge,TopAbs_VERTEX);it.More();it.Next()){
+                for(const auto &patch:builder.Generated(it.Current()))generated.Add(patch);
+            }
         }
         int index=0;
         for(TopExp_Explorer it(shape,TopAbs_FACE);it.More();it.Next(),++index){

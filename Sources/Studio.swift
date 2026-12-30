@@ -74,6 +74,7 @@ final class Studio:ObservableObject {
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
     @Published var edgeError:String?
+    @Published var edgeSetSnapshot:Feature?
     @Published var previewID=0
     @Published var wireframe=false
     var sketchUndo=[(Feature,Bool)](),sketchRedo=[(Feature,Bool)]()
@@ -218,7 +219,8 @@ final class Studio:ObservableObject {
         ("斜顶板支座","pad",Project.inclinedSupport),
         ("双向旋转弯座","revolve",Project.returnBend),
         ("变半径握柄","fillet",Project.variableGrip),
-        ("定位夹板","fillet",Project.locatingPlate)
+        ("定位夹板","fillet",Project.locatingPlate),
+        ("多半径导向板","fillet",Project.edgeGuide)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -407,6 +409,7 @@ final class Studio:ObservableObject {
         }
         if f.kind=="move",f.p["copy"]==1,editing==nil{f.sourcePose=placements[f.target]}
         if f.kind=="paint",f.p["faceOnly"]==1,(f.p["face"] ?? -1)<0{notice("请选择有效的面。");return}
+        if f.edgeTreatment && (f.p["edges"] ?? 0)==0 && f.firstEdge<=0{notice("请选择一条实体边线。");return}
         if f.limited && !f.hasEndReference{notice(f.endPrompt);return}
         if ["count","rows"].contains(where:{ if let d=f.p[$0]{return d.rounded() != d};return false}){notice("阵列数必须是整数。");return}
         var next=doc
@@ -567,7 +570,17 @@ final class Studio:ObservableObject {
             exploded=0
             guard !isFixed(selected) else{notice("该零部件已固定，先选择「浮动」再移动。");return}
             add(["rx":0,"ry":0,"rz":0])
-        case "fillet","chamfer":add(["r":1,"edges":(q.p["edge"] ?? 0)>0 ? 0:1])
+        case "fillet","chamfer":
+            add(["r":1,"edges":(q.p["edge"] ?? 0)>0 ? 0:1])
+            let chosen=[focus,second].compactMap{$0}+morePicks
+            let edges=chosen.filter{$0.edge>0}
+            if edges.count>1{
+                guard edges.allSatisfy({$0.id==selected}) else{notice("同一组圆角或倒角需要选取同一实体上的边。");return}
+                q.clearEdges()
+                do{
+                    for hit in edges where !q.edgeIndices.contains(hit.edge){try q.selectEdge(hit.edge,face:hit.face)}
+                }catch{notice(error.localizedDescription);return}
+            }
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])
         case "sheet":add(["w":68,"h":42,"t":1.5,"r":3,"leg":18,"angle":90,"k":0.40,"bends":2])
         case "hole":add(["d":4,"px":37,"py":17,"depth":5,"through":1,"head":0,"recess":2])

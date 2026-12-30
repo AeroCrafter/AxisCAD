@@ -493,7 +493,22 @@ static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMuta
         BRepAlgoAPI_Section tool(s,gp_Pln(pl.o,pl.n),false);tool.Approximation(true);tool.Build();need(tool.IsDone()&&countOf(tool.Shape(),TopAbs_EDGE)>0,"剖切面没有穿过模型");return tool.Shape();
     }
     auto es=allEdges(s);vector<TopoDS_Edge> selected;int selector=val(p,@"edges");
-    if(selector==0){selected.push_back(TopoDS::Edge(edgeOf(s,val(p,@"edge"))));}
+    NSArray *extra=f[@"extraEdges"];
+    need(!extra || ([extra isKindOfClass:NSArray.class] && extra.count<256),"单个特征最多可选 256 条边。");
+    if(extra.count)need(selector==0 && !val(p,@"variable") && !val(p,@"chamferMode"),
+                         "多条边仅适用于等半径、多半径圆角或等距离倒角。");
+    if(selector==0){
+        TopTools_IndexedMapOfShape chosen;
+        auto addEdge=[&](D item){
+            double index=val(item,@"edge");
+            need(index>=1 && index<=es.Extent() && index==floor(index),"请选择一条有效的实体边线。");
+            auto edge=TopoDS::Edge(es(int(index)));
+            need(!chosen.Contains(edge) && !BRep_Tool::Degenerated(edge),"所选边线重复或已经退化。");
+            chosen.Add(edge);selected.push_back(edge);
+        };
+        addEdge(p);
+        for(D item in extra)addEdge(item);
+    }
     else if(selector==2){
         for(TopExp_Explorer j(at(s,TopAbs_FACE,val(p,@"face",-1)),TopAbs_EDGE);j.More();j.Next())selected.push_back(TopoDS::Edge(j.Current()));
     }else for(int j=1;j<=es.Extent();j++){
@@ -507,18 +522,40 @@ static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMuta
     need(!selected.empty(),"没有匹配的边");double r=pos(p,@"r",1);
     if(kind=="fillet"){
         BRepFilletAPI_MakeFillet a(s);
-        for(auto &e:selected){
+        map<int,double> radii;
+        for(size_t i=0;i<selected.size();++i){
+            auto &e=selected[i];
             if(val(p,@"variable")){
                 need(selector==0 && !BRep_Tool::IsClosed(e),"变半径圆角需选取一条非闭合边");
                 variableFillet(a,e,f,r,markers);
-            }else a.Add(r,e);
+            }else{
+                double radius=extra.count && i>0 && val(p,@"multipleRadius") ? pos(extra[i-1],@"radius",0):r;
+                if(markers && extra.count && val(p,@"multipleRadius")){
+                    BRepAdaptor_Curve curve(e);
+                    auto at=curve.Value((curve.FirstParameter()+curve.LastParameter())*.5);
+                    [markers addObject:@{@"edge":@(es.FindIndex(e)),@"radius":@(radius),@"point":vec(at)}];
+                }
+                int contour=a.Contour(e);
+                if(!contour){
+                    a.Add(radius,e);contour=a.Contour(e);
+                    if(extra.count)need(contour>0,"无法为所选边线创建圆角。");
+                    if(contour)radii[contour]=radius;
+                }else if(extra.count){
+                    need(radii.count(contour) && abs(radii.at(contour)-radius)<1.e-7,
+                         "同一相切边链不能使用不同半径，请统一半径。");
+                }
+            }
         }
         a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return finishEdges(a,selected,created);
     }
     BRepFilletAPI_MakeChamfer a(s);
     for(auto &e:selected){
         int mode=val(p,@"chamferMode");
-        if(!mode){a.Add(r,e);continue;}
+        if(!mode){
+            if(a.Contour(e)==0)a.Add(r,e);
+            if(extra.count)need(a.Contour(e)>0,"无法为所选边线创建倒角。");
+            continue;
+        }
         need(selector==0 || selector==2,"不对称倒角需先选择面和边。");
         auto base=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"face",-1)));
         need(allEdges(base).Contains(e),"所选边不在基准面上。");
@@ -1058,6 +1095,26 @@ static D flow(const Shape&body,D args){
                 need(valid(result),"请检查终止条件。");
                 return @{@"mesh":tessellate(result)};
             }
+            if([action isEqual:@"pickEdgeBefore"] || [action isEqual:@"edgeSource"]){
+                int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"特征之前没有可用实体。");
+                auto shape=get(_steps[before-1],str(args[@"id"])).s;
+                if([action isEqual:@"pickEdgeBefore"])return nearestElement(shape,args);
+                NSMutableDictionary *mesh=[tessellate(shape) mutableCopy];
+                mesh[@"edgeSource"]=@YES;
+                auto es=allEdges(shape);
+                vector<Vertex> lines;
+                NSArray *selected=args[@"indices"];
+                need(selected.count<=256,"选择数量过多。");
+                for(NSNumber *n in selected){
+                    int index=n.intValue;
+                    if(index<1 || index>es.Extent())continue;
+                    auto pts=samples(TopoDS::Edge(es(index)));
+                    for(size_t j=1;j<pts.size();++j){lines.emplace_back(pts[j-1]);lines.emplace_back(pts[j]);}
+                }
+                mesh[@"selectedEdges"]=stream(lines);
+                return @{@"mesh":mesh};
+            }
             if([action isEqual:@"edgePreview"]){
                 D f=args[@"feature"];
                 need([f[@"kind"] isEqual:@"fillet"] || [f[@"kind"] isEqual:@"chamfer"],"请选择圆角或倒角。");
@@ -1071,7 +1128,7 @@ static D flow(const Shape&body,D args){
                 NSMutableDictionary *mesh=[tessellate(result) mutableCopy];
                 mesh[@"blendMarkers"]=markers;
                 mesh[@"newFaces"]=created;
-                mesh[@"blendPath"]=blendPath(shape,f,markers);
+                if(val(f[@"p"],@"variable"))mesh[@"blendPath"]=blendPath(shape,f,markers);
                 return @{@"mesh":mesh};
             }
             if([action isEqual:@"draftPreview"] || [action isEqual:@"directPreview"]){

@@ -38,6 +38,8 @@ final class OrbitView:MouseViewport {
     var wireKey="",previewID = -1
     var depthDrag:DepthHandle?
     var blendDrag:FilletDrag?
+    var radiusInput:RadiusInput?
+    var calloutClick=false
     let previewOutline=SCNNode()
     var faceOffsets=[String:[Int]]()
     var looks=[String:Look]()
@@ -166,7 +168,14 @@ final class OrbitView:MouseViewport {
             preview.geometry?.firstMaterial?.writesToDepthBuffer=replacing
             preview.geometry?.firstMaterial?.isDoubleSided = !replacing || (data["solids"] as? Int)==0
             preview.opacity=replacing ? 0.87:0.57
-            if let generated=data["newFaces"] as? [Int],let ends=data["ends"] as? [Int],
+            if data["edgeSource"] as? Bool==true{
+                preview.opacity=1
+                preview.geometry?.firstMaterial?.diffuse.contents=rgb("A3BDCF")
+                if let lines=data["lines"] as? Data,!lines.isEmpty{
+                    previewOutline.geometry=surface(lines,nil,rgb("24384C"))
+                    previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
+                }
+            }else if let generated=data["newFaces"] as? [Int],let ends=data["ends"] as? [Int],
                !generated.isEmpty,let base=preview.geometry{
                 preview.geometry=highlightEdges(base,ends:ends,generated:Set(generated))
                 preview.opacity=1
@@ -186,6 +195,9 @@ final class OrbitView:MouseViewport {
         preview.renderingOrder=20
     }
     func update(_ s:Studio){
+        if let field=radiusInput, s.draft?.id != field.featureID || s.sourceEdgeMode || s.draft?.perEdgeRadii != true{
+            field.finish(nil)
+        }
         if s.hasCommand || s.busy || s.welcomePage != nil || !s.panel.isEmpty {selector?.finish(nil)}
         guides.needsDisplay=true;studio=s;s.orbit=self;let isNew=stateID != s.viewID
         if currentStyle != s.sceneStyle{
@@ -354,6 +366,7 @@ final class OrbitView:MouseViewport {
         guard studio?.busy==false else{return}
         let plane=planeAt(local(e))
         if plane != planeHover{planeHover=plane;guides.needsDisplay=true}
+        if studio?.sourceEdgeMode==true{hover=nil;hoverNode.geometry=nil;return}
         let pick=plane==nil && studio?.sketching != true ? hit(local(e)):nil
         if pick?.id != hover?.id || pick?.face != hover?.face {
             hover=pick;tintFace(pick,node:hoverNode,color:"FF9B2D")
@@ -365,6 +378,8 @@ final class OrbitView:MouseViewport {
         window?.makeFirstResponder(self)
         last=local(e);dragged=false;leftDown=true;pivot=nil;clearHover()
         if studio?.zoomBox==true{return}
+        calloutClick=editCallout(at:last)
+        if calloutClick{return}
         blendDrag=filletHandle(at:last)
         if blendDrag != nil{return}
         if let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
@@ -374,6 +389,7 @@ final class OrbitView:MouseViewport {
     override func mouseUp(with e:NSEvent){
         guard leftDown else{return}
         leftDown=false
+        if calloutClick{calloutClick=false;return}
         if endComponentDrag(local(e)){return}
         if moveStart != nil {moveStart=nil;return}
         if blendDrag != nil{blendDrag=nil;return}
@@ -402,6 +418,7 @@ final class OrbitView:MouseViewport {
     }
     override func mouseDragged(with e:NSEvent){
         guard leftDown,!dragComponent(to:local(e)) else{return}
+        if calloutClick{return}
         if let initial=moveStart,let s=studio,s.draft?.kind=="move",!s.busy {
             let pt=local(e)
             let scale=2*(cameraNode.camera?.orthographicScale ?? 1)/max(bounds.height,1)

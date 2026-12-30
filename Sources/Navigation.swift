@@ -23,6 +23,8 @@ final class ViewGuides:NSView {
             model.drawPlanes()
             model.drawPropertyMarker()
             model.drawFilletMarkers()
+            model.drawEdgeSelection()
+            for mark in model.edgeCallouts{mark.draw()}
             model.depthHandle?.draw()
         }
         let c=CGPoint(x:62,y:62)
@@ -73,6 +75,13 @@ extension OrbitView {
     func hit(_ point:CGPoint)->Pick?{
         if studio?.sectionView==true{return nil}
         let hits=hitTest(point,options:[.backFaceCulling:false,.searchMode:SCNHitTestSearchMode.all.rawValue])
+        if let studio,studio.sourceEdgeMode{
+            guard let mesh=studio.previewMesh,mesh["edgeSource"] as? Bool==true,
+                  let ends=mesh["ends"] as? [Int],let id=studio.draft?.target,
+                  let hit=hits.first(where:{$0.node===preview}),
+                  let face=ends.firstIndex(where:{$0>hit.faceIndex}) else{return nil}
+            return Pick(id:id,face:face,point:hit.localCoordinates.array)
+        }
         for h in hits{
             guard let id=h.node.name,let p=renderMemo[id] else{continue}
             let ends=p.surf["ends"] as? [Int] ?? []

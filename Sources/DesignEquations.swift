@@ -81,6 +81,9 @@ extension Feature {
             let label=k=="pitch" && kind=="helix" ? "螺距":(labels[k] ?? dimNames[k] ?? k)
             add(k,label,EquationValue(n,a || scalar ? 0:1,a ? 1:0),integer:countKeys.contains(k))
         }
+        if perEdgeRadii{
+            for item in extraEdges ?? []{add(item.dimension,"边线<"+String(item.edge)+"> 半径",EquationValue(item.radius,1))}
+        }
         if variableBlend{
             for (index,point) in (blendPoints ?? []).enumerated(){
                 add(point.positionKey,"控制点 \(index+1) 位置 %",EquationValue(point.percent,0))
@@ -107,6 +110,11 @@ extension Feature {
             let key=String(target.key.dropFirst(5))
             guard let i=net?.links.firstIndex(where:{$0.id.uuidString==key}) else{throw StatusError("找不到引用的草图尺寸。")}
             net?.links[i].value=value
+        }else if target.key.hasPrefix("edgeRadius."){
+            guard perEdgeRadii,let index=extraEdges?.firstIndex(where:{$0.dimension==target.key}) else{
+                throw StatusError("未找到驱动的圆角边线。")
+            }
+            extraEdges?[index].radius=value
         }else if target.key.hasPrefix("filletPosition.") || target.key.hasPrefix("filletRadius."){
             guard variableBlend,let i=blendPoints?.firstIndex(where:{$0.radiusKey==target.key || $0.positionKey==target.key}) else{
                 throw StatusError("找不到引用的圆角控制点。")

@@ -118,9 +118,10 @@ struct Inspector:View{
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
                     if f.edgeTreatment{
+                        SelectedEdgesPanel(s:s,f:$f)
                         EdgeTreatment(s:s,f:$f)
                         if !f.variableBlend{
-                            options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])
+                            options("edges",["选择边线","沿法向的直边","所选面的所有边","全部边"]).disabled(f.hasExtraEdges || s.sourceEdgeMode)
                             if let error=s.edgeError{Text(error).font(.caption).foregroundStyle(.red)}
                         }
                     }
@@ -145,7 +146,7 @@ struct Inspector:View{
                         check("copy","保留原件")
                         Text("在视图中拖动可调整位置。按 Enter 应用，Esc 取消。配合会在确认后重新求解。").font(.caption).foregroundStyle(infoGray)
                     }
-                    let keys=f.dims.filter{!f.variableBlend && f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
+                    let keys=f.dims.filter{!f.perEdgeRadii && !f.variableBlend && f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}

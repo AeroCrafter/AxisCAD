@@ -44,7 +44,7 @@ extension Studio{
         case .none,.face:return pick
         case .body:return Pick(id:pick.id)
         case .edge,.vertex:
-            let r=kernel.request(["action":"nearest","id":pick.id,"face":pick.face,"point":pick.point,"vertex":filter == .vertex])
+            let r=kernel.request(["action":sourceEdgeMode ? "pickEdgeBefore":"nearest","before":edgeBefore,"id":pick.id,"face":pick.face,"point":pick.point,"vertex":filter == .vertex])
             guard let distance=r["distance"] as? Double,distance<=tolerance,let hit=r["point"] as? [Double],let index=r["index"] as? Int else{return nil}
             if filter == .vertex{pick.vertex=index}else{pick.edge=index}
             pick.point=hit

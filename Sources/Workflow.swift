@@ -283,6 +283,7 @@ extension Studio {
     }
     func resetCommand() {
         curves.clear()
+        edgeSetSnapshot=nil
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
         if zoomBox{toggleZoomBox()}
         draft=nil
@@ -318,6 +319,7 @@ extension Studio {
         if trimming{finishTrim(cancel:true);return}
         if !floatingBar.isEmpty {curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if sketching && !curves.picks.isEmpty{clearSketchSelection();return}
+        if sourceEdgeMode{finishSelectingEdges(cancel:true);return}
         if pickingTurn != nil{pickingTurn=nil;show("已取消选取");return}
         if pickingLimit, draft?.hasEndReference==true{pickingLimit=false;return}
         if adjustment.active{endAdjustment();return}
@@ -334,11 +336,14 @@ extension Studio {
         guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
+        let choosingEdges=sourceEdgeMode
         let baseKernel = kernel
         let before = doc.features.firstIndex { $0.id == f.id } ?? doc.activeCount
         let job=DispatchWorkItem { [weak self] in
             let r:Dict
-            if f.limited || f.hasRotationRefs{
+            if choosingEdges{
+                r=baseKernel.request(["action":"edgeSource","id":f.target,"indices":f.edgeIndices,"before":before])
+            }else if f.limited || f.hasRotationRefs{
                 r=baseKernel.request(["action":"endPreview","feature":record,"before":before])
             }else if f.edgeTreatment{
                 r=baseKernel.request(["action":"edgePreview","feature":record,"before":before])
@@ -346,7 +351,7 @@ extension Studio {
                 r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
             }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
-                guard let self,self.draft==f,!self.sketching else{return}
+                guard let self,self.draft==f,!self.sketching,self.sourceEdgeMode==choosingEdges else{return}
                 if f.edgeTreatment{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1

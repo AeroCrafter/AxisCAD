@@ -170,6 +170,19 @@ static D bind(const Model &m,D f){
     if([kind isEqual:@"fillet"] || [kind isEqual:@"chamfer"]){
         int selector=int(val(input,@"edges"));
         if(selector==0)param(@"edge",target,Edge);
+        if([f[@"extraEdges"] count]){
+            NSArray *more=f[@"extraEdges"];
+            need(more.count<256,"单个特征最多可以选取 256 条边。");
+            NSMutableArray *resolved=[NSMutableArray array];
+            for(D entry in more){
+                NSString *slot=[@"extra." stringByAppendingString:entry[@"id"] ?: @""];
+                need([slot length]>6 && !r.next[slot],"多边选择记录无效。");
+                NSMutableDictionary *m=[entry mutableCopy];
+                m[@"edge"]=@(r.resolve(slot,target,Edge,int(val(entry,@"edge"))));
+                [resolved addObject:m];
+            }
+            out[@"extraEdges"]=resolved;
+        }
         if(selector==2 || (selector==0 && val(input,@"chamferMode")))param(@"face",target,Face);
     }else if([kind isEqual:@"pad"] || [kind isEqual:@"surface"] || [kind isEqual:@"cut"]){
         int end=int(val(input,@"limitPlane"));

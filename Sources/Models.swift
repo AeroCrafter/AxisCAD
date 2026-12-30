@@ -52,6 +52,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var draftFaces:[Int]?
     var shapeLinks:[String:ShapeLink]?
     var blendPoints:[FilletStation]?
+    var extraEdges:[ExtraEdge]?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -83,6 +84,7 @@ struct Feature: Codable, Identifiable, Equatable {
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
         out["shapeLinks"]=try shapeLinkRecords()
+        out["extraEdges"]=try selectionRecords()
         if variableBlend,let points=blendPoints,!points.isEmpty{
             if let error=blendError{throw StatusError(error)}
             out["blendPoints"]=points.map{["percent":$0.percent,"radius":$0.radius]}
@@ -94,6 +96,7 @@ struct Feature: Codable, Identifiable, Equatable {
     }
     var summary:String {
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if hasExtraEdges{return String(edgeIndices.count)+" 条边  ·  "+(perEdgeRadii ? "多半径":fmt(p["r"] ?? 1)+" mm")}
         if variableBlend{return "R "+fmt(p["r"] ?? 1)+" → "+fmt(p["r2"] ?? 2)+"  ·  "+String(blendPoints?.count ?? 0)+" 个控制点"}
         if bodyOperation{return toolSummary}
         if kind=="sketch" && profileIndex==6{return "中心距 "+fmt(p["span"] ?? 20)+"   宽 "+fmt(p["d"] ?? 10)}
