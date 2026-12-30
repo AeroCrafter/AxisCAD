@@ -4,6 +4,8 @@ import simd
 
 struct CurveEditing {
     var trim=TrimChoice()
+    var line=LineSettings()
+    var perimeterPoint:UV?
     var picks=[SketchPick]()
     var placing=[UV]()
     var cursor:UV?
@@ -23,7 +25,7 @@ struct CurveEditing {
 }
 
 extension Studio {
-    var drawingCurve:Bool{sketchTool=="line" || sketchTool=="arc"}
+    var drawingCurve:Bool{drawingLine || sketchTool=="arc"}
     var pickingLinks:Bool{floatingBar=="relations" && curves.preview != nil}
     var trimming:Bool{curves.trim.active}
     var curveScale:Double{max(0.0001,sketchCamera.projection.scale)}
@@ -183,7 +185,7 @@ extension Studio {
         let vertices=Set(g.edges.flatMap{$0.circle ? [$0.center!]:$0.indices})
         if let near=vertices.sorted().map({g.nodes[$0]}).min(by:{($0-p).mag<($1-p).mag}),(near-p).mag*curveScale<8{return near}
         if p.mag*curveScale<7{return .zero}
-        if let start,sketchTool=="line"{
+        if let start,drawingLine && !curves.line.tangent{
             if abs(q.x-start.x)*curveScale<5{q.x=start.x}
             if abs(q.y-start.y)*curveScale<5{q.y=start.y}
         }
@@ -198,16 +200,23 @@ extension Studio {
         guard var f=draft else{return}
         var g=f.net ?? SketchNetwork()
         let dragged=(last-first).mag*curveScale>3
-        if curves.placing.isEmpty && dragged && sketchTool=="line"{
+        if curves.placing.isEmpty && dragged && drawingLine{
             curves.dragLine=true;curves.placing=[drawPoint(first,in:drawingNetwork)]
         }
         if !end{curves.cursor=last;return}
         let targets=drawingNetwork
         let separate=curves.dragLine
         curves.dragLine=false
-        let q=drawPoint(last,in:targets,from:curves.placing.last)
-        if curves.placing.isEmpty{curves.placing=[q];show("指定下一点。");return}
-        guard let a=curves.placing.first,(q-curves.placing.last!).mag>1e-6 else{show("请指定不同的点。");return}
+        let raw=drawPoint(last,in:targets,from:curves.placing.last)
+        guard let start=curves.placing.first else{
+            curves.placing=[raw];curves.cursor=raw;show("指定下一点。");return
+        }
+        guard let lastPoint=curves.placing.last,(raw-lastPoint).mag>1e-6 else{show("请指定不同的点。");return}
+        if sketchTool=="arc" && curves.placing.count==1{curves.placing.append(raw);show("指定圆弧终点。");return}
+        let segment:PlanarCurve
+        do{segment=try nextSegment(start,raw,in:g)}catch{show(error.localizedDescription);return}
+        let a=segment.a,q=segment.b
+        guard segment.length>1e-6 else{show("请选择不同的端点。");return}
         if targets.edges.dropFirst(g.edges.count).contains(where:{edge in
             let c=targets.curve(edge)
             return c.distance(a)<1e-7 || c.distance(q)<1e-7 || c.center==a || c.center==q
@@ -216,16 +225,19 @@ extension Studio {
         }
         let joined=g.edges.contains{e in !e.circle && (g.nodes[e.a]==q || g.nodes[e.b]==q)}
         do{
-            if sketchTool=="arc"{
-                if curves.placing.count==1{curves.placing.append(q);show("指定圆弧终点。");return}
-                g.append(try .arc(a,curves.placing[1],q))
-            }else{
-                g.append(PlanarCurve(a:a,b:q))
-                if curves.inferRelations && (abs(a.y-q.y)<1e-8 || abs(a.x-q.x)<1e-8){
+            let tangent=curves.line.tangent ? tangentSource(a,in:g):nil
+            g.append(segment,guide:curves.line.construction)
+            if let tangent{
+                g.links.append(try g.link(.tangent,[.edge(tangent),.edge(g.edges.count-1)]))
+            }else if segment.center==nil{
+                if (curves.inferRelations || curves.line.direction != .free) && (abs(a.y-q.y)<1e-8 || abs(a.x-q.x)<1e-8){
                     let kind:LinkKind=abs(a.y-q.y)<1e-8 ? .horizontal:.vertical
                     let link=try g.link(kind,[.edge(g.edges.count-1)])
                     g.links.append(link)
                 }
+            }
+            if drawingLine && !segment.infinite && (curves.line.dimension || (curves.line.direction != .free && curves.line.length>0)) && segment.center==nil{
+                g.links.append(try g.link(.length,[.edge(g.edges.count-1)],goal:segment.length))
             }
             if curves.inferRelations,let last=g.edges.last{
                 let previous=Array(g.edges.indices.dropLast())
@@ -237,8 +249,10 @@ extension Studio {
             let siblings=f.contours
             f.adopt(g);f.contours=siblings
             draft=f;sketchFreedom=freedom;sketchBlank=false
-            if joined || separate{endChain()}
-            else{curves.placing=[q];show("单击继续，双击结束链，Esc 退出工具。")}
+            curves.line.tangent=false;curves.line.away=false;curves.cursor=nil
+            if displayOptions.singleCommand{endEntity()}
+            else if joined || separate || curves.line.midpoint || segment.infinite{endChain()}
+            else{curves.placing=[g.nodes[g.edges.last!.b]];show("单击继续，A 切换相切圆弧，双击结束链。")}
         }catch{notice(error.localizedDescription)}
     }
     func networkInput(_ a:UV,_ p:UV,end:Bool){
@@ -269,7 +283,7 @@ extension Studio {
         }
         do {
             for i in indices.sorted(by:>){
-                if delete{try net.removeEdge(i)}else{net.edges[i].guide.toggle()}
+                if delete{try net.removeEdge(i)}else{net.edges[i].infinite=nil;net.edges[i].guide.toggle()}
             }
             rememberSketch()
             if curves.selection != nil{f.adopt(net)}else{f.net=net}

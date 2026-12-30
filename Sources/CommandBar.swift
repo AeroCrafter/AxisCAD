@@ -34,6 +34,25 @@ struct CommandIcon:View{
         Group{
             if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
                 Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
+            }else if ["midpointLine","centerLine","perimeterCircle"].contains(id){
+                Canvas{g,sz in
+                    g.scaleBy(x:sz.width/32,y:sz.height/32)
+                    var p=Path()
+                    let marks:[CGPoint]
+                    if id=="perimeterCircle"{
+                        p.addEllipse(in:CGRect(x:4,y:4,width:24,height:24))
+                        marks=[CGPoint(x:16,y:4),CGPoint(x:5.61,y:22),CGPoint(x:26.39,y:22)]
+                    }else{
+                        marks=[CGPoint(x:4,y:26),CGPoint(x:16,y:16),CGPoint(x:28,y:6)]
+                        p.move(to:marks[0]);p.addLine(to:marks[2])
+                    }
+                    g.stroke(p,with:.color(Color(nsColor:rgb("3976A4"))),style:StrokeStyle(lineWidth:2.2,dash:id=="centerLine" ? [8,3,2,3]:[]))
+                    for (i,q) in marks.enumerated() where i != 1 || id != "centerLine"{
+                        let dot=Path(CGRect(x:q.x-2,y:q.y-2,width:4,height:4))
+                        g.fill(dot,with:.color(id=="midpointLine" && i==1 ? .orange:.white))
+                        g.stroke(dot,with:.color(ink),lineWidth:1)
+                    }
+                }.frame(width:size,height:size)
             }else if rectangleTools.dropFirst(2).contains(id){
                 Canvas{g,sz in
                     g.scaleBy(x:sz.width/32,y:sz.height/32)
@@ -269,9 +288,9 @@ struct CommandBar:View {
         let label=titleOverride[id] ?? title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
             if compact{CommandIcon(id:id,size:21+5*level).frame(width:31+5*level,height:29+5*level)}
-            else if small{HStack(spacing:4){CommandIcon(id:id,size:17+3*level);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:3*level+(s.tab==3 ? 105 : ["centerSlot","convert","convertAll","relations","addRelation","autoRelations"].contains(id) ? 112:76),height:21+3*level).padding(.leading,3)}
+            else if small{HStack(spacing:4){CommandIcon(id:id,size:17+3*level);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:3*level+(s.tab==3 ? 105 : ["centerSlot","convert","convertAll","relations","addRelation","autoRelations","corner3","center3","parallelogram"].contains(id) ? 112:76),height:21+3*level).padding(.leading,3)}
             else{VStack(spacing:3){CommandIcon(id:id,size:22+6*level);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48+4*level).frame(height:66+9*level)}
-        }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D) || (id=="meshLines" && s.meshLines) || (id=="toggleNotes" && s.showMarks))).help(title+"  "+t.key).accessibilityLabel(title)
+        }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D) || (id=="meshLines" && s.meshLines) || (id=="toggleNotes" && s.showMarks))).help(title+"  "+t.key).accessibilityLabel(title).flowTarget("tool."+id)
     }
     private func buttons(_ groups:[[[String]]],_ scale:CGFloat)->some View{
         HStack(spacing:4){
@@ -358,7 +377,7 @@ struct CommandBar:View {
                         Text(tabs[i]).lineLimit(1).fixedSize().fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,6).frame(height:22)
                             .background(s.tab==i ? Color(nsColor:rgb("F7F7F7")):Color(nsColor:rgb("DEDEDE"))).border(lineColor)
                             .overlay(alignment:.top){if s.tab==i{Rectangle().fill(.white).frame(height:2).padding(.horizontal,1)}}
-                    }.buttonStyle(.plain).offset(y:-1)
+                    }.buttonStyle(.plain).offset(y:-1).flowTarget("tab."+String(i))
                 }
                 if !secondary.isEmpty{
                     Menu{

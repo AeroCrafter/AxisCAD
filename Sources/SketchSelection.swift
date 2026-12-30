@@ -8,6 +8,7 @@ extension Studio {
     func endChain(){
         guard drawingCurve else{return}
         curves.placing=[];curves.cursor=nil;curves.dragLine=false
+        curves.line.away=false;curves.line.tangent=false
         show("已结束链，单击新起点继续绘制。")
     }
     func sketchGesture(_ id:String){
@@ -68,7 +69,14 @@ extension Studio {
             let picks=graph.edges.indices.compactMap{ i -> SketchPick? in
                 let curve=graph.curve(graph.edges[i])
                 let points:[CGPoint]
-                if let span=curve.source{points=span.samples.map{projection.screen($0.cg)}}
+                if curve.infinite{
+                    guard crossing else{return nil}
+                    let a=UV(projection.screen(curve.a.cg)),d=UV(projection.screen(curve.b.cg))-a
+                    let length=d.mag
+                    guard length>1e-8 else{return nil}
+                    let span=(UV(rect.origin)-a).mag+hypot(rect.width,rect.height)
+                    points=[(a-d*(span/length)).cg,(a+d*(span/length)).cg]
+                }else if let span=curve.source{points=span.samples.map{projection.screen($0.cg)}}
                 else{
                     let count=curve.center==nil ? 1 : min(2048,max(16,Int(ceil(abs(curve.sweep)*sqrt(curve.radius*projection.scale)))))
                     points=(0...count).map{projection.screen(curve.at(Double($0)/Double(count)).cg)}

@@ -16,7 +16,8 @@ extension Studio {
         switch sketchCommand {
         case "rect","centerRect","corner3","center3","parallelogram":return "矩形"
         case "slot","centerSlot":return "槽口"
-        case "line":return curves.placing.isEmpty ? "插入直线":"直线属性"
+        case "line","centerLine","midpointLine":return curves.line.tangent ? "相切圆弧":draft?.net?.edges.isEmpty==false ? "直线属性":"插入直线"
+        case "circle","perimeterCircle":return "圆"
         case "":return "编辑草图"
         default:return tool(sketchCommand).title
         }
@@ -30,7 +31,7 @@ extension Studio {
     func confirmOperation(){
         guard editingEntity,!trimming,!adjustment.active,floatingBar != "relations" else{apply();return}
         if sketchAnchor != nil || slotSizing{
-            show(slotSizing ? "请先指定槽宽，或按 Esc 取消当前槽口。":(rectangleSecond==nil ? "请先指定第二点，或按 Esc 取消当前轮廓。":"请先指定第三点。"))
+            show(slotSizing ? "请先指定槽宽，或按 Esc 取消当前槽口。":(rectangleSecond==nil && curves.perimeterPoint==nil ? "请先指定第二点，或按 Esc 取消当前轮廓。":"请先指定第三点。"))
             return
         }
         if !sketchBlank && !checkSketch(){return}
@@ -111,8 +112,8 @@ extension Studio {
         switch sketchCommand{
         case "rect","centerRect","corner3","center3","parallelogram":return rectangleTools
         case "slot","centerSlot":return ["slot","centerSlot"]
-        case "line","arc":return ["line","arc"]
-        case "circle","ellipse":return ["circle","ellipse"]
+        case "line","centerLine","midpointLine","arc":return lineCommands+["arc"]
+        case "circle","perimeterCircle":return circleCommands
         default:return ["line","rect","centerRect","circle","ellipse","arc","spline"]
         }
     }

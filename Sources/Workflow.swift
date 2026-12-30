@@ -9,9 +9,9 @@ enum ReferencePlane: Int, CaseIterable, Identifiable {
     var normal: SIMD3<Double> { [SIMD3(0,0,1), SIMD3(0,-1,0), SIMD3(1,0,0)][rawValue] }
 }
 
-let sketchTools = ["rect":0,"centerRect":0,"corner3":3,"center3":3,"parallelogram":3,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5,"slot":6,"centerSlot":6,"polygon":7]
+let sketchTools = ["rect":0,"centerRect":0,"corner3":3,"center3":3,"parallelogram":3,"circle":1,"perimeterCircle":1,"ellipse":2,"line":3,"centerLine":3,"midpointLine":3,"spline":4,"arc":5,"slot":6,"centerSlot":6,"polygon":7]
 let profileCommands = ["pad","cut","revolve","surface"]
-let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","rotation","span","sides","rectType","rectGuides","rectDim"]
+let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","rotation","span","sides","rectType","rectGuides","rectDim","circleDim","circleDia"]
 
 extension Feature {
     var planeTitle:String {
@@ -177,13 +177,15 @@ extension Studio {
         guard let mode=sketchTools[id] else{return}
         repeatSketchTool=""
         guard !trimming else{show("请先确定或取消剪裁。");return}
+        guard sketchAnchor==nil && !slotSizing else{show("请先完成当前轮廓，或按 Esc 取消。");return}
         floatingBar="";curves.clear()
+        curves.line.construction=id=="centerLine"
+        curves.line.midpoint=id=="midpointLine"
         if choosingPlane {pendingTool=id;show("请为"+tool(id).title+"选择基准面。");return}
         if draft==nil {startProfile("sketch",toolID:id);return}
         guard sketching,var f=draft,f.isProfile else{notice("请先编辑草图。");return}
         manager=1;treeVisible=true;quick=false
-        guard sketchAnchor==nil && !slotSizing else{notice("请完成当前轮廓，或按 Esc 取消。");return}
-        if !sketchBlank && f.net != nil && (id=="line" || id=="arc"){
+        if !sketchBlank && f.net != nil && (lineCommands.contains(id) || id=="arc"){
             sketchTool=id;smartDimension=false;show("点选起点。");return
         }
         if !sketchBlank && sketchTool==id && (3...5).contains(mode){return}
@@ -202,6 +204,7 @@ extension Studio {
         f.detail=repeatConstruction ? SketchDetail(construction:true):nil;f.relations=nil;f.net=nil
         sketchFreedom=nil
         sketchBlank=true
+        if mode != 1{f.p["circleDia"]=nil;f.p["circleDim"]=nil}
         f.p["profile"]=Double(mode)
         f.p["center"]=["centerRect","centerSlot","polygon"].contains(id) ? 1:0
         if mode==6 || mode==7{
@@ -216,7 +219,8 @@ extension Studio {
         if drawingAngledRectangle{show(id=="center3" ? "指定中心、边的中点和角点。":"指定第一条边的两个点，再指定第三点。");return}
         if mode==6{show(id=="slot" ? "单击两个圆心，再指定槽宽。":"单击中心和一端的圆心，再指定槽宽。");return}
         if mode==7{show("指定中心和第一个顶点，在左侧调整边数。");return}
-        if id=="line"{show("点选或拖动绘制直线，按 Esc 结束直线链。");return}
+        if lineCommands.contains(id){show(id=="midpointLine" ? "选择中点，再指定端点。":"指定直线起点，或拖动绘制独立线段。");return}
+        if id=="perimeterCircle"{show("依次指定圆周上的三个点。");return}
         if id=="arc"{show("依次点选起点、弧上点和终点。");return}
         show(mode>=3 ? "单击放置点，拖动调整。":"单击起点和终点，或按住左键拖动。")
     }

@@ -50,6 +50,7 @@ final class OrbitView:MouseViewport {
     var inMotionFrame=false
     private var showingChoice=false
     var planeNodes=[ScenePlane]()
+    let sketchOrigin=SketchOriginNode()
     var planeHover:ReferencePlane?{didSet{if oldValue != planeHover{syncPlanes()}}}
     private var extrusionID:String?
     var regionHover:Int?{didSet{if regionHover != oldValue{guides.needsDisplay=true}}}

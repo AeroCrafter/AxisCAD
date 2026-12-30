@@ -131,10 +131,10 @@ struct SketchView:View {
             drawProfile(f,inactive,CGPoint(x:x,y:y),scale,&path,&g)
         }else if mode<3{
             if mode==0{path.addRect(rect)}else{path.addEllipse(in:rect)}
-            if inactive || (mode==0 && f.p["rectDim"]==0){strokeContour(f,projected(path),inactive,&g);return}
+            if inactive || (mode==0 && f.p["rectDim"]==0) || (mode==1 && f.p["circleDim"]==0){strokeContour(f,projected(path),inactive,&g);return}
             segment(CGPoint(x:rect.minX,y:rect.minY-20),CGPoint(x:rect.maxX,y:rect.minY-20),teal)
             for q in [rect.minX,rect.maxX]{segment(CGPoint(x:q,y:rect.minY-26),CGPoint(x:q,y:rect.minY-4),teal)}
-            let txt=(mode==1 ? "Ø ":"")+fmt(w/scale)
+            let txt=mode==1 && f.p["circleDia"]==0 ? "R "+fmt(w/(2*scale)):(mode==1 ? "Ø ":"")+fmt(w/scale)
             g.draw(Text(txt).font(.system(size:14,weight:.medium,design:.monospaced)).foregroundColor(teal),at:projected(CGPoint(x:x,y:rect.minY-33)))
             if mode != 1{g.draw(Text(fmt(h/scale)).font(.system(size:13,design:.monospaced)).foregroundColor(teal),at:projected(CGPoint(x:rect.maxX+23,y:y)))}
         }else{
@@ -286,6 +286,7 @@ struct SketchView:View {
         if !dimensionKey.isEmpty{return}
         if s.trimming{s.trimInput(UV(startUV),UV(nowUV),end:end);return}
         if s.pickingLinks{if end{s.linkPick(UV(nowUV))};return}
+        if s.sketchTool=="perimeterCircle"{s.perimeterInput(UV(nowUV),commit:end);return}
         if s.drawingAngledRectangle{s.angledRectangle(UV(startUV),UV(nowUV),end:end);return}
         if s.drawingCurve{s.placeCurve(UV(startUV),UV(nowUV),end:end);return}
         if s.adjustment.active{if end{s.pickCorner(current,scale,mid)};return}
@@ -353,7 +354,8 @@ struct SketchView:View {
                     let scale=projection.scale
                     let q=CGPoint(x:point.x*scale,y:-point.y*scale)
                     if s.drawingAngledRectangle,let anchor=s.sketchAnchor{s.angledRectangle(UV(anchor),UV(point),end:false)}
-                    else if s.drawingCurve && !s.curves.placing.isEmpty{s.curves.cursor=UV(point)}
+                    else if s.sketchTool=="perimeterCircle"{s.perimeterInput(UV(point),commit:false)}
+                    else if s.drawingCurve && !s.curves.placing.isEmpty{s.curveHover(UV(point))}
                     else if s.slotSizing{update(q,q,false,scale,.zero)}
                     else if let a=s.sketchAnchor,!started{update(q,CGPoint(x:a.x*scale,y:-a.y*scale),false,scale,.zero)}
                 }).frame(width:g.size.width,height:g.size.height)

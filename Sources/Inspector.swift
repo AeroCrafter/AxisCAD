@@ -61,7 +61,11 @@ struct Inspector:View{
             HStack{AcceptCancel(s:s);Spacer();Text(s.sketching ? f.planeTitle:"mm").font(.caption).foregroundStyle(.secondary)}.padding(.horizontal,9).frame(height:32)
             Divider()
             ScrollView{
-                if f.kind=="shell"{
+                if s.sketching && s.drawingLine{
+                    LineManager(s:s)
+                }else if s.sketching && circleCommands.contains(s.sketchCommand){
+                    CircleManager(s:s,f:$f)
+                }else if f.kind=="shell"{
                     VStack(alignment:.leading,spacing:9){ShellPanel(s:s,f:$f)}.padding(9)
                 }else if s.sketching && rectangleTools.contains(s.sketchCommand){
                     VStack(alignment:.leading,spacing:2){RectangleManager(s:s,f:$f)}.padding(8)

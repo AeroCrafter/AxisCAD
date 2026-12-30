@@ -102,6 +102,14 @@ struct CurveRelationsPanel:View {
 extension SketchView {
     func netPath(_ c:PlanarCurve)->Path{
         var p=Path()
+        if c.infinite{
+            let a=UV(projection.screen(c.a.cg)),b=UV(projection.screen(c.b.cg)),axis=b-a
+            guard axis.mag>1e-6 else{return p}
+            let size=s.orbit?.bounds.size ?? .zero
+            let d=axis/axis.mag*(hypot(size.width,size.height)+a.mag)
+            p.move(to:(a-d).cg);p.addLine(to:(a+d).cg)
+            return p
+        }
         if let span=c.source{p.addLines(span.samples.map(\.cg))}
         else if let center=c.center {
             if c.isCircle {
@@ -121,7 +129,7 @@ extension SketchView {
             let active = !inactive && (s.curves.trim.limits.contains(i) || s.curves.picks.contains(.edge(i)))
             let color:Color=active ? .orange:(inactive && s.draft?.convertInner==nil) || e.guide ? blueInk:s.displayedFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
             ctx.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:active ? 2.8:e.guide ? 1:1.6,lineCap:.round,dash:e.guide ? [9,4,2,4]:[]))
-            if !e.circle{vertices.formUnion([e.a,e.b])}
+            if !e.circle && !curve.infinite{vertices.formUnion([e.a,e.b])}
             if let j=e.center{vertices.insert(j)}
         }
         if inactive{return}
@@ -156,13 +164,21 @@ extension SketchView {
     }
     func overlayCurves(_ ctx:inout GraphicsContext){
         drawSelectedCurves(&ctx)
+        if s.sketchTool=="perimeterCircle",let first=s.sketchAnchor{
+            var line=Path()
+            line.move(to:projection.screen(first))
+            if let q=s.curves.perimeterPoint ?? s.curves.cursor{line.addLine(to:projection.screen(q.cg))}
+            ctx.stroke(line,with:.color(blueInk),style:StrokeStyle(lineWidth:1,dash:[5,3]))
+            for p in [first,s.curves.perimeterPoint?.cg].compactMap({$0}){
+                let q=projection.screen(p)
+                ctx.fill(Path(ellipseIn:CGRect(x:q.x-3,y:q.y-3,width:6,height:6)),with:.color(.orange))
+            }
+        }
         let points=s.curves.placing
         if s.drawingCurve,let a=points.first{
             if let hover=s.curves.cursor {
                 let q=s.drawPoint(hover,in:s.drawingNetwork,from:a)
-                var path=Path()
-                if points.count==2,let arc=try? PlanarCurve.arc(a,points[1],q){path=netPath(arc)}
-                else{path.move(to:projection.screen(a.cg));path.addLine(to:projection.screen(q.cg))}
+                let path=(try? s.nextSegment(a,q,in:s.draft?.net ?? SketchNetwork())).map(netPath) ?? Path()
                 ctx.stroke(path,with:.color(blueInk),style:StrokeStyle(lineWidth:1.4,dash:[6,3]))
             }
             for p in points{

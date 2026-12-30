@@ -95,6 +95,7 @@ final class ScenePlane {
 extension OrbitView {
     func syncPlanes(){
         guard let studio else{return}
+        sketchOrigin.update(in:self,plane:studio.sketching ? activeSheet:nil)
         let planes=referencePlanes
         while planeNodes.count>planes.count {planeNodes.removeLast().remove()}
         guard !planes.isEmpty else{return}
@@ -105,5 +106,42 @@ extension OrbitView {
             let editing=studio.sketching && (p.name != nil || p.id==studio.sketchDatum)
             planeNodes[index].show(p,in:self,active:p.name==nil && active==p.id,editing:editing,scale:scale)
         }
+    }
+}
+
+/// Draw both local axes in the same camera pass as the datum. The size is in
+/// view points, independent of world units and of the plane's visibility.
+final class SketchOriginNode{
+    let node=SCNNode()
+    init(){
+        var vertices=[Float]()
+        func triangle(_ a:UV,_ b:UV,_ c:UV){
+            for v in [a,b,c]{vertices += [Float(v.x),Float(v.y),0]}
+        }
+        for axis in [UV(1,0),UV(0,1)]{
+            let side=axis.turn*0.62,head=axis*14
+            triangle(-side,head-side,head+side)
+            triangle(-side,head+side,side)
+            triangle(head-axis.turn*2.4,axis*19,head+axis.turn*2.4)
+        }
+        for i in 0..<16{
+            func edge(_ k:Int)->UV{let a=Double(k)*Double.pi/8;return UV(cos(a),sin(a))*1.8}
+            triangle(.zero,edge(i),edge(i+1))
+        }
+        let positions=vertices.withUnsafeBytes{Data($0)}
+        let normals=Array(repeating:[Float(0),0,1],count:vertices.count/3).flatMap{$0}
+        node.geometry=surface(positions,normals.withUnsafeBytes{Data($0)},rgb("C72828"))
+        node.geometry?.firstMaterial?.lightingModel = .constant
+        node.geometry?.firstMaterial?.readsFromDepthBuffer=false
+        node.geometry?.firstMaterial?.writesToDepthBuffer=false
+        node.castsShadow=false;node.renderingOrder=106;node.categoryBitMask=2
+    }
+    func update(in view:OrbitView,plane:SketchPlane?){
+        guard let plane else{node.removeFromParentNode();return}
+        let scale=max(1e-8,view.projection.scale)
+        node.simdTransform=simd_float4x4(columns:(
+            SIMD4(SIMD3<Float>(plane.u/scale),0),SIMD4(SIMD3<Float>(plane.v/scale),0),
+            SIMD4(SIMD3<Float>(plane.normal),0),SIMD4(SIMD3<Float>(plane.origin),1)))
+        if node.parent==nil{view.scene?.rootNode.addChildNode(node)}
     }
 }

@@ -21,12 +21,13 @@ struct SketchEdge:Equatable,Codable {
     var center:Int?
     var clockwise=false
     var guide=false
+    var infinite:Bool?
     var source:CurveSpan?
     var circle:Bool{a==b && center != nil}
     var indices:[Int]{[a,b]+[center].compactMap{$0}}
-    var reversed:Self{Self(a:b,b:a,center:center,clockwise:!clockwise,guide:guide,source:source?.range(1,0))}
+    var reversed:Self{Self(a:b,b:a,center:center,clockwise:!clockwise,guide:guide,infinite:infinite,source:source?.range(1,0))}
     func reindexed(_ map:(Int)->Int)->Self{
-        Self(a:map(a),b:map(b),center:center.map(map),clockwise:clockwise,guide:guide,source:source)
+        Self(a:map(a),b:map(b),center:center.map(map),clockwise:clockwise,guide:guide,infinite:infinite,source:source)
     }
 }
 
@@ -37,6 +38,7 @@ struct PlanarCurve {
     var center:UV?
     var clockwise=false
     var source:CurveSpan?
+    var infinite=false
     var isCircle:Bool {(center != nil || source != nil) && a==b}
     var radius:Double{center.map{(a-$0).mag} ?? 0}
     var sweep:Double{
@@ -68,11 +70,12 @@ struct PlanarCurve {
     }
     func contains(_ p:UV)->Bool{
         let t=fraction(p)
+        if infinite{return (p-at(t)).mag<1e-5}
         return t >= -1e-8 && t<=1+1e-8 && (p-at(min(1,max(0,t)))).mag<1e-5
     }
     func nearest(_ p:UV)->UV{
         let t=fraction(p)
-        if (0...1).contains(t){return at(t)}
+        if infinite || (0...1).contains(t){return at(t)}
         return (p-a).mag<(p-b).mag ? a:b
     }
     func distance(_ p:UV)->Double{(p-nearest(p)).mag}
@@ -123,7 +126,7 @@ struct SketchNetwork:Equatable,Codable {
     var pointRules:[Relation]?
     var relationCount:Int{links.count+(pointRules?.count ?? 0)}
     func curve(_ e:SketchEdge)->PlanarCurve{
-        PlanarCurve(a:nodes[e.a],b:nodes[e.b],center:e.center.map{nodes[$0]},clockwise:e.clockwise,source:e.source)
+        PlanarCurve(a:nodes[e.a],b:nodes[e.b],center:e.center.map{nodes[$0]},clockwise:e.clockwise,source:e.source,infinite:e.infinite==true)
     }
     mutating func node(_ p:UV,join:Bool=true)->Int{
         if join,let i=nodes.indices.first(where:{i in
@@ -149,12 +152,13 @@ struct SketchNetwork:Equatable,Codable {
         let a=node(c.a,join:!c.isCircle), b=c.isCircle ? a:node(c.b)
         var center:Int?
         if let p=c.center{center=node(p,join:false)}
-        edges.append(SketchEdge(a:a,b:b,center:center,clockwise:c.clockwise,guide:guide,source:c.source))
+        edges.append(SketchEdge(a:a,b:b,center:center,clockwise:c.clockwise,guide:guide || c.infinite,infinite:c.infinite ? true:nil,source:c.source))
     }
     func validate(checkShape:Bool=true)throws{
         guard nodes.count<=8192,edges.count<=4096,links.count<=1200,
               nodes.allSatisfy({$0.x.isFinite && $0.y.isFinite && abs($0.x)<1e6 && abs($0.y)<1e6}) else{throw StatusError("草图点无效或数量超限。")}
         for e in edges{
+            if e.infinite==true && (!e.guide || e.source != nil || e.center != nil){throw StatusError("无限长度只适用于直线构造几何体。")}
             guard e.indices.allSatisfy(nodes.indices.contains) else{throw StatusError("草图线段引用了不存在的点。")}
             if let source=e.source{
                 try source.verify()

@@ -58,6 +58,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         add(key,empty,"窗口落点并退出草图，检查内核轮廓",prepare:freshSketch,run:{
             s.trigger(key)
             switch mode{
+            case 1 where key=="perimeterCircle":click(10,0);click(0,10);click(-10,0)
             case 3 where rectangleTools.contains(key):click(-18,-12);click(14,0);click(10,12)
             case 3:click(-20,0);click(20,0);s.escapeCommand()
             case 4:click(-16,-6);click(14,-12);click(16,13);click(-17,15);s.escapeCommand()
@@ -68,6 +69,9 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             s.apply()
         },verify:{
             guard let f=s.doc.features.last,let bytes=s.outlines.first?.surf["lines"] as? Data,!bytes.isEmpty else{return false}
+            if key=="centerLine"{return f.net?.edges.first?.guide==true}
+            if key=="midpointLine",let g=f.net,let e=g.edges.first{return g.nodes[e.a]==UV(-60,0) && g.nodes[e.b]==UV(20,0)}
+            if key=="perimeterCircle"{return abs((f.p["d"] ?? 0)-20)<0.001 && f.sketchOffset == .zero}
             if mode==3 && rectangleTools.contains(key){
                 guard f.points.count==4 else{return false}
                 let p=f.points.map{UV($0[0],$0[1])}

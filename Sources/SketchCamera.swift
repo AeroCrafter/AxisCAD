@@ -251,15 +251,6 @@ extension SketchView {
         }
         let x=UV(t.a,t.b),y=UV(-t.c,-t.d)
         if s.grid{lines(x,.red);lines(y,teal)}
-        func arrow(_ dir:UV){
-            let root=UV(o),tip=root+dir*19,neck=tip-dir*5
-            var p=Path()
-            p.move(to:root.cg);p.addLine(to:tip.cg)
-            p.move(to:(neck+dir.turn*2.5).cg);p.addLine(to:tip.cg);p.addLine(to:(neck-dir.turn*2.5).cg)
-            g.stroke(p,with:.color(Color(nsColor:rgb("C72828"))),lineWidth:1.2)
-        }
-        arrow(x);arrow(y)
-        g.fill(Path(ellipseIn:CGRect(x:o.x-1.8,y:o.y-1.8,width:3.6,height:3.6)),with:.color(.red))
     }
 }
 

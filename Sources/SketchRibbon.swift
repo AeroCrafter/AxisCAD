@@ -8,8 +8,8 @@ struct SketchRibbon:View {
     let available:CGFloat
     @State private var recent=[String:String]()
     private let columns=[
-        [["line","construction"],rectangleTools,["slot","centerSlot"]],
-        [["circle","ellipse"],["arc"],["polygon"]],
+        [lineCommands,rectangleTools,["slot","centerSlot"]],
+        [circleCommands,["arc"],["polygon"]],
         [["spline"],["ellipse"],["sketchFillet"]],
         [["construction","addRelation"],["sketchText"],["sketchPoint"]]
     ]
@@ -51,7 +51,7 @@ struct SketchRibbon:View {
             Button{if id=="sketchPoint"{s.startPins()}else{s.trigger(id)}}label:{
                 CommandIcon(id:id=="construction" ? "lineCenter":id,size:17+3*pacing).frame(width:row,height:row)
             }.buttonStyle(ToolButtonStyle(active:s.sketchCommand==id))
-                .disabled(!enabled(id)).help(tool(id).title).accessibilityLabel(tool(id).title)
+                .disabled(!enabled(id)).help(tool(id).title).accessibilityLabel(tool(id).title).flowTarget("tool."+id)
             if key=="sketchPoint"{
                 Menu{
                     Button("点"){s.startPins()}
@@ -75,7 +75,7 @@ struct SketchRibbon:View {
                     Spacer(minLength:0)
                 }.padding(.top,2).frame(width:width+5*pacing,height:3*row-(menu.isEmpty ? 0:9))
             }.buttonStyle(ToolButtonStyle(active:active)).disabled(!enabled(id))
-                .accessibilityLabel(label.replacingOccurrences(of:"\n",with:"")).help(tool(id).title)
+                .accessibilityLabel(label.replacingOccurrences(of:"\n",with:"")).help(tool(id).title).flowTarget("tool."+id)
             if !menu.isEmpty{options(menu,key:id,vertical:true).frame(height:9)}
         }
     }
@@ -100,10 +100,10 @@ struct SketchRibbon:View {
             ForEach(columns.indices,id:\.self){i in
                 VStack(spacing:0){ForEach(columns[i],id:\.self){group in flyout(group)}}
             }
-            button("trim","剪裁实\n体",width:39,active:s.trimming,menu:["trim","extend"])
-            button("convert","转换实\n体引用",width:44,menu:["convert","convertAll"])
+            button("trim","剪裁\n实体",width:37,active:s.trimming,menu:["trim","extend"])
+            button("convert","转换实体\n引用",width:52,menu:["convert","convertAll"])
             button("sketchOffset","等距\n实体",active:s.adjustment.command=="sketchOffset")
-            button("surfaceSketchOffset","曲面\n上偏\n移",width:31)
+            button("surfaceSketchOffset","曲面上\n偏移",width:41)
             VStack(alignment:.leading,spacing:0){
                 stackItem("mirrorSketch")
                 stackItem("linearSketch",options:["linearSketch","polarSketch"])
@@ -115,7 +115,7 @@ struct SketchRibbon:View {
             button("snap","快速\n捕捉",width:33,active:s.snap,menu:["snap","autoRelations"])
             button("rapidSketch","快速\n草图",width:33,active:s.rapidSketch)
             button("instant2D","Instant2D",width:59,active:s.instant2D)
-            button("shadedSketch","上色\n草图\n轮廓",width:34,active:s.shadeProfiles && s.sketching)
+            button("shadedSketch","上色草图\n轮廓",width:51,active:s.shadeProfiles && s.sketching)
             Spacer(minLength:0)
         }.padding(.horizontal,5).font(.system(size:compact ? 11.5:12))
     }

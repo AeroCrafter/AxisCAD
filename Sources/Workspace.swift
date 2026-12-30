@@ -29,7 +29,7 @@ struct AcceptCancel:View {
                         else{Image(systemName:"checkmark").font(.system(size:corner ? 26:17,weight:.heavy)).foregroundStyle(Color(nsColor:rgb("229C45")))}
                     }.frame(width:corner ? 36:24,height:corner ? 36:24).contentShape(Rectangle())
                 }.help(exit ? "退出草图":s.editingEntity ? "确定当前工具并继续编辑草图  Enter":"确定  Enter")
-                    .accessibilityLabel(exit ? "退出草图":"确定")
+                    .accessibilityLabel(exit ? "退出草图":"确定").flowTarget(corner ? "corner.ok":"left.ok")
             }
             Button{s.cancelOperation()}label:{
                 DeskGlyph("cancel","xmark",corner ? 30:18).frame(width:corner ? 34:24,height:corner ? 34:24).contentShape(Rectangle())
@@ -221,8 +221,10 @@ struct Tree:View {
                         }
                         ForEach(ReferencePlane.allCases){plane in
                             if matches(plane.title){
-                                row(plane.title,"plane",selected:(s.sketching ? s.sketchDatum:s.selectedPlane)==plane)
-                                    .onTapGesture{s.choosePlane(plane)}
+                                Button{s.choosePlane(plane)}label:{
+                                    row(plane.title,"plane",selected:(s.sketching ? s.sketchDatum:s.selectedPlane)==plane)
+                                }.buttonStyle(.plain).accessibilityLabel(plane.title)
+                                    .flowTarget("plane."+String(plane.rawValue))
                                     .onHover{inside in
                                         s.orbit?.planeHover=inside ? plane:nil;s.orbit?.guides.needsDisplay=true
                                     }
@@ -567,7 +569,7 @@ struct TaskRail:View{
 
 struct LayoutBody:View{
     @ObservedObject var s:Studio
-    @AppStorage("AxisManagerWidth") private var managerWidth:Double=199
+    @AppStorage("AxisManagerWidth") private var managerWidth:Double=236
     @State private var initialWidth:Double?
     @ViewBuilder private var modelingArea:some View{
         if s.atStart || (s.welcomePage != nil && s.parts.isEmpty && s.doc.features.isEmpty){
@@ -577,7 +579,7 @@ struct LayoutBody:View{
             Divider()
             HStack(spacing:0){
                 if s.treeVisible {
-                    Manager(s:s).frame(width:s.manager==1 ? max(managerWidth,236):managerWidth)
+                    Manager(s:s).frame(width:managerWidth)
                     Rectangle().fill(lineColor).frame(width:1).padding(.horizontal,2).contentShape(Rectangle())
                         .onHover{inside in if inside{NSCursor.resizeLeftRight.push()}else{NSCursor.pop()}}
                         .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global).onChanged{e in

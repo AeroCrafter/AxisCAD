@@ -119,7 +119,7 @@ struct SketchTransformEdit {
                     if (a-c.a).mag+(b-c.b).mag<1e-7 &&
                        [0.25,0.5,0.75].allSatisfy({t in (position(c.at(t),k)-c.at(t)).mag<1e-7}){continue}
                     let source=try mapped(c.source,k)
-                    graph.append(PlanarCurve(a:a,b:b,center:centre,clockwise:kind == .mirror ? !c.clockwise:c.clockwise,source:source),guide:edge.guide)
+                    graph.append(PlanarCurve(a:a,b:b,center:centre,clockwise:kind == .mirror ? !c.clockwise:c.clockwise,source:source,infinite:c.infinite),guide:edge.guide)
                 }
             }
             guard graph.edges.count>input.edges.count else{throw StatusError("请调整距离、角度或镜向轴，避免重合。")}

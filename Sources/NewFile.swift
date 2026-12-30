@@ -135,6 +135,7 @@ struct NewFilePanel: View {
         .buttonStyle(.plain)
         .simultaneousGesture(TapGesture(count:2).onEnded{model.dialog?.finish(k)})
         .onHover{hover=$0 ? k:nil}
+        .flowTarget("template."+k.rawValue)
         .accessibilityLabel(k.rawValue).accessibilityHint(k.caption)
         .accessibilityAddTraits(active ? .isSelected:[])
     }
@@ -198,7 +199,7 @@ struct NewFilePanel: View {
             HStack(spacing:14){
                 Button(model.advanced ? "新手":"高级"){model.advanced.toggle()}.buttonStyle(FileDialogButton(primary:false))
                 Spacer()
-                Button("确定"){model.dialog?.finish(model.selected)}.buttonStyle(FileDialogButton(primary:true))
+                Button("确定"){model.dialog?.finish(model.selected)}.buttonStyle(FileDialogButton(primary:true)).flowTarget("new.ok")
                 Button("取消"){model.dialog?.finish()}.buttonStyle(FileDialogButton(primary:false))
                 Button("帮助"){
                     if let url=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(url)}

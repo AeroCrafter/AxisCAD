@@ -39,7 +39,11 @@ extension Studio {
         animateViewRequest=true;orient(id)
     }
     func rebuildCurrent(){
-        if sketching{finishSketch()}
+        if sketching{
+            guard sketchAnchor==nil,!slotSizing,!trimming,!adjustment.active else{show("请先结束当前绘制。");return}
+            if !sketchBlank{solveDraft()}
+            orbit?.needsDisplay=true
+        }
         else if !hasCommand {rebuild(doc,mode:4)}
         else if draft?.constrained==true{solveDraft()}
         else{notice("请先完成或取消当前操作。")}
@@ -113,7 +117,12 @@ extension Studio {
               !(window.firstResponder is NSTextView) else{return false}
         let flags=e.modifierFlags.cadKeys
         let ctrl=flags.contains(.control),shift=flags.contains(.shift)
-        let code=e.keyCode,key=e.charactersIgnoringModifiers?.lowercased() ?? ""
+        let code=e.keyCode
+        let typed=e.charactersIgnoringModifiers?.lowercased() ?? ""
+        // A non-Latin input source can supply a composing character or an
+        // empty string. Retain printed Latin keys and leave editors alone.
+        let fallback:[UInt16:String]=[0:"a",1:"s",2:"d",3:"f",5:"g",6:"z",7:"x",8:"c",9:"v",11:"b",12:"q",13:"w",14:"e",15:"r",16:"y",31:"o",32:"u",35:"p",37:"l",38:"j",4:"h",45:"n",46:"m"]
+        let key=typed.count==1 && typed.first?.isASCII==true ? typed:fallback[code] ?? typed
         guard chooser==nil,!flags.contains(.command) else{return false}
         if e.modifierFlags.contains(.command) && key=="q"{return false}
         if (flags == .control || flags == [.control,.shift]) && code==48 ||
@@ -232,7 +241,7 @@ extension Studio {
                 show(peekPlanes ? "临时显示基准面 · Q 或 Esc 收起":"已恢复基准面显示")
             case "l":drawProfile(3)
             case "c":drawProfile(1)
-            case "a":drawProfile(5)
+            case "a":if !toggleTangent(){drawProfile(5)}
             case "b":drawProfile(4)
             case "e","x","v":
                 if !sketching && !hasCommand && selectedSketch==nil && selectedPlane==nil && !parts.isEmpty{
