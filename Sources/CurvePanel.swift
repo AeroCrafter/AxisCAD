@@ -119,7 +119,7 @@ extension SketchView {
         for (i,e) in g.edges.enumerated(){
             let curve=g.curve(e),path=netPath(curve)
             let active = !inactive && (s.curves.trim.limits.contains(i) || s.curves.picks.contains(.edge(i)))
-            let color:Color=active ? .orange:inactive || e.guide ? blueInk:s.sketchFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
+            let color:Color=active ? .orange:(inactive && s.draft?.convertInner==nil) || e.guide ? blueInk:s.displayedFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
             ctx.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:active ? 2.8:e.guide ? 1:1.6,lineCap:.round,dash:e.guide ? [9,4,2,4]:[]))
             if !e.circle{vertices.formUnion([e.a,e.b])}
             if let j=e.center{vertices.insert(j)}

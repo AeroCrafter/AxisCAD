@@ -4,6 +4,7 @@ import SwiftUI
 // Construction curves and original (virtual) vertices remain editable.
 struct SketchDetail:Codable,Equatable {
     var id=UUID()
+    var boundary:BoundaryLocation?
     var construction=false
     var radii=[Int:Double]()
     var virtualCorners=false

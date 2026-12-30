@@ -250,7 +250,7 @@ struct Tree:View {
                             }
                         }
                         if s.sketching,let sketch=s.draft,s.editing==nil{
-                            row("(-) "+sketch.name,"sketch",selected:false)
+                            row((s.displayedFreedom==0 ? "":"(-) ")+sketch.name,"sketch",selected:false)
                                 .onTapGesture{s.manager=1}.help("显示当前草图属性")
                         }
                     }
@@ -604,7 +604,7 @@ struct LayoutBody:View{
             Text(s.problem.isEmpty ? s.status:s.problem).foregroundStyle(s.problem.isEmpty ? ink:Color.red).lineLimit(1).help(s.problem.isEmpty ? s.status:s.problem)
             Spacer(minLength:1)
             if s.modeling{AgentStatus(s:s,agent:s.agent);Divider()}
-            if s.sketching{Text(s.planeName);Divider();Text(s.sketchFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
+            if s.sketching{Text(s.planeName);Divider();Text(s.displayedFreedom==0 ? "完全定义":s.sketchFreedom == -1 ? "过定义":"欠定义");Divider()}
             Text(s.atStart ? "" : s.sketching ? "正在编辑草图":s.doc.assembly==true ? "正在编辑装配体":"正在编辑零件")
             Divider()
             Button("MMGS  ▾"){s.openOptions(.units)}.buttonStyle(.plain).help("编辑文档单位…").disabled(s.atStart)

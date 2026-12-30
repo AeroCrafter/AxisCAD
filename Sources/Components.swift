@@ -6,31 +6,38 @@ import UniformTypeIdentifiers
 extension Project {
     static func readProject(_ file: URL) throws -> Project {
         let project = try JSONDecoder().decode(Project.self,from:Data(contentsOf:file))
-        guard (1...21).contains(project.revision),project.properties?.valid != false,Set(project.features.map(\.id)).count==project.features.count else {
+        guard (1...22).contains(project.revision),project.properties?.valid != false,Set(project.features.map(\.id)).count==project.features.count else {
             throw StatusError("项目版本或特征 ID 无效。")
         }
         return project
     }
-    mutating func buildRequest(in temp:URL)throws -> Dict {
+    mutating func buildRequest(in temp:URL,referenceKernel:AxisKernel?=nil)throws -> Dict {
         guard properties?.valid != false else{throw StatusError("无效的文档属性。")}
         guard material?.valid != false,bodyMaterials?.values.contains(where:{!$0.valid}) != true else{
             throw StatusError("材质名称或密度无效。")
         }
         try applyEquations()
-        if rollbackBefore != nil {return try historyRequest(in:temp)}
-        for i in features.indices where !features[i].skip {
-            let f=features[i]
-            guard f.finish?.valid != false else{throw StatusError("外观参数无效。")}
-            if f.kind=="strip"{
-                guard f.points.allSatisfy({$0.count==3}), (f.openings ?? []).allSatisfy({$0.count==5 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}) else{throw StatusError("无效的折弯或孔槽表")}
-            }
-            guard f.points.allSatisfy({$0.count>=2 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}),
-                  f.p.values.allSatisfy({$0.isFinite && abs($0)<1e6}),
-                  f.basis.isEmpty || f.basis.count==9 else {throw StatusError("模型含缺失或不合理的参数")}
-            try resolveSketch(at:i)
-        }
+        if rollbackBefore != nil {return try historyRequest(in:temp,referenceKernel:referenceKernel)}
         var records=[Dict]()
-        for op in features{
+        var geometry=referenceKernel
+        for i in features.indices {
+            if !features[i].skip {
+                let f=features[i]
+                guard f.finish?.valid != false else{throw StatusError("外观参数无效。")}
+                if f.kind=="strip"{
+                    guard f.points.allSatisfy({$0.count==3}), (f.openings ?? []).allSatisfy({$0.count==5 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}) else{throw StatusError("无效的折弯或孔槽表")}
+                }
+                guard f.points.allSatisfy({$0.count>=2 && $0.allSatisfy({$0.isFinite && abs($0)<1e6})}),
+                      f.p.values.allSatisfy({$0.isFinite && abs($0)<1e6}),
+                      f.basis.isEmpty || f.basis.count==9 else {throw StatusError("模型含缺失或不合理的参数")}
+                if f.convertInner != nil{
+                    let engine=geometry ?? AxisKernel()
+                    geometry=engine
+                    try features[i].refreshBoundary(in:engine,prefix:records)
+                }
+                try resolveSketch(at:i)
+            }
+            let op=features[i]
             var path=""
             if op.kind=="import" {
                 guard let data=assets[op.asset],UUID(uuidString:op.id) != nil,["step","stp","igs","iges","brep"].contains(op.asset.components(separatedBy:".").last ?? "") else {throw StatusError("项目内缺少导入数据或文件格式无效。")}

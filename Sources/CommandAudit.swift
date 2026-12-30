@@ -89,9 +89,9 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         {try require(abs(volume()-16384)<0.001,"拉伸体积错误")}
     ])
     for key in ["convert","convertAll"]{
-        add(key,single,"从平面提取边界，校验宽高",run:{s.select(face());s.trigger(key)},verify:{
+        add(key,single,"从平面提取边界，校验宽高和转换关联范围",run:{s.select(face());s.trigger(key)},verify:{
             guard let f=s.draft else{return false}
-            return s.sketching && !s.sketchBlank && abs((f.p["w"] ?? 0)*(f.p["h"] ?? 0)-8000)<1e-5
+            return s.sketching && !s.sketchBlank && f.convertInner==(key=="convertAll") && abs((f.p["w"] ?? 0)*(f.p["h"] ?? 0)-8000)<1e-5
         })
     }
     add("sketchOffset",empty,"追踪等距关系",prepare:rectangle,run:{s.trigger("sketchOffset");s.adjustment.distance=3;s.apply()},verify:{s.draft?.linkedOffset==true})

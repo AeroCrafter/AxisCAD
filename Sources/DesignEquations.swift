@@ -38,6 +38,7 @@ struct DesignDimension:Identifiable {
 
 extension Feature {
     func designDimensions(_ index:Int)->[DesignDimension]{
+        if convertInner != nil{return []}
         guard p.values.allSatisfy({$0.isFinite && abs($0)<1e6}) else{return []}
         var result=[DesignDimension]()
         func add(_ key:String,_ label:String,_ value:EquationValue,integer:Bool=false){

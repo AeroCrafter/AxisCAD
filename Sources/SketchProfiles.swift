@@ -54,22 +54,17 @@ extension Studio {
         }
         let result=kernel.request(["action":"convert","id":pick.id,"face":pick.face,
                                    "basis":basis,"inner":includeInner])
-        guard let records=result["loops"] as? [Dict],let outer=records.first else{
+        guard let records=result["loops"] as? [Dict],!records.isEmpty else{
             notice(result["error"] as? String ?? "找不到可转换的轮廓。");return
         }
         if draft==nil{startProfile("sketch")}
         guard sketching,var f=draft else{return}
+        do{try f.setBoundary(records,inner:includeInner)}
+        catch{notice(error.localizedDescription);return}
         rememberSketch()
-        let face=f.p["supportFace"]
-        f.p=outer["p"] as? Params ?? [:]
-        if f.supportID != nil{f.p["supportFace"]=face}
-        f.points=outer["points"] as? [[Double]] ?? []
-        f.contours=records.count==1 ? nil:records.dropFirst().map { loop in
-            var other=Feature("sketch","",loop["p"] as? Params ?? [:])
-            other.points=loop["points"] as? [[Double]] ?? []
-            return SketchContour(other)
-        }
         draft=f;sketchBlank=false;sketchTool="";smartDimension=false;sketchFreedom=nil
-        show("已转换 \(records.count) 个独立轮廓，轮廓尺寸独立。")
+        manager=1;treeVisible=true
+        let connection=f.convertInner==nil ? "独立轮廓":"在边线上 · 随模型重建"
+        show("已转换 "+String(records.count)+" 个轮廓 · "+connection)
     }
 }

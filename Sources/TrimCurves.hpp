@@ -8,12 +8,51 @@
 #include <TColgp_Array1OfPnt.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Line.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColStd_Array1OfInteger.hxx>
 #include <GC_MakeSegment.hxx>
 
 namespace trimcurve {
 static Handle(Geom_Curve) source(const Plane &plane,NSArray *a){
     need(a.count>=7 && a.count<=8195,"无效的剪裁曲线");
     for(NSNumber *v in a)need(isfinite(v.doubleValue)&&abs(v.doubleValue)<1e7,"曲线坐标无效");
+    if([a[0] intValue]==10){
+        need(a.count==10,"缺少椭圆方向和轴长。");
+        const double x=[a[5] doubleValue],y=[a[6] doubleValue],major=[a[7] doubleValue],
+                     minor=[a[8] doubleValue],sense=[a[9] doubleValue];
+        need(abs(hypot(x,y)-1)<1.e-7 && major>=minor && minor>1.e-7 && abs(sense)==1,"椭圆参数无效。");
+        P center=plane.pt([a[3] doubleValue],[a[4] doubleValue]);
+        return new Geom_Ellipse(gp_Ax2(center,plane.n*sense,plane.u*x+plane.v*y),major,minor);
+    }
+    if([a[0] intValue]==11){
+        auto integer=[&](int i){
+            double v=[a[i] doubleValue];
+            need(v>0 && v<8192 && v==floor(v),"样条控制点或节点数量无效。");
+            return int(v);
+        };
+        const int degree=integer(3),n=integer(4),k=integer(5);
+        need(degree<=Geom_BSplineCurve::MaxDegree() && n>degree && k>=2 &&
+             6+3*n+2*k==a.count,"样条数据长度无效。");
+        TColgp_Array1OfPnt poles(1,n);
+        TColStd_Array1OfReal weights(1,n),knots(1,k);
+        TColStd_Array1OfInteger mults(1,k);
+        int offset=6;
+        for(int i=1;i<=n;i++,offset+=3){
+            poles.SetValue(i,plane.pt([a[offset] doubleValue],[a[offset+1] doubleValue]));
+            double w=[a[offset+2] doubleValue];
+            need(w>1.e-14,"样条权重无效。");
+            weights.SetValue(i,w);
+        }
+        int sum=0;
+        for(int i=1;i<=k;i++,offset+=2){
+            double t=[a[offset] doubleValue];
+            const int m=integer(offset+1);
+            need((i==1 || t>knots(i-1)) && m<=degree+int(i==1||i==k),"样条节点顺序或重数无效。");
+            knots.SetValue(i,t);mults.SetValue(i,m);sum+=m;
+        }
+        need(sum==n+degree+1 && knots(1)==0 && knots(k)==1,"样条节点总数或区间无效。");
+        return new Geom_BSplineCurve(poles,weights,knots,mults,degree,false);
+    }
     if([a[0] intValue]==9){
         need(a.count==9 || a.count==11,"文字曲线控制点不完整");
         TColgp_Array1OfPnt poles(1,int((a.count-3)/2));

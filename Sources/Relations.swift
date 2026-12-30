@@ -41,6 +41,10 @@ extension Feature{
 extension Studio{
     func solveDraft(){
         guard var f=draft else{return}
+        if f.convertInner != nil && displayedFreedom==0{
+            show("在边线上 · 轮廓由原面完全定义。")
+            return
+        }
         if sketching && f.net==nil && (sketchBlank || !f.constrained || f.points.isEmpty) {
             sketchFreedom=nil
             if sketchBlank {show("请先绘制草图实体。")}
@@ -135,7 +139,13 @@ struct SketchRelationsManager:View {
             Divider()
             ScrollView{
                 VStack(alignment:.leading,spacing:10){
-                    if let net=s.curves.preview{CurveRelationsPanel(s:s,g:net)}else if s.sketchBlank{
+                    if let inner=f.convertInner {
+                        Caption("现有几何关系")
+                        Label(inner ? "在边线上 · 所有环":"在边线上 · 外环",systemImage:"link")
+                        Text(s.currentSupport).foregroundStyle(teal)
+                        Text("轮廓由所选面驱动。删除关系后保留当前形状和草图平面。").foregroundStyle(infoGray)
+                        Button("删除关系"){s.unlinkBoundary()}
+                    }else if let net=s.curves.preview{CurveRelationsPanel(s:s,g:net)}else if s.sketchBlank{
                         Text("当前草图没有轮廓。")
                     }else{
                         Text(SketchContour(f).name+"  ·  "+String(f.relations?.count ?? 0)+" 项点约束").bold()

@@ -171,6 +171,7 @@ func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     verifyStartup(dir)
     if ProcessInfo.processInfo.environment["AXIS_PLANEREGION_TEST"]==folder{planeRegionSmoke(s,dir,capture:record);return}
+    if ProcessInfo.processInfo.environment["AXIS_BOUNDARY_TEST"]==folder{boundarySmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_PARTUI_TEST"]==folder{partToolsSmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_TOOLBAR_TEST"]==folder{
         let simulated=[[["pad"],["sweep","loft"]],[["hole"]]]

@@ -101,8 +101,8 @@ struct SketchTransformEdit {
         let n=keepSource ? total-1:0
         guard input.edges.count+n*chosen.count<=4096 else{throw StatusError("阵列超过 4096 段，请减小数量。")}
         let vertices=Set(chosen.flatMap{input.edges[$0].indices})
-        guard chosen.allSatisfy({input.edges[$0].source==nil}) else{
-            throw StatusError("所选轮廓含椭圆或样条曲线，请先选择直线、圆或圆弧。")
+        func mapped(_ source:CurveSpan?,_ i:Int)throws->CurveSpan?{
+            try source?.transformed(by:{position($0,i)},scale:kind == .scale ? factor:1,reflected:kind == .mirror)
         }
         var graph=input
         if keepSource{
@@ -114,8 +114,12 @@ struct SketchTransformEdit {
                     if c.isCircle,let originalCentre=c.center,let centre,(centre-originalCentre).mag<1e-7{
                         throw StatusError("复制的圆与种子圆重合，请调整中心或间距。")
                     }
-                    if (a-c.a).mag+(b-c.b).mag<1e-7{continue}
-                    graph.append(PlanarCurve(a:a,b:b,center:centre,clockwise:kind == .mirror ? !c.clockwise:c.clockwise),guide:edge.guide)
+                    // A semicircle reflected in its chord keeps both ends
+                    // fixed while the middle of the arc changes sides.
+                    if (a-c.a).mag+(b-c.b).mag<1e-7 &&
+                       [0.25,0.5,0.75].allSatisfy({t in (position(c.at(t),k)-c.at(t)).mag<1e-7}){continue}
+                    let source=try mapped(c.source,k)
+                    graph.append(PlanarCurve(a:a,b:b,center:centre,clockwise:kind == .mirror ? !c.clockwise:c.clockwise,source:source),guide:edge.guide)
                 }
             }
             guard graph.edges.count>input.edges.count else{throw StatusError("请调整距离、角度或镜向轴，避免重合。")}
@@ -148,6 +152,10 @@ struct SketchTransformEdit {
                 }
             }
             for i in vertices{graph.nodes[i]=position(input.nodes[i],1)}
+            for i in chosen {
+                graph.edges[i].source=try mapped(input.edges[i].source,1)
+                if kind == .mirror{graph.edges[i].clockwise.toggle()}
+            }
         }
         try graph.validate()
         var edited=original;edited.adopt(graph);return edited

@@ -3,7 +3,7 @@ import simd
 
 extension Feature {
     mutating func clearMount(){
-        supportID=nil
+        convertInner=nil;supportID=nil
         p["supportFace"]=nil
         shapeLinks?.removeValue(forKey:"supportFace")
         if shapeLinks?.isEmpty==true {shapeLinks=nil}
@@ -116,7 +116,7 @@ extension Studio {
         return f.earlier(in:doc).filter{$0.kind=="reference"}
     }
     var currentSupport:String{
-        guard let f=draft,planeEdit?.cleared==false else{return "选择平面或基准面"}
+        guard let f=draft,planeEdit?.cleared != true else{return "选择平面或基准面"}
         if let owner=f.supportID,let index=f.p["supportFace"] {
             let name=doc.features.first{$0.id==owner}?.name ?? "实体"
             return "面<"+String(Int(index)+1)+"> @ "+name

@@ -89,7 +89,27 @@ static double pos(D p,NSString*k,double d=1){double a=val(p,k,d);need(a>=.0005,"
 static NSArray* vec(P p){return @[@(p.X()),@(p.Y()),@(p.Z())];}
 static NSArray* dir(gp_Dir p){return @[@(p.X()),@(p.Y()),@(p.Z())];}
 static P point(NSArray *a){need(a.count>=3,"没有坐标");return P([a[0] doubleValue],[a[1] doubleValue],[a[2] doubleValue]);}
-static double vol(const Shape&s){GProp_GProps g;BRepGProp::VolumeProperties(s,g,1.e-6,true);return abs(g.Mass());}
+// The adaptive estimator can stop too early on periodic elliptic side
+// faces. OCCT's fixed-order analytic quadrature is both faster and more
+// accurate for simple elliptic prisms. Use tightened quadrature if such a
+// face is part of a more complex shape with fillets or freeform surfaces.
+static void volumeIntegrals(const Shape&s,GProp_GProps&g){
+    bool elliptic=false,simple=true;
+    for(TopExp_Explorer it(s,TopAbs_FACE);it.More();it.Next()){
+        BRepAdaptor_Surface surface(TopoDS::Face(it.Current()),false);
+        switch(surface.GetType()){
+        case GeomAbs_Plane:case GeomAbs_Cylinder:break;
+        case GeomAbs_SurfaceOfExtrusion:
+            if(surface.BasisCurve()->GetType()==GeomAbs_Ellipse)elliptic=true;
+            else simple=false;
+            break;
+        default:simple=false;
+        }
+    }
+    if(simple && elliptic)BRepGProp::VolumeProperties(s,g,true);
+    else BRepGProp::VolumeProperties(s,g,elliptic?1.e-12:1.e-6,true);
+}
+static double vol(const Shape&s){GProp_GProps g;volumeIntegrals(s,g);return abs(g.Mass());}
 static double area(const Shape&s){GProp_GProps g;BRepGProp::SurfaceProperties(s,g,1.e-6);return g.Mass();}
 static int countOf(const Shape&s,TopAbs_ShapeEnum t){int j=0;for(TopExp_Explorer i(s,t);i.More();i.Next())j++;return j;}
 static Shape at(const Shape&s,TopAbs_ShapeEnum t,int k){
@@ -894,60 +914,7 @@ static D tessellate(const Shape&s){
     return @{@"verts":stream(tri),@"normals":stream(norm),@"lines":stream(edge),@"ends":ends,@"lo":vec(bb.CornerMin()),@"hi":vec(bb.CornerMax()),@"solids":@(countOf(s,TopAbs_SOLID))};
 }
 #include "MeshInstances.hpp"
-// Project a supported planar boundary into the exact frame used by the sketch.
-// Unsupported curve types fail the entire conversion instead of being faceted.
-static D convertBoundary(const Shape&s,D args){
-    auto face=TopoDS::Face(at(s,TopAbs_FACE,val(args,@"face",-1)));
-    BRepAdaptor_Surface surf(face);Plane plane(args);
-    need(surf.GetType()==GeomAbs_Plane && abs(plane.n.Dot(V(surf.Plane().Axis().Direction())))>1-1e-8 &&
-         surf.Plane().Distance(plane.o)<1e-6,"请选择草图所在的平面");
-    auto outer=BRepTools::OuterWire(face);
-    need(!outer.IsNull(),"未找到外轮廓");
-    NSMutableArray *loops=[NSMutableArray array];
-    auto convert=[&](const TopoDS_Wire &wire){
-        NSMutableArray *points=[NSMutableArray array];
-        double minX=1.e20,maxX=-1.e20,minY=1.e20,maxY=-1.e20;
-        int lines=0,arcs=0;double radius=0,angle=0;P center;
-        for(BRepTools_WireExplorer it(wire,face);it.More();it.Next()){
-            auto edge=it.Current();BRepAdaptor_Curve c(edge);
-            if(c.GetType()==GeomAbs_Circle){
-                auto circle=c.Circle();
-                if(!arcs){center=circle.Location();radius=circle.Radius();}
-                need(center.Distance(circle.Location())<1e-6 && abs(radius-circle.Radius())<1e-6,"目前仅支持完整圆或纯直边轮廓");
-                arcs++;angle+=abs(c.LastParameter()-c.FirstParameter());
-            }else{
-                need(c.GetType()==GeomAbs_Line,"目前仅支持完整圆或纯直边轮廓");
-                V delta(plane.o,BRep_Tool::Pnt(it.CurrentVertex()));
-                double x=delta.Dot(plane.u),y=delta.Dot(plane.v);
-                minX=min(minX,x);maxX=max(maxX,x);minY=min(minY,y);maxY=max(maxY,y);
-                [points addObject:@[@(x),@(y)]];lines++;
-            }
-        }
-        need(lines+arcs==countOf(wire,TopAbs_EDGE),"轮廓不连续");
-        if(arcs){
-            need(!lines && abs(angle-2*M_PI)<1e-6,"目前仅支持完整圆或纯直边轮廓");
-            V delta(plane.o,center);
-            [loops addObject:@{@"p":@{@"profile":@1,@"d":@(2*radius),@"du":@(delta.Dot(plane.u)),@"dv":@(delta.Dot(plane.v))}}];
-        }else{
-            need(lines>=3 && lines<=512,"直边轮廓需包含 3 至 512 条边");
-            bool rect=lines==4;
-            for(NSArray *xy in points){
-                double x=[xy[0] doubleValue],y=[xy[1] doubleValue];
-                rect=rect&&min(abs(x-minX),abs(x-maxX))<1e-7&&min(abs(y-minY),abs(y-maxY))<1e-7;
-            }
-            if(rect)[loops addObject:@{@"p":@{@"profile":@0,@"du":@((minX+maxX)/2),@"dv":@((minY+maxY)/2),@"w":@(maxX-minX),@"h":@(maxY-minY)}}];
-            else [loops addObject:@{@"p":@{@"profile":@3},@"points":points}];
-        }
-    };
-    convert(outer);
-    if([args[@"inner"] boolValue])for(TopExp_Explorer ex(face,TopAbs_WIRE);ex.More();ex.Next()){
-        if(!outer.IsSame(ex.Current())){
-            need(loops.count<101,"面上轮廓过多，请只转换外轮廓");
-            convert(TopoDS::Wire(ex.Current()));
-        }
-    }
-    return @{@"loops":loops};
-}
+#include "ConvertEntities.hpp"
 static D nearestElement(const Shape &s,D q){
     auto f=at(s,TopAbs_FACE,val(q,@"face",-1));
     P cursor=point(q[@"point"]),nearest;
@@ -1125,7 +1092,16 @@ static D flow(const Shape&body,D args){
 #include "SketchSupport.hpp"
 #include "Constraints.hpp"
 #include "VolumeFlow.hpp"
+// A derived sketch needs the body immediately before the sketch, not the
+// final body with downstream cuts. Cache the prefix privately until the next
+// stage or full build. Only exact input matches can reuse these transient steps.
+struct BoundaryStage {
+    vector<string> input;
+    vector<D> resolved;
+    vector<Model> steps;
+};
 @implementation AxisKernel {
+    BoundaryStage _stage;
     Model _current;
     std::atomic_bool _stopFlow;
     vector<string> _keys;
@@ -1211,7 +1187,11 @@ static D flow(const Shape&body,D args){
                 need(valid(shape),"请检查预览尺寸");
                 return @{@"mesh":tessellate(shape)};
             }
-            if([action isEqual:@"build"]){
+            bool derive=[action isEqual:@"deriveBoundary"];
+            if(derive || [action isEqual:@"build"]){
+                BoundaryStage prior,partial;
+                swap(prior,_stage);
+                bool staged=true;
                 NSArray*fs=args[@"features"];
                 vector<string> k;vector<Model> steps;size_t i=0;
                 bool same=true,capture=[args[@"trackSelections"] boolValue];
@@ -1225,8 +1205,15 @@ static D flow(const Shape&body,D args){
                 for(D submitted in fs){
                     D f=sketchSupport::follow(submitted,frames);
                     auto code=serialized(f);
+                    staged=staged && i<prior.input.size() && prior.input[i]==code;
                     same=same&&i<_keys.size()&&_keys[i]==code;
-                    if(same)steps.push_back(_steps[i]);else{
+                    if(derive)partial.input.push_back(code);
+                    if(same)steps.push_back(_steps[i]);
+                    else if(staged){
+                        f=prior.resolved[i];
+                        steps.push_back(std::move(prior.steps[i]));
+                        code=serialized(f);
+                    }else{
                         Model m=i?steps.back():Model{};
                         if(capture || f[@"shapeLinks"] || f[@"supportID"]){
                             try{f=sketchSupport::mount(linkedShape::bind(m,f),f);}
@@ -1238,9 +1225,23 @@ static D flow(const Shape&body,D args){
                         if(![f[@"kind"] isEqual:@"mate"])build(m,f);
                         steps.push_back(std::move(m));
                     }
+                    if(derive)partial.resolved.push_back(f);
                     sketchSupport::remember(f,frames);
                     if(f[@"shapeLinks"] && f[@"id"])links[f[@"id"]]=f[@"shapeLinks"];
                     k.push_back(std::move(code));i++;
+                }
+                if(derive){
+                    D sketch=args[@"boundary"];
+                    need(i && [sketch[@"kind"] isEqual:@"sketch"] && sketch[@"supportID"] &&
+                         ![sketch[@"skip"] boolValue],"转换实体引用的支撑面已丢失。");
+                    const Model &prefix=steps.back();
+                    D mounted=sketchSupport::mount(linkedShape::bind(prefix,sketch),sketch);
+                    D curves=convertEntities::boundary(get(prefix,str(mounted[@"supportID"])).s,
+                        @{@"basis":mounted[@"basis"],@"face":mounted[@"p"][@"supportFace"],
+                          @"inner":@([args[@"inner"] boolValue])});
+                    partial.steps.swap(steps);
+                    swap(_stage,partial);
+                    return @{@"loops":curves[@"loops"],@"basis":mounted[@"basis"],@"links":mounted[@"shapeLinks"]};
                 }
                 NSMutableArray* bodies=[NSMutableArray array];
                 map<string,pair<Shape,NSDictionary*>> next;
@@ -1303,7 +1304,7 @@ static D flow(const Shape&body,D args){
             if([action isEqual:@"faceSection"])return physical::section(m,args);
             auto a=get(m,str(args[@"id"])).s;
             if([action isEqual:@"nearest"])return nearestElement(a,args);
-            if([action isEqual:@"convert"])return convertBoundary(a,args);
+            if([action isEqual:@"convert"])return convertEntities::boundary(a,args);
             if([action isEqual:@"info"])return details(a,val(args,@"face",-1),point(args[@"point"]));
             if([action isEqual:@"flow3"]){_stopFlow.store(false);return volumeFlow(a,args,_stopFlow);}
             if([action isEqual:@"flow"])return flow(a,args);

@@ -242,6 +242,12 @@ extension Studio {
         sketchAnchor=nil;rectangleSecond=nil;rectangleCursor=nil
         sketchFreedom=nil
         sketchTool="";repeatSketchTool=""
+        if draft.convertInner != nil || item.0.convertInner != nil{
+            manager=1;treeVisible=true
+            let label=redo ? "重做":"撤销"
+            if let inner=item.0.convertInner{show(label+(inner ? " · 在边线上 · 所有环":" · 在边线上 · 外环"))}
+            else{show(label+(item.1 ? " · 空草图":" · 独立轮廓"))}
+        }
     }
     func editSketch(_ f:Feature) {
         guard !busy,!hasCommand,f.isProfile else{return}

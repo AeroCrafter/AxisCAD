@@ -63,6 +63,8 @@ struct Feature: Codable, Identifiable, Equatable {
     var net:SketchNetwork?
     var planeID:String?
     var supportID:String?
+    // nil = independent, false = on outer edges, true = all face loops.
+    var convertInner:Bool?
     var sketchPins:[UV]?
     var contours:[SketchContour]?
     var selectedRegions:[String]?
@@ -126,6 +128,7 @@ struct Feature: Codable, Identifiable, Equatable {
         return out
     }
     var summary:String {
+        if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
         if faceBlend{return fullRound ? "按侧面间距确定半径":"面圆角  R"+fmt(p["r"] ?? 1)}
         if hasExtraEdges{return String(edgeIndices.count)+" 条边  ·  "+(perEdgeRadii ? "多半径":fmt(p["r"] ?? 1)+" mm")}

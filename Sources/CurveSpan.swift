@@ -51,9 +51,49 @@ struct CurveSpan:Equatable,Codable {
         Self(kind:kind,data:data,start:start+(end-start)*a,end:start+(end-start)*b)
     }
     func verify()throws{
-        guard [2,4,9].contains(kind),data.count<=8192,data.allSatisfy({$0.isFinite && abs($0)<1e6}),
+        guard [2,4,9,10,11].contains(kind),data.count<=8192,data.allSatisfy({$0.isFinite && abs($0)<1e6}),
               start.isFinite,end.isFinite,abs(start-end)>1e-10,abs(start-end)<=1+1e-8,
               abs(start)<1e6,abs(end)<1e6,let a=samples.first,let b=samples.last,
-              a.x.isFinite,b.x.isFinite,length>1e-6 else{throw StatusError("剪裁后的曲线区间无效。")}
+              a.x.isFinite,a.y.isFinite,b.x.isFinite,b.y.isFinite,length.isFinite,length>1e-6 else{throw StatusError("剪裁后的曲线区间无效。")}
+    }
+}
+
+extension CurveSpan {
+    // CAD sketch transforms are similarities. Transform the source data and
+    // reuse the same trimmed interval. In particular, a reflection changes the
+    // sense of an oriented ellipse without exchanging its trim parameters.
+    func transformed(by apply:(UV)->UV,scale:Double,reflected:Bool)throws->CurveSpan {
+        try verify()
+        var values=data,kindOut=kind
+        func move(_ i:Int){
+            let q=apply(UV(data[i],data[i+1]))
+            values[i]=q.x;values[i+1]=q.y
+        }
+        switch kind{
+        case 2,10:
+            let center=UV(data[0],data[1]),result=apply(center)
+            let axis:UV,major:Double,minor:Double,sense:Double
+            if kind==2{
+                axis=data[2]>=data[3] ? UV(1,0):UV(0,1)
+                major=max(data[2],data[3]);minor=min(data[2],data[3]);sense=1
+            }else{
+                axis=UV(data[2],data[3])
+                major=data[4];minor=data[5];sense=data[6]
+            }
+            let direction=apply(center+axis*major)-result
+            let unit=direction/direction.mag
+            values=[result.x,result.y,unit.x,unit.y,major*scale,minor*scale,reflected ? -sense:sense]
+            kindOut=10
+        case 4,9:
+            for i in stride(from:0,to:data.count,by:2){move(i)}
+        case 11:
+            // Control points are stored as (x,y,weight). Preserve weight,
+            // knots, multiplicities and degree.
+            for i in 0..<Int(data[1]){move(3+3*i)}
+        default:throw StatusError("不支持变换此曲线。")
+        }
+        let updated=CurveSpan(kind:kindOut,data:values,start:start,end:end)
+        try updated.verify()
+        return updated
     }
 }

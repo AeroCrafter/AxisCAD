@@ -157,7 +157,7 @@ struct LinkedDistanceEditor:View{
 extension SketchView {
     func strokeContour(_ f:Feature,_ path:Path,_ inactive:Bool,_ g:inout GraphicsContext){
         let preview=s.adjustment.active && (!inactive || (f.linkedOffset && s.adjustment.both))
-        let ink=preview ? Color(nsColor:rgb("D47D00")) : inactive ? blueInk : s.sketchFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
+        let ink=preview ? Color(nsColor:rgb("D47D00")) : (inactive && s.draft?.convertInner==nil) ? blueInk : s.displayedFreedom==0 ? .black:Color(nsColor:rgb("1452EA"))
         if s.shadeProfiles && !inactive && !f.construction && !s.adjustment.active && !f.linkedOffset{
             g.fill(path,with:.color(Color(nsColor:rgb("707CCE")).opacity(0.13)))
         }

@@ -30,10 +30,10 @@ static D properties(const Model &model,D query){
         }
         for(TopExp_Explorer ex(shape,TopAbs_SOLID);ex.More();ex.Next()){
             GProp_GProps props;
-            BRepGProp::VolumeProperties(ex.Current(),props,1e-6,true);
+            volumeIntegrals(ex.Current(),props);
             if(props.Mass()<0){
                 props=GProp_GProps();
-                BRepGProp::VolumeProperties(ex.Current().Reversed(),props,1e-6,true);
+                volumeIntegrals(ex.Current().Reversed(),props);
             }
             double v=props.Mass();
             if(v<=1e-12)continue;

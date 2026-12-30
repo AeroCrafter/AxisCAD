@@ -12,7 +12,7 @@ extension Project {
         if rollbackBefore==nil {features.append(f)}
         else {features.insert(f,at:activeCount)}
     }
-    mutating func historyRequest(in temp:URL) throws -> Dict {
+    mutating func historyRequest(in temp:URL,referenceKernel:AxisKernel?=nil) throws -> Dict {
         guard let key=rollbackBefore,let stop=features.firstIndex(where:{$0.id==key}) else{
             throw StatusError("无法定位回退栏引用的特征。")
         }
@@ -27,7 +27,7 @@ extension Project {
                 source.contains(entry.key) || source.contains{entry.key.hasPrefix($0+"_")}
             }
         }
-        let result=try subset.buildRequest(in:temp)
+        let result=try subset.buildRequest(in:temp,referenceKernel:referenceKernel)
         // Keep solved values on the active side. The unbuilt suffix is retained
         // byte-for-byte by value and never submitted to the modeling kernel.
         features.replaceSubrange(0..<stop,with:subset.features)

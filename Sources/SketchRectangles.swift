@@ -181,7 +181,7 @@ struct RectangleManager:View{
                 }else{
                     ForEach(f.relations ?? []){relation in Text(relation.description)}
                 }
-                Text(s.sketchFreedom==0 ? "完全定义":"欠定义").foregroundStyle(.secondary)
+                Text(s.displayedFreedom==0 ? "完全定义":"欠定义").foregroundStyle(.secondary)
             }
             PropertySection("添加几何关系",open:false){
                 if f.profileIndex==0{

@@ -71,6 +71,17 @@ struct Inspector:View{
                     if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
                     if f.kind=="paint"{FinishEditor(f:$f)}
                     if f.isProfile && s.sketching {
+                        if let inner=f.convertInner {
+                            Caption("几何关系")
+                            HStack {
+                                Label(inner ? "在边线上 · 所有环":"在边线上 · 外环",systemImage:"link")
+                                    .foregroundStyle(teal).lineLimit(1)
+                                Spacer()
+                                Button("解除关系"){s.unlinkBoundary()}.controlSize(.small)
+                            }
+                            Text("随模型重建。直接修改轮廓会解除整组边线关系。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Caption(s.sketchCommand.isEmpty ? "草图实体":"类型")
                         HStack(spacing:1){
                             ForEach(s.sketchToolGroup,id:\.self){id in
@@ -80,7 +91,7 @@ struct Inspector:View{
                         }
                         if !s.sketchBlank{
                             if let net=f.net{
-                                Text("\(net.edges.count) 条曲线  ·  \(net.relationCount) 项关系")
+                                Text("\(net.edges.count) 条曲线  ·  \(net.relationCount+(f.convertInner==nil ? 0:1)) 项关系")
                                 HStack{
                                     Button("添加关系"){s.trigger("addRelation")}
                                     Button("构造线"){s.trigger("construction")}.disabled(s.curves.picks.isEmpty)

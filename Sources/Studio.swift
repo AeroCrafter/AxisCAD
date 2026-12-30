@@ -51,7 +51,17 @@ final class Studio:ObservableObject {
     @Published var parts=[Piece]()
     @Published var regions=[ExtrudeRegion]()
     @Published var regionProblem=""
-    @Published var draft:Feature? { didSet { if curves.selection != nil{clearSketchSelection()};updateRegions(previous:oldValue);refreshPreview() } }
+    @Published var draft:Feature? {
+        didSet {
+            if let prior=oldValue,prior.convertInner != nil,let current=draft,
+               current.convertInner != nil,prior.id==current.id,!current.sameBoundary(as:prior){
+                draft?.convertInner=nil;sketchFreedom=nil
+            }
+            if curves.selection != nil{clearSketchSelection()}
+            updateRegions(previous:oldValue)
+            refreshPreview()
+        }
+    }
     @Published var manager=0
     @Published var taskPane=""
     @Published var floatingBar=""
@@ -173,54 +183,82 @@ final class Studio:ObservableObject {
     }
     func rebuild(_ submitted:Project,mode:Int,fit:Bool,failure:((String)->Void)?,success:(()->Void)?){
         guard !busy else{return}
-        do {
-            var next=submitted
-            let request=try next.buildRequest(in:temp)
-            run(request,"几何重建中…",failure:failure){[self] res in
-                if mode==3 && next.assembly==nil && res["importedAssembly"] as? Bool==true {
-                    next.assembly=true
-                }
-                placements=res["placements"] as? [String:[Double]] ?? [:]
-                let rows=res["bodies"] as? [Dict] ?? []
-                if mode==0 {history.append(doc);future=[]}
-                if mode==1 {future.append(doc);_ = history.popLast()}
-                if mode==2 {history.append(doc);_ = future.popLast()}
-                if mode==3 {
-                    history=[];future=[];agent.reset()
-                    showPlanes=false;planeOverrides=[:];referenceOverrides=[:];hideSketchSupport=false
-                }
-                if history.count>60{history.removeFirst()}
-                if mode != 4{dirty=mode != 3}
-                mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
-                if mode==3{nativeTarget=nil;nativeRing=nil;expandedProfiles=[];archiveHash=nil;drawingDestination=nil}
-                if mode==0 && savedSketch?.project==next{dirty=false}
-                savedSketch=nil
-                let pending=draft
-                let editingSolid=editing != nil && pending?.extruded==true && !sketching
-                let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
-                let geometry=rows.map(Piece.init)
-                if sectionView{endSection()}
-                let reconnected=next.acceptLinks(res)
-                doc=next
-                outlines=geometry.filter{sketches.contains($0.id)}
-                parts=geometry.filter{!sketches.contains($0.id)}.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
-                resetCommand()
-                solo=""
-                clearSelection();exploded=0
-                if (mode==1 || mode==2) && tab != 6{tab=next.assembly==true ? 3:0}
-                if mode==3{atStart=false;welcomePage=nil;selectionFilter = .none;zoomBox=false;drawingFile=nil;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
-                if mode==0 && next.assembly==true && submitted.activeFeatures.last?.kind=="import"{tab=3}
-                if let op=pending,mode==0{
-                    if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
-                    let id=parts.first{$0.id==op.id}?.id ?? parts.first{$0.id==op.target}?.id
-                    if id != nil,op.kind != "sketch"{selectedFeature=op.id}
-                    if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
-                }
-                show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
-                if fit || (!editingSolid && pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(next.assembly==true ? 0:9)}
-                viewID += 1;success?()
+        performRebuild(submitted,failure:failure){[self] built,res in
+            var next=built
+            if mode==3 && next.assembly==nil && res["importedAssembly"] as? Bool==true {
+                next.assembly=true
             }
-        }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
+            placements=res["placements"] as? [String:[Double]] ?? [:]
+            let rows=res["bodies"] as? [Dict] ?? []
+            if mode==0 {history.append(doc);future=[]}
+            if mode==1 {future.append(doc);_ = history.popLast()}
+            if mode==2 {history.append(doc);_ = future.popLast()}
+            if mode==3 {
+                history=[];future=[];agent.reset()
+                showPlanes=false;planeOverrides=[:];referenceOverrides=[:];hideSketchSupport=false
+            }
+            if history.count>60{history.removeFirst()}
+            if mode != 4{dirty=mode != 3}
+            mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
+            if mode==3{nativeTarget=nil;nativeRing=nil;expandedProfiles=[];archiveHash=nil;drawingDestination=nil}
+            if mode==0 && savedSketch?.project==next{dirty=false}
+            savedSketch=nil
+            let pending=draft
+            let editingSolid=editing != nil && pending?.extruded==true && !sketching
+            let sketches=Set(next.activeFeatures.filter{$0.kind=="sketch" || $0.kind=="reference" || $0.kind=="helix"}.map(\.id))
+            let geometry=rows.map(Piece.init)
+            if sectionView{endSection()}
+            let reconnected=next.acceptLinks(res)
+            doc=next
+            outlines=geometry.filter{sketches.contains($0.id)}
+            parts=geometry.filter{!sketches.contains($0.id)}.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
+            resetCommand()
+            solo=""
+            clearSelection();exploded=0
+            if (mode==1 || mode==2) && tab != 6{tab=next.assembly==true ? 3:0}
+            if mode==3{atStart=false;welcomePage=nil;selectionFilter = .none;zoomBox=false;drawingFile=nil;repeatCommand=nil;search="";taskPane="";tab=next.assembly==true ? 3:0}
+            if mode==0 && next.assembly==true && submitted.activeFeatures.last?.kind=="import"{tab=3}
+            if let op=pending,mode==0{
+                if !["delete","import","resize","push"].contains(op.kind){repeatCommand=op.kind}
+                let id=parts.first{$0.id==op.id}?.id ?? parts.first{$0.id==op.target}?.id
+                if id != nil,op.kind != "sketch"{selectedFeature=op.id}
+                if op.kind=="reference" || op.kind=="helix"{selectFeature(op)}
+            }
+            show(reconnected==0 ? "重建完成":"重建完成 · 已重连 "+String(reconnected)+" 处几何参考")
+            if fit || (!editingSolid && pending?.kind != "sketch" && (parts.count==1 && next.features.count<=2 || parts.isEmpty)){orient(next.assembly==true ? 0:9)}
+            viewID += 1;success?()
+        }
+    }
+
+    private func performRebuild(_ submitted:Project,failure:((String)->Void)?,
+                                _ completion:@escaping(Project,Dict)->Void){
+        let message="几何重建中…"
+        guard submitted.activeFeatures.contains(where:{$0.convertInner != nil && !$0.skip}) else{
+            do {
+                var next=submitted
+                let request=try next.buildRequest(in:temp)
+                run(request,message,failure:failure){completion(next,$0)}
+            }catch{notice(error.localizedDescription);failure?(error.localizedDescription)}
+            return
+        }
+        // Prefix projection can rebuild imported solids. Keep it on the serial
+        // geometry queue with the final build, off the AppKit event thread.
+        busy=true;show(message)
+        queue.async{[self] in
+            var next=submitted
+            let result:Dict
+            do {
+                let request=try next.buildRequest(in:temp,referenceKernel:kernel)
+                result=kernel.request(request)
+            }catch{result=["error":error.localizedDescription]}
+            let built=next
+            DispatchQueue.main.async{[self] in
+                busy=false
+                if let error=result["error"] as? String{notice(error);failure?(error)}
+                else{completion(built,result)}
+                onDone?()
+            }
+        }
     }
     func historyStep(_ forward:Bool){
         if sketching{undoSketch(forward);return}
@@ -244,7 +282,8 @@ final class Studio:ObservableObject {
         ("定位夹板","fillet",Project.locatingPlate),
         ("多半径导向板","fillet",Project.edgeGuide),
         ("半圆头耳板","fillet",Project.roundLug),
-        ("导向凸台板","sketch",Project.guideBush)
+        ("导向凸台板","sketch",Project.guideBush),
+        ("带孔导向条","convertAll",Project.linkedStrip)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
