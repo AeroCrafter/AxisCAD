@@ -330,7 +330,8 @@ extension Studio {
     }
     func refreshPreview() {
         previewJob?.cancel()
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
+        if edgeError != nil{edgeError=nil}
+        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
         let baseKernel = kernel
@@ -339,11 +340,14 @@ extension Studio {
             let r:Dict
             if f.limited || f.hasRotationRefs{
                 r=baseKernel.request(["action":"endPreview","feature":record,"before":before])
+            }else if f.edgeTreatment{
+                r=baseKernel.request(["action":"edgePreview","feature":record,"before":before])
             }else if f.previewsBody{
                 r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
             }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
                 guard let self,self.draft==f,!self.sketching else{return}
+                if f.edgeTreatment{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1
             }

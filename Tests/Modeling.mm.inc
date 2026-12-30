@@ -35,6 +35,33 @@ static void modelingTests(){
     check(fabs(volume()-(4800-40))<1.e-4,"distance angle chamfer volume");
     build(@[block,op(@"edge",@"fillet",@{@"r":@1,@"r2":@2,@"variable":@1,@"edge":edge[@"index"]})]);
     check(volume()>4780&&volume()<4796,"two end radii blend");
+    {
+        NSMutableDictionary *fillet=[op(@"blend",@"fillet",@{@"r":@1,@"r2":@1,@"variable":@1,@"edge":edge[@"index"]}) mutableCopy];
+        fillet[@"blendPoints"]=@[@{@"percent":@50,@"radius":@3}];
+        auto preview=R(@{@"action":@"edgePreview",@"before":@1,@"feature":fillet});
+        NSArray *marks=preview[@"mesh"][@"blendMarkers"];
+        check([preview[@"mesh"][@"newFaces"] count]==1 && [preview[@"mesh"][@"blendPath"] count]==2,"highlight only the new fillet surface and map its line of control");
+        check(marks.count==3 && fabs([marks[1][@"point"][1] doubleValue])<1.e-5 && [marks[1][@"radius"] doubleValue]==3 && volume()>4780,"edge preview locates midpoint without changing model");
+        build(@[block,fillet]);
+        double v=volume();
+        check(v<4780 && v>4759,"larger intermediate fillet radius removes more material");
+        fillet[@"blendPoints"]=@[@{@"percent":@70,@"radius":@1},@{@"percent":@35,@"radius":@2}];
+        build(@[block,fillet]);
+        v=volume();
+        check(v>4780 && v<4796,"two unsorted fillet stations");
+        fillet[@"p"]=@{@"r":@1,@"r2":@1,@"variable":@1,@"edge":edge[@"index"],@"flipEnds":@1};
+        auto reverse=R(@{@"action":@"edgePreview",@"before":@1,@"feature":fillet});
+        NSArray *flipped=reverse[@"mesh"][@"blendMarkers"];
+        check(flipped.count==4 && [marks[0][@"point"][1] doubleValue]*[flipped[0][@"point"][1] doubleValue]<0 &&
+              fabs(fabs([flipped[1][@"point"][1] doubleValue])-3)<1.e-5,"reverse all fillet stations from the opposite end");
+        build(@[block,fillet]);
+        check(fabs(volume()-v)<0.02,"mirrored fillet volume");
+        double safe=volume();
+        for(NSArray *bad in @[@[@{@"percent":@0,@"radius":@2}],@[@{@"percent":@56,@"radius":@2},@{@"percent":@56,@"radius":@3}],@[@{@"percent":@60,@"radius":@-1}]]){
+            fillet[@"blendPoints"]=bad;
+            check([engine request:@{@"action":@"build",@"features":@[block,fillet]}][@"error"] && fabs(volume()-safe)<1e-6,"invalid fillet control leaves existing model intact");
+        }
+    }
     build(@[block,op(@"scale",@"scale",@{@"factor":@1.5})]);
     check(fabs(volume()-4800*3.375)<1e-5,"centered uniform scaling");
     build(@[block]);

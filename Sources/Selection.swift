@@ -16,7 +16,7 @@ extension Studio{
     }
     func filtered(_ p:Pick?,tolerance:Double)->Pick?{
         let snapToVertex=(pickingLimit && draft?.termination==3) || turnSelection == .vertex
-        let snapToEdge=turnSelection == .edge
+        let snapToEdge=turnSelection == .edge || pickingBlendEdge
         guard var pick=p,!busy,(!hasCommand || snapToVertex || snapToEdge) else{return p}
         let filter:SelectionFilter=snapToVertex ? .vertex:snapToEdge ? .edge:selectionFilter
         switch filter{

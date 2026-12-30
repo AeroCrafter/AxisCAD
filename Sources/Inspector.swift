@@ -117,7 +117,13 @@ struct Inspector:View{
                     if f.manualPath || f.manualSections || (f.isProfile && f.sketchID==nil && f.isPointProfile){pointsEditor}
                     if f.pattern{PatternSource(s:s,f:$f)}
                     if f.kind=="boolean"{options("op",["并集","从第一实体扣除第二实体","相交部分"])}
-                    if ["fillet","chamfer"].contains(f.kind){EdgeTreatment(f:$f);options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])}
+                    if f.edgeTreatment{
+                        EdgeTreatment(s:s,f:$f)
+                        if !f.variableBlend{
+                            options("edges",["鼠标最近边","沿法向的直边","所选面的所有边","全部边"])
+                            if let error=s.edgeError{Text(error).font(.caption).foregroundStyle(.red)}
+                        }
+                    }
                     if f.kind=="strip"{StripPanel(f:$f)}
                     if f.kind=="sheet" {
                         Picker("折弯",selection:number("bends")){Text("L 型").tag(1.0);Text("U 型").tag(2.0)}.pickerStyle(.segmented)
@@ -139,7 +145,7 @@ struct Inspector:View{
                         check("copy","保留原件")
                         Text("在视图中拖动可调整位置。按 Enter 应用，Esc 取消。配合会在确认后重新求解。").font(.caption).foregroundStyle(infoGray)
                     }
-                    let keys=f.dims.filter{f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
+                    let keys=f.dims.filter{!f.variableBlend && f.kind != "draft" && f.kind != "hole" && !(f.kind=="sweep" && $0=="d") && !(f.sketchID != nil && profileKeys.contains($0)) && !(f.isProfile && $0=="depth") && !((s.sketching || f.kind=="revolve") && ["angle","pivot"].contains($0))}
                     if !keys.isEmpty && !(s.sketching && f.linkedOffset) && (!s.sketchBlank || [6,7].contains(f.profileIndex)){
                         Caption("驱动尺寸")
                         ForEach(keys,id:\.self){param($0)}

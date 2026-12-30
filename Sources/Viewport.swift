@@ -36,6 +36,8 @@ final class OrbitView:SCNView {
     let guides=ViewGuides()
     var wireKey="",previewID = -1
     var depthDrag:DepthHandle?
+    var blendDrag:FilletDrag?
+    let previewOutline=SCNNode()
     var faceOffsets=[String:[Int]]()
     var looks=[String:Look]()
     var moveStart:Params?
@@ -68,6 +70,9 @@ final class OrbitView:SCNView {
         cameraNode.camera?.automaticallyAdjustsZRange=false
         cameraNode.camera?.orthographicScale=120
         cameraNode.camera?.zNear=0.01;cameraNode.camera?.zFar=1e6
+        previewOutline.castsShadow=false
+        previewOutline.renderingOrder=21
+        preview.addChildNode(previewOutline)
         for n in [stage,cameraNode,floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground,keyLight]{s.rootNode.addChildNode(n)}
         for helper in [floorGrid,arrow,highlight,hoverNode,preview,wires,marker,ground]{helper.castsShadow=false}
         let key=SCNLight();key.type = .directional;key.intensity=410;key.castsShadow=false;keyLight.light=key
@@ -152,9 +157,10 @@ final class OrbitView:SCNView {
         needsDisplay=true;guides.needsDisplay=true
     }
     private func showPreview(_ s:Studio) {
-        guard let data=s.previewMesh else {preview.geometry=nil;previewID = -1;return}
+        guard let data=s.previewMesh else {preview.geometry=nil;previewOutline.geometry=nil;previewID = -1;return}
         guard previewID != s.previewID else {return}
         previewID=s.previewID
+        previewOutline.geometry=nil
         preview.geometry=nil
         if let verts=data["verts"] as? Data,!verts.isEmpty,let normals=data["normals"] as? Data {
             let replacing=s.editing.flatMap{partNodes[$0]} != nil || s.draft?.previewsBody==true
@@ -162,6 +168,15 @@ final class OrbitView:SCNView {
             preview.geometry?.firstMaterial?.writesToDepthBuffer=replacing
             preview.geometry?.firstMaterial?.isDoubleSided = !replacing || (data["solids"] as? Int)==0
             preview.opacity=replacing ? 0.87:0.57
+            if let generated=data["newFaces"] as? [Int],let ends=data["ends"] as? [Int],
+               !generated.isEmpty,let base=preview.geometry{
+                preview.geometry=highlightEdges(base,ends:ends,generated:Set(generated))
+                preview.opacity=1
+                if let lines=data["lines"] as? Data,!lines.isEmpty{
+                    previewOutline.geometry=surface(lines,nil,rgb("354A5E"))
+                    previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
+                }
+            }
         } else if let lines=data["lines"] as? Data,!lines.isEmpty {
             // Curve-only features have no triangles. Draw the path even when an
             // existing sweep obscures its centerline.
@@ -241,6 +256,7 @@ final class OrbitView:SCNView {
             if previewComponent != piece.id || isNew {
                 previewComponent=piece.id
                 if let v=piece.surf["verts"] as? Data,let n=piece.surf["normals"] as? Data {
+                    previewOutline.geometry=nil
                     preview.geometry=surface(v,n,rgb("F5AC28"))
                     preview.geometry?.firstMaterial?.writesToDepthBuffer=false
                     preview.opacity=0.62;preview.renderingOrder=20
@@ -266,12 +282,12 @@ final class OrbitView:SCNView {
         }
         if replacedPreviewID != nil { ground.isHidden=true }
         if let camera=cameraNode.camera {
-            let occlusion:CGFloat=s.wireframe || s.ghost || s.sketching || replacedPreviewID != nil ? 0:0.72
+            let occlusion:CGFloat = !s.ambientOcclusion || s.wireframe || s.ghost || s.sketching || replacedPreviewID != nil || draftFocus != nil ? 0:0.52
             if camera.screenSpaceAmbientOcclusionIntensity != occlusion {
                 camera.screenSpaceAmbientOcclusionIntensity=occlusion
             }
             camera.screenSpaceAmbientOcclusionRadius=max(0.2,radius*0.065)
-            camera.screenSpaceAmbientOcclusionBias=max(0.001,radius*0.0008)
+            camera.screenSpaceAmbientOcclusionBias=max(0.002,radius*0.003)
         }
         floorGrid.isHidden = !s.grid || s.sketching
         let key="\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(s.focus?.id ?? "")\(s.focus?.face ?? -1)\(s.second?.id ?? "")\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
@@ -300,7 +316,7 @@ final class OrbitView:SCNView {
                     m.colorBufferWriteMask=s.wireframe ? []:.all
                     m.writesToDepthBuffer = !s.wireframe && id != draftFocus
                 }
-                if on && s.focus?.edge==0 && s.focus?.vertex==0 {tintFace(s.focus,node:highlight,color:"348AFF")}
+                if on && s.focus?.edge==0 && s.focus?.vertex==0 && s.draft?.edgeTreatment != true {tintFace(s.focus,node:highlight,color:"348AFF")}
                 if let e=n.childNodes.first {
                     e.isHidden = !s.wireframe && !s.drawEdges && n.geometry != nil
                     e.geometry?.firstMaterial?.diffuse.contents=rgb(on ? "005663":other ? "96450A":"0C0D10")
@@ -341,11 +357,14 @@ final class OrbitView:SCNView {
     override func mouseDown(with e:NSEvent){
         window?.makeFirstResponder(self);last=local(e);dragged=false;didPan=e.modifierFlags.contains(.option) || (studio?.choosingPlane==true && renderMemo.isEmpty && studio?.zoomBox != true)
         hover=nil;hoverNode.geometry=nil
+        blendDrag=didPan ? nil:filletHandle(at:last)
+        if blendDrag != nil{return}
         if !didPan,let op=studio?.draft,op.kind=="move",studio?.editing==nil {moveStart=op.p;return}
         if let h=depthHandle,hypot(last.x-h.tip.x,last.y-h.tip.y)<18 {depthDrag=h}
     }
     override func mouseUp(with e:NSEvent){
         if moveStart != nil {moveStart=nil;return}
+        if blendDrag != nil{blendDrag=nil;return}
         if depthDrag != nil{depthDrag=nil;return}
         guard let s=studio else{return}
         let adding = !e.modifierFlags.intersection([.shift,.control]).isEmpty
@@ -392,6 +411,7 @@ final class OrbitView:SCNView {
             s.draft?.p=params
             return
         }
+        if let blendDrag,let studio{blendDrag.move(studio,to:local(e));return}
         if let h=depthDrag{
             studio?.draft?.p["depth"]=h.depth(local(e));guides.needsDisplay=true;return
         }

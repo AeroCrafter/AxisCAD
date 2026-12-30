@@ -21,6 +21,7 @@ final class ViewGuides:NSView {
         }
         view.drawPlanes()
         view.drawPropertyMarker()
+        view.drawFilletMarkers()
         let c=CGPoint(x:62,y:62)
         for (i,dir) in [SCNVector3(1,0,0),SCNVector3(0,1,0),SCNVector3(0,0,1)].enumerated(){
             let d=view.cameraNode.convertVector(dir,from:nil)

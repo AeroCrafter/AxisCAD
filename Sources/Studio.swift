@@ -36,6 +36,13 @@ final class Studio:ObservableObject {
             #endif
         }
     }
+    @Published var ambientOcclusion=UserDefaults.standard.bool(forKey:"AxisAmbientOcclusion") {
+        didSet{
+            #if !AXIS_TEST
+            UserDefaults.standard.set(ambientOcclusion,forKey:"AxisAmbientOcclusion")
+            #endif
+        }
+    }
     @Published var sectionView=false
     @Published var sectionBodies=[Piece]()
     @Published var sectionAxis=1
@@ -66,6 +73,7 @@ final class Studio:ObservableObject {
     @Published var slotSizing=false
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
+    @Published var edgeError:String?
     @Published var previewID=0
     @Published var wireframe=false
     var sketchUndo=[(Feature,Bool)](),sketchRedo=[(Feature,Bool)]()
@@ -206,7 +214,8 @@ final class Studio:ObservableObject {
         ("加强筋支座","rib",Project.ribbedBracket),
         ("方程式安装板","equations",Project.equationPlate),
         ("斜顶板支座","pad",Project.inclinedSupport),
-        ("双向旋转弯座","revolve",Project.returnBend)
+        ("双向旋转弯座","revolve",Project.returnBend),
+        ("变半径握柄","fillet",Project.variableGrip)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -316,6 +325,7 @@ final class Studio:ObservableObject {
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
         if pickBodyReference(pick) || selectMachining(pick){return}
+        if pickingBlendEdge{pickBlendEdge(pick);return}
         if pickingTurn != nil{chooseTurn(pick);return}
         if pickingLimit{chooseEndFace(pick);return}
         if let hit=pick,let item=doc.features.first(where:{$0.id==hit.id}),selectGuide(item){return}

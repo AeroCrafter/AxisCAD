@@ -50,6 +50,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var finish:Finish?
     var sourcePose:[Double]?
     var draftFaces:[Int]?
+    var blendPoints:[FilletStation]?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -80,6 +81,10 @@ struct Feature: Codable, Identifiable, Equatable {
         out["other"]=other;out["skip"]=skip;out["color"]=color
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
+        if variableBlend,let points=blendPoints,!points.isEmpty{
+            if let error=blendError{throw StatusError(error)}
+            out["blendPoints"]=points.map{["percent":$0.percent,"radius":$0.radius]}
+        }
         if hasRotationRefs{out["revolveRefs"]=try turnRecord()}
         out["file"]=file;out["openings"]=openings ?? []
         out["contours"]=loops
@@ -87,6 +92,7 @@ struct Feature: Codable, Identifiable, Equatable {
     }
     var summary:String {
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if variableBlend{return "R "+fmt(p["r"] ?? 1)+" → "+fmt(p["r2"] ?? 2)+"  ·  "+String(blendPoints?.count ?? 0)+" 个控制点"}
         if bodyOperation{return toolSummary}
         if kind=="sketch" && profileIndex==6{return "中心距 "+fmt(p["span"] ?? 20)+"   宽 "+fmt(p["d"] ?? 10)}
         if kind=="sketch" && profileIndex==7{return "\(polygonSides) 边   Ø "+fmt(p["d"] ?? 10)}

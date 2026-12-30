@@ -121,6 +121,7 @@ struct DesktopMenu:View{
                     Toggle("工具栏   F10",isOn:$s.ribbonVisible)
                     Toggle("选择过滤器   F5",isOn:$s.showFilters)
                     Toggle("阴影",isOn:$s.shadows)
+                    Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
                 }
                 Menu("插入"){
                     Menu("凸台/基体"){items(["pad","revolve","sweep","loft"])}
@@ -185,6 +186,7 @@ struct DesktopOptions:View{
             Toggle("D 直接打开快捷尺寸",isOn:$direct)
             Toggle("带边线上色",isOn:$s.drawEdges)
             Toggle("上色模式中显示阴影",isOn:$s.shadows)
+            Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
             Toggle("显示选择过滤器",isOn:$s.showFilters)
             Divider()
             HStack{Spacer();Button("确定"){s.panel=""}.keyboardShortcut(.defaultAction)}

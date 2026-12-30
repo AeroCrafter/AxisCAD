@@ -81,6 +81,12 @@ extension Feature {
             let label=k=="pitch" && kind=="helix" ? "螺距":(labels[k] ?? dimNames[k] ?? k)
             add(k,label,EquationValue(n,a || scalar ? 0:1,a ? 1:0),integer:countKeys.contains(k))
         }
+        if variableBlend{
+            for (index,point) in (blendPoints ?? []).enumerated(){
+                add(point.positionKey,"控制点 \(index+1) 位置 %",EquationValue(point.percent,0))
+                add(point.radiusKey,"控制点 \(index+1) 半径",EquationValue(point.radius,1))
+            }
+        }
         if sketchID==nil {
             for r in net?.pointRules ?? relations ?? [] where [3,4,5,9,14,15].contains(r.type){
                 add("relation."+r.id,r.description,r.type==9 ? EquationValue(r.goal,0,1):EquationValue(r.goal,1))
@@ -101,6 +107,11 @@ extension Feature {
             let key=String(target.key.dropFirst(5))
             guard let i=net?.links.firstIndex(where:{$0.id.uuidString==key}) else{throw StatusError("找不到引用的草图尺寸。")}
             net?.links[i].value=value
+        }else if target.key.hasPrefix("filletPosition.") || target.key.hasPrefix("filletRadius."){
+            guard variableBlend,let i=blendPoints?.firstIndex(where:{$0.radiusKey==target.key || $0.positionKey==target.key}) else{
+                throw StatusError("找不到引用的圆角控制点。")
+            }
+            if target.key.hasPrefix("filletPosition."){blendPoints?[i].percent=value}else{blendPoints?[i].radius=value}
         }else{p[target.key]=value}
     }
 }

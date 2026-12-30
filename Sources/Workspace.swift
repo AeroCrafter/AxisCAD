@@ -326,6 +326,7 @@ struct HeadsUp:View{
             }label:{drop("scene","photo")}.help("应用布景")
             Menu{
                 Toggle("上色模式中显示阴影",isOn:$s.shadows)
+                Toggle("环境光遮蔽",isOn:$s.ambientOcclusion)
                 Button("材质预览"){s.drawEdges=false;s.wireframe=false;s.ghost=false;s.sceneStyle=2}
                 Toggle("显示边线",isOn:$s.drawEdges)
                 Toggle("显示选择过滤器",isOn:$s.showFilters)

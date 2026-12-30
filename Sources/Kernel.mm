@@ -438,7 +438,8 @@ static vector<P> samples(const TopoDS_Edge&e){
     try{GCPnts_TangentialDeflection g(c,.13,.025,4);for(int i=1;i<=g.NbPoints();i++)a.push_back(g.Value(i));}catch(...){}
     return a;
 }
-static Shape adjust(Shape s,NSString*what,D f){
+#include "FilletControl.hpp"
+static Shape adjust(Shape s,NSString*what,D f,NSMutableArray *markers=nil,NSMutableArray *created=nil){
     D p=f[@"p"];string kind=str(what);Plane pl(f);
     if(kind=="push"||kind=="resize"){
         auto face=TopoDS::Face(at(s,TopAbs_FACE,val(p,@"face",-1)));
@@ -509,11 +510,10 @@ static Shape adjust(Shape s,NSString*what,D f){
         for(auto &e:selected){
             if(val(p,@"variable")){
                 need(selector==0 && !BRep_Tool::IsClosed(e),"变半径圆角需选取一条非闭合边");
-                const double r2=pos(p,@"r2",2);
-                if(val(p,@"flipEnds"))a.Add(r2,r,e);else a.Add(r,r2,e);
+                variableFillet(a,e,f,r,markers);
             }else a.Add(r,e);
         }
-        a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return a.Shape();
+        a.Build();need(a.IsDone(),"圆角失败，请减小半径或改选边");return finishEdges(a,selected,created);
     }
     BRepFilletAPI_MakeChamfer a(s);
     for(auto &e:selected){
@@ -537,7 +537,7 @@ static Shape adjust(Shape s,NSString*what,D f){
             a.AddDA(r,angle*M_PI/180.,e,base);
         }
     }
-    a.Build();need(a.IsDone(),"倒角失败，请减小尺寸或改选边");return a.Shape();
+    a.Build();need(a.IsDone(),"倒角失败，请减小尺寸或改选边");return finishEdges(a,selected,created);
 }
 static Shape mate(const Shape&sh,const Shape&ref,D p){
     auto f1=TopoDS::Face(at(sh,TopAbs_FACE,val(p,@"face",-1))),f2=TopoDS::Face(at(ref,TopAbs_FACE,val(p,@"ref",-1)));
@@ -1056,6 +1056,22 @@ static D flow(const Shape&body,D args){
                 auto result=terminatedShape(_steps[before-1],f);
                 need(valid(result),"请检查终止条件。");
                 return @{@"mesh":tessellate(result)};
+            }
+            if([action isEqual:@"edgePreview"]){
+                D f=args[@"feature"];
+                need([f[@"kind"] isEqual:@"fillet"] || [f[@"kind"] isEqual:@"chamfer"],"请选择圆角或倒角。");
+                int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"请选择要加工的实体边线。");
+                auto shape=get(_steps[before-1],str(f[@"target"])).s;
+                NSMutableArray *markers=[NSMutableArray array];
+                NSMutableArray *created=[NSMutableArray array];
+                auto result=adjust(shape,f[@"kind"],f,markers,created);
+                need(valid(result),"边线加工失败，请检查尺寸或控制点。");
+                NSMutableDictionary *mesh=[tessellate(result) mutableCopy];
+                mesh[@"blendMarkers"]=markers;
+                mesh[@"newFaces"]=created;
+                mesh[@"blendPath"]=blendPath(shape,f,markers);
+                return @{@"mesh":mesh};
             }
             if([action isEqual:@"draftPreview"] || [action isEqual:@"directPreview"]){
                 D f=args[@"feature"];

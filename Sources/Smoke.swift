@@ -295,7 +295,9 @@ func smoke(_ s:Studio,folder:String){
         return
     }
     let rotationOnly=ProcessInfo.processInfo.environment["AXIS_REVOLVE_TEST"]==folder
-    var i = rotationOnly ? 145:-24
+    let filletOnly=ProcessInfo.processInfo.environment["AXIS_FILLET_TEST"]==folder
+    var i = filletOnly ? 153:(rotationOnly ? 145:-24)
+    if filletOnly{s.openSample(18)}
     if rotationOnly{s.openSample(17)}
     let source=dir.appendingPathComponent("Mount.axis")
     let multi=dir.appendingPathComponent("fixture.step")
@@ -1385,6 +1387,95 @@ func smoke(_ s:Studio,folder:String){
             case 152:
                 precondition(s.doc.features[3].revolveRefs?["back"]?.kind == .plane)
                 print("PASS two-sided revolution, model vertex snap, planar and offset stops, actual preview, undo, archive and upstream edit")
+                s.dirty=false;s.openSample(18)
+            case 153:
+                precondition(s.parts.count==1 && s.doc.fileRevision==15)
+                let v=s.kernel.request(["action":"mass","keys":["grip"]])["volume"] as! Double
+                precondition(abs(v-56761.59)<0.08)
+                s.url=dir.appendingPathComponent("Grip.axis")
+                s.archive()
+                let saved=s.kernel.request(["action":"export","format":"step","keys":["grip"],"file":dir.appendingPathComponent("Grip.step").path])
+                precondition(saved["error"]==nil)
+                record(dir,"grip")
+                s.ambientOcclusion=true
+                s.edit(s.doc.features[1])
+            case 154:
+                let mesh=s.previewMesh!
+                let points=mesh["blendMarkers"] as! [Dict]
+                precondition(points.count==5 && s.edgeError==nil)
+                record(dir,"grip-edit")
+                let view=findView(window!.contentView!)!
+                precondition(view.cameraNode.camera?.screenSpaceAmbientOcclusionIntensity==0)
+                let center=view.projection.project(SIMD3(0.0,-18,16))
+                let handle=view.filletHandle(at:center)!
+                handle.move(s,to:view.projection.project(SIMD3(6.0,-18,16)))
+                precondition(s.draft?.blendPoints?[1].percent==56)
+                s.draft?.blendPoints?[1].radius=8
+                s.draft?.p["flipEnds"]=1
+            case 155:
+                let marks=s.previewMesh!["blendMarkers"] as! [Dict]
+                let center=marks[2]["point"] as! [Double]
+                precondition(abs(center[0]+6)<1e-5)
+                record(dir,"grip-edit-reversed")
+                s.apply()
+            case 156:
+                precondition(s.doc.features[1].blendPoints?[1].radius==8)
+                let view=findView(window!.contentView!)!
+                precondition((view.cameraNode.camera?.screenSpaceAmbientOcclusionIntensity ?? 0)>0)
+                record(dir,"grip-ambient")
+                s.ambientOcclusion=false
+                s.url=dir.appendingPathComponent("GripReversed.axis")
+                s.archive()
+                let saved=s.kernel.request(["action":"export","format":"step","keys":["grip"],"file":dir.appendingPathComponent("GripReversed.step").path])
+                precondition(saved["error"]==nil)
+                s.historyStep(false)
+            case 157:
+                precondition(s.doc.features[1].blendPoints?[1].percent==50 && s.doc.features[1].p["flipEnds"]==nil)
+                s.dirty=false;s.open(dir.appendingPathComponent("GripReversed.axis"))
+            case 158:
+                precondition(s.doc.revision==15 && s.doc.features[1].blendPoints?[1].percent==56)
+                var next=s.doc
+                let mid=next.features[1].blendPoints![1]
+                next.equations=[DesignRule(target:EquationTarget("edge",mid.radiusKey),input:"6mm"),
+                                DesignRule(target:EquationTarget("edge",mid.positionKey),input:"51")]
+                next.features[1].blendPoints?.reverse()
+                try! next.applyEquations()
+                precondition(next.features[1].blendPoints!.first{$0.id==mid.id}?.radius==6)
+                next.features[1].blendPoints?.removeAll{$0.id==mid.id}
+                precondition(!next.computedRules(next.equations!).error.isEmpty)
+                var edited=s.doc
+                edited.features[0].p["w"]=120
+                s.rebuild(edited)
+            case 159:
+                let v=s.kernel.request(["action":"mass","keys":["grip"]])["volume"] as! Double
+                precondition(v>67000 && v<69000)
+                s.edit(s.doc.features[1])
+                s.draft?.blendPoints?[1].percent=24
+            case 160:
+                precondition(s.draft?.blendError != nil && s.previewMesh==nil)
+                s.cancel()
+                s.dirty=false
+                s.rebuild(Project(features:[s.doc.features[0]]),mode:3,fit:true)
+            case 161:
+                s.select(Pick(id:"grip",face:5,point:[0,-18,16]))
+                s.trigger("fillet")
+                s.draft?.p["variable"]=1
+                s.draft?.p["edges"]=0
+                s.draft?.p["r2"]=4
+                let hit=s.filtered(Pick(id:"grip",face:5,point:[0,-18,16]),tolerance:0.1)
+                s.select(hit)
+                precondition(s.draft?.p["edge"]==4)
+                s.draft?.addBlendPoint()
+                precondition(s.draft?.blendPoints?.first?.percent==50)
+                s.draft?.blendPoints?[0].radius=5
+            case 162:
+                precondition(s.previewMesh != nil && s.doc.features.count==1)
+                s.apply()
+            case 163:
+                precondition(s.doc.features.count==2 && s.doc.fileRevision==15)
+                precondition(findView(window!.contentView!)!.cameraNode.camera?.screenSpaceAmbientOcclusionIntensity==0)
+                print("PASS optional ambient occlusion and unoccluded edge previews")
+                print("PASS control point fillet, model drag, reversing, formulas by ID, undo, save, reopen, upstream width, validation and edge pick")
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }
