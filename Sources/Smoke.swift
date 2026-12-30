@@ -170,6 +170,63 @@ private func agentSmoke(_ s:Studio,_ dir:URL) {
 func smoke(_ s:Studio,folder:String){
     let dir=URL(fileURLWithPath:folder,isDirectory:true)
     verifyStartup(dir)
+    if ProcessInfo.processInfo.environment["AXIS_TOOLBAR_TEST"]==folder{
+        let simulated=[[["pad"],["sweep","loft"]],[["hole"]]]
+        let widths:[String:CGFloat]=["pad":65,"sweep":156,"loft":156,"hole":222]
+        let reduced=CommandLayout.fit(simulated,ends:widths,available:170)
+        precondition(reduced.width==66 && reduced.hidden==[[["sweep","loft"]],[["hole"]]])
+        precondition(CommandLayout.fit(simulated,ends:widths,available:228).hidden.isEmpty)
+        let store=CommandLayout.preferences
+        var test=CommandLayout()
+        precondition(test.visible==tabOrder && test.groups(0)==CommandLayout.standardGroups(0))
+        precondition(CommandLayout.decode(Data([78]))==test)
+        precondition(test.adjacent(to:0,back:true,sketch:false)==5)
+        var malformed=CommandLayout()
+        malformed.order=[-3,0,0,6,85];malformed.hidden=Set(tabOrder)
+        malformed.custom=[0:["pad","pad","unknown"]];malformed.size=40
+        let checked=CommandLayout.decode(malformed.encoded)
+        precondition(checked.visible==[0] && checked.commands(0)==["pad"] && checked.size==2)
+        test.move(4,by:-1);test.show(6,false)
+        precondition(!test.visible.contains(6) && test.available(sketch:true).contains(6))
+        test.put("equations",on:0,at:0);test.put("equations",on:0,at:1)
+        test.remove("loft",on:0);test.size=2
+        precondition(CommandLayout.decode(test.encoded)==test)
+        precondition(test.commands(0).filter{$0=="equations"}.count==1 && !test.commands(0).contains("loft"))
+        precondition(test.groups(0).flatMap{$0.flatMap{$0}}==test.commands(0))
+        precondition(test.adjacent(to:0,back:false,sketch:false)==1)
+        store.set(test.encoded,forKey:CommandLayout.storage)
+        store.set(false,forKey:"AxisCompactCommands")
+        precondition(CommandLayout.current==test)
+        s.rebuild(Project.returnBend(),mode:3,fit:true){
+            Task{@MainActor in
+                let window=s.ownerWindow ?? NSApp.windows.first{$0.isVisible && $0.frame.width>800}!
+                window.setContentSize(NSSize(width:960,height:665))
+                try? await Task.sleep(nanoseconds:500_000_000)
+                record(dir,"narrow")
+                let down=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.control,
+                    timestamp:0,windowNumber:window.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",
+                    isARepeat:false,keyCode:121)!
+                window.makeFirstResponder(nil)
+                precondition(s.handleKey(down,window:window) && s.tab==1)
+                s.tab=0;s.panel="customize"
+                try? await Task.sleep(nanoseconds:500_000_000)
+                panelSnapshot(window.attachedSheet!,dir.appendingPathComponent("customize.png"))
+                s.panel=""
+                try? await Task.sleep(nanoseconds:350_000_000)
+                s.panelData=["commands":true];s.panel="customize"
+                try? await Task.sleep(nanoseconds:500_000_000)
+                panelSnapshot(window.attachedSheet!,dir.appendingPathComponent("commands.png"))
+                s.panel="";store.set(true,forKey:"AxisCompactCommands")
+                try? await Task.sleep(nanoseconds:500_000_000)
+                record(dir,"compact")
+                precondition(s.doc.features.count==6 && !s.dirty && s.history.isEmpty)
+                store.removePersistentDomain(forName:CommandLayout.testDomain)
+                print("PASS command layout validation and round trip, hidden tabs, grouping, page shortcut, narrow window, no document mutations")
+                fflush(stdout);exit(0)
+            }
+        }
+        return
+    }
     if ProcessInfo.processInfo.environment["AXIS_ART_TEST"]==folder{
         Task{@MainActor in
             var catalog=Set<Data>()

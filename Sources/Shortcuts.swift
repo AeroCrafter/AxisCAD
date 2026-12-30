@@ -147,8 +147,7 @@ extension Studio {
         guard !e.isARepeat else{return false}
         if ctrl {
             if code==116 || code==121 {
-                let i=tabOrder.firstIndex(of:tab) ?? 0
-                tab=tabOrder[(i+(code==116 ? -1:1)+tabOrder.count)%tabOrder.count];return true
+                tab=CommandLayout.current.adjacent(to:tab,back:code==116,sketch:sketching);return true
             }
             switch key{
             case "n" where !shift:chooseDocument()

@@ -16,7 +16,7 @@ REFERENCE = dict(
     push=538, linear=18, radial=73, revolve=24, revolveCut=48, sweep=64, sweepCut=65,
     loft=25, loftCut=82, surface=106, offset=105, helix=94, reference=23, rib=125,
     thicken=97, section=306, split=397, heal=393, scale=350, dome=137, boolean=407,
-    material=501, measure=92, mass=343, collision=344, drawing=461, flat=138,
+    curve=128, paint=2821, material=501, measure=92, mass=343, sectionProps=383, equations=51, collision=344, drawing=461, flat=138,
     move=20, insert=13, fix=957, mate=90, explode=135, isolate=2726, bom=88,
 )
 GROUPS = [
@@ -24,11 +24,13 @@ GROUPS = [
     ("零件与曲面", "pad cut push hole fillet chamfer shell draft linear radial mirror boolean revolveCut sweepCut loftCut paint scale instant reference curve loft sweep revolve surface offset sphere section helix rib split dome heal thicken intersect"),
     ("钣金", "sheet strip flat flatDXF"),
     ("装配", "insert fix duplicate move mate explode isolate collision"),
-    ("评估与外观", "measure mass material flow flow3 dim"),
+    ("评估与外观", "measure mass sectionProps equations material flow flow3 dim"),
     ("出图与交换", "drawing group step assembly iges stl brep bom"),
 ]
 CATEGORY = {key: group for group, names in GROUPS for key in names.split()}
 LIMITS = {
+    "equations": "命令检查只验证变量驱动深度。四种板宽的几何与读回请另见方程式测试。",
+    "sectionProps": "命令检查使用单一平面。带孔及共面区域另由几何测试覆盖。",
     "group": "只检查保存面板。未在 Windows 上打开或重建输出文件。",
     "material": "仅检查面板打开，未测每种材料。", "instant": "只检查开关状态。",
     "smart": "本行检查边线选取和输入框。尺寸写入与撤销另做窗口测试。",
@@ -49,7 +51,7 @@ def main():
     names={}
     if args.sp5:
         body=args.sp5.read_text(encoding="utf-8-sig").split("enum swCommands_e",1)[1].split("}",1)[0]
-        names={int(i):n for n,i in re.findall(r"swCommands_(\w+)\s*=\s*(\d+)",body)}
+        names={int(i):n for n,i in re.findall(r"swCommands_(\w+)\s*=\s*(-?\d+)",body)}
     with args.results.open(encoding="utf-8-sig") as f:
         rows=list(csv.DictReader(f,delimiter="\t"))
     keys=[r["命令"] for r in rows]

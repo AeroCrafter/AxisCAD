@@ -134,6 +134,7 @@ struct DesktopMenu:View{
                     ForEach(toolset[4]){t in Button(t.title){s.trigger(t.id)}}
                     Divider()
                     Button("快捷键"){s.taskPane="快捷键"}
+                    Button("自定义…"){s.panel="customize"}
                     Button("选项…"){s.panel="options"}
                 }
                 Menu("窗口"){
@@ -164,7 +165,7 @@ struct DesktopOptions:View{
     @AppStorage("AxisHideStartup") private var hideLogo=false
     @AppStorage("AxisStartupPage") private var initialPage=0
     @AppStorage("AxisMenuPinned") private var pinned=true
-    @AppStorage("AxisCompactCommands") private var compact=false
+    @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) private var compact=false
     @AppStorage("AxisDirectD") private var direct=false
     var body:some View{
         VStack(alignment:.leading,spacing:11){

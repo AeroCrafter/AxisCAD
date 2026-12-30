@@ -211,18 +211,38 @@ struct TriangleMenuMark:View{
     var body:some View{Image(systemName:"arrowtriangle.down.fill").font(.system(size:6)).foregroundStyle(ink).frame(width:11,height:15)}
 }
 
+private struct ButtonEnds:PreferenceKey{
+    static var defaultValue:[String:CGFloat]{[:]}
+    static func reduce(value:inout [String:CGFloat],nextValue:()->[String:CGFloat]){
+        value.merge(nextValue(),uniquingKeysWith:{_,last in last})
+    }
+}
+private extension View{
+    func measureButton(_ keys:[String])->some View{
+        background(GeometryReader{g in
+            let end=g.frame(in:.named("command-buttons")).maxX
+            Color.clear.preference(key:ButtonEnds.self,value:Dictionary(keys.map{($0,end)},uniquingKeysWith:{a,_ in a}))
+        })
+    }
+}
+
 struct CommandBar:View {
     @ObservedObject var s:Studio
-    @AppStorage("AxisCompactCommands") var compact=false
-    var groups:[[[String]]] {
-        switch s.tab {
-        case 0:return [[["pad"],["revolve"],["sweep","loft","surface"]],[["cut"],["hole"],["revolveCut"],["sweepCut","loftCut","push"]],[["fillet"],["linear"],["rib","draft","shell"],["intersect","mirror","chamfer"]],[["reference"],["curve","helix"]],[["instant"]],[["boolean","radial","scale"],["dome","split","heal"]]]
-        case 3:return [[["insert"],["mate"],["linear"],["move"]],[["duplicate","fix","isolate"],["hole","boolean","reference"]],[["explode"],["collision"],["bom"]],[["drawing"],["instant"]]]
-        case 6:return [[["sketch"],["smart"]],[["line","rect","centerRect"],["circle","arc","ellipse"],["slot","centerSlot","polygon"],["spline","construction","snap"]],[["trim"],["extend","sketchFillet","sketchOffset"],["convert","convertAll","solve"],["addRelation","relations","autoRelations"]],[["pad"],["cut"]]]
-        default:return [toolset[s.tab].map{[$0.id]}]
-        }
+    @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) var compact=false
+    @AppStorage(CommandLayout.storage,store:CommandLayout.preferences) private var settings=Data()
+    @State private var ends=[String:CGFloat]()
+    private var plan:CommandLayout{CommandLayout.decode(settings)}
+    private func retainAvailableTab(){
+        let visible=plan.available(sketch:s.sketching)
+        if !visible.contains(s.tab){s.tab=visible.first ?? 0}
     }
-    func item(_ id:String,_ small:Bool)->some View{
+    private func setVisible(_ i:Int,_ on:Bool){
+        var next=plan;next.show(i,on)
+        settings=next.encoded
+        let visible=next.available(sketch:s.sketching)
+        if !visible.contains(s.tab){s.tab=visible.first ?? 0}
+    }
+    func item(_ id:String,_ small:Bool,_ level:CGFloat)->some View{
         let t=tool(id)
         let assemblyTitles=["insert":"插入\n零部件","linear":"线性零部件\n阵列","move":"移动\n零部件","duplicate":"复制零部件","fix":s.focus.map{s.isFixed($0.id) ? "浮动":"固定"} ?? "固定 / 浮动","isolate":"隔离","boolean":"组合","explode":"爆炸视图","collision":"干涉检查","bom":"材料\n明细表"]
         let title=id=="group" ? "保存为\n."+s.saveExtension:s.tab==3 ? (assemblyTitles[id] ?? t.title):id=="sketch" ? (s.sketching ? "退出草图":s.tab==6 ? "草图绘制":"草图"):t.title
@@ -232,26 +252,86 @@ struct CommandBar:View {
             || (id=="snap" && s.snap) || id==s.adjustment.command || (id=="construction" && s.draft?.construction==true)
         let label=title.replacingOccurrences(of:"异型孔向导",with:"异型孔\n向导").replacingOccurrences(of:"参考几何体",with:"参考\n几何体").replacingOccurrences(of:"凸台/基体",with:"\n凸台/基体").replacingOccurrences(of:"显示/删除几何关系",with:"显示/删除\n几何关系")
         return Button{s.trigger(id)}label:{
-            if compact{CommandIcon(id:id,size:21).frame(width:31,height:29)}
-            else if small{HStack(spacing:4){CommandIcon(id:id,size:17);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:s.tab==3 ? 105 : ["centerSlot","convert","convertAll","relations","addRelation","autoRelations"].contains(id) ? 112:76,height:21).padding(.leading,3)}
-            else{VStack(spacing:3){CommandIcon(id:id,size:22);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48).frame(height:66)}
+            if compact{CommandIcon(id:id,size:21+5*level).frame(width:31+5*level,height:29+5*level)}
+            else if small{HStack(spacing:4){CommandIcon(id:id,size:17+3*level);Text(id=="helix" ? "螺旋线":title).lineLimit(1);Spacer(minLength:1)}.frame(width:3*level+(s.tab==3 ? 105 : ["centerSlot","convert","convertAll","relations","addRelation","autoRelations"].contains(id) ? 112:76),height:21+3*level).padding(.leading,3)}
+            else{VStack(spacing:3){CommandIcon(id:id,size:22+6*level);Text(label).multilineTextAlignment(.center).frame(height:31,alignment:.top)}.padding(.horizontal,4).frame(minWidth:48+4*level).frame(height:66+9*level)}
         }.buttonStyle(ToolButtonStyle(active:active || (id=="instant" && s.instant3D))).help(title+"  "+t.key).accessibilityLabel(title)
     }
-    var body:some View{
-        VStack(alignment:.leading,spacing:0){
-            ScrollView(.horizontal,showsIndicators:false){
-                HStack(spacing:4){
-                    ForEach(groups.indices,id:\.self){i in
-                        if i>0{Divider().padding(.vertical,3)}
-                        ForEach(groups[i],id:\.self){column in
-                            if compact {ForEach(column,id:\.self){id in item(id,false)}}
-                            else {VStack(alignment:.leading,spacing:0){ForEach(column,id:\.self){id in item(id,column.count>1)}}}
-                        }
+    private func buttons(_ groups:[[[String]]],_ scale:CGFloat)->some View{
+        HStack(spacing:4){
+            ForEach(groups.indices,id:\.self){i in
+                if i>0{Divider().padding(.vertical,3)}
+                ForEach(groups[i],id:\.self){column in
+                    if compact {ForEach(column,id:\.self){id in item(id,false,scale).measureButton([id])}}
+                    else {VStack(alignment:.leading,spacing:0){ForEach(column,id:\.self){id in item(id,column.count>1,scale)}}.measureButton(column)}
+                }
+            }
+        }.padding(.horizontal,7).fixedSize(horizontal:true,vertical:false)
+        .coordinateSpace(name:"command-buttons")
+        .onPreferenceChange(ButtonEnds.self){value in
+            if !value.isEmpty && value != ends{ends=value}
+        }
+    }
+    private func overflow(_ groups:[[[String]]])->some View{
+        Menu{
+            ForEach(groups.indices,id:\.self){i in
+                if i>0{Divider()}
+                ForEach(groups[i].flatMap{$0},id:\.self){id in
+                    Button(tool(id).title){s.trigger(id)}
+                }
+            }
+        }label:{
+            Image(systemName:"chevron.right.2").font(.system(size:11,weight:.medium)).frame(width:23)
+                .frame(maxHeight:.infinity).background(barColor)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:true,vertical:false)
+        .help("查看其余“"+tabs[s.tab]+"”命令").accessibilityLabel("更多命令")
+    }
+    private var menu:some View{
+        Group{
+            Menu("选项卡"){
+                ForEach(plan.order,id:\.self){i in
+                    Toggle(tabs[i],isOn:Binding(get:{!plan.hidden.contains(i)},set:{setVisible(i,$0)}))
+                        .disabled(!plan.hidden.contains(i) && plan.visible.count==1)
+                }
+            }
+            Toggle("使用带文字的大按钮",isOn:Binding(get:{!compact},set:{compact = !$0}))
+            Menu("图标大小"){
+                ForEach(CommandLayout.sizeNames.indices,id:\.self){i in
+                    Button{
+                        var next=plan;next.size=i;settings=next.encoded
+                    }label:{
+                        if plan.size==i{Label(CommandLayout.sizeNames[i],systemImage:"checkmark")}
+                        else{Text(CommandLayout.sizeNames[i])}
                     }
-                }.padding(.horizontal,7)
-            }.frame(height:compact ? 34:75).background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)
+                }
+            }
+            Divider()
+            Button("自定义…"){s.panel="customize"}
+            Button("隐藏工具栏  F10"){s.ribbonVisible=false}
+        }
+    }
+    var body:some View{
+        let layout=plan
+        let groups=layout.groups(s.tab)
+        let scale=CGFloat(layout.size)
+        VStack(alignment:.leading,spacing:0){
+            GeometryReader{bounds in
+                let fit=CommandLayout.fit(groups,ends:ends,available:bounds.size.width)
+                HStack(spacing:0){
+                    buttons(groups,scale)
+                        .frame(width:fit.width,alignment:.leading)
+                        .clipped().contentShape(Rectangle())
+                    Spacer(minLength:0)
+                    if !fit.hidden.isEmpty{
+                        Divider()
+                        overflow(fit.hidden).frame(width:26).background(barColor)
+                    }
+                }.frame(width:bounds.size.width,alignment:.leading)
+            }
+            .frame(height:compact ? 34+5*scale:75+9*scale)
+            .background(Color(nsColor:rgb("F7F7F7"))).border(lineColor)
             HStack(spacing:0){
-                ForEach(tabOrder,id:\.self){i in
+                ForEach(layout.available(sketch:s.sketching),id:\.self){i in
                     Button{s.tab=i}label:{
                         Text(tabs[i]).fontWeight(s.tab==i ? .medium:.regular).padding(.horizontal,13).frame(height:21)
                             .background(s.tab==i ? Color(nsColor:rgb("F7F7F7")):Color(nsColor:rgb("DEDEDE"))).border(lineColor)
@@ -259,9 +339,14 @@ struct CommandBar:View {
                     }.buttonStyle(.plain).offset(y:-1)
                 }
                 Spacer()
-                Button{compact.toggle()}label:{Image(systemName:compact ? "chevron.down":"chevron.up").frame(width:23,height:20)}.buttonStyle(.plain).help("切换大按钮与紧凑工具栏")
+                Button{compact.toggle()}label:{Image(systemName:compact ? "chevron.down":"chevron.up").frame(width:23,height:20)}
+                    .buttonStyle(.plain).help("切换带文字的大按钮与紧凑工具栏")
             }.padding(.horizontal,5)
         }.font(.system(size:12)).background(barColor)
-        .contextMenu{Toggle("紧凑按钮",isOn:$compact);Button("隐藏工具栏  F10"){s.ribbonVisible=false}}
+            .contextMenu{menu}
+            .onAppear{retainAvailableTab()}
+            .onChange(of:settings){_,_ in retainAvailableTab()}
+            .onChange(of:s.sketching){_,_ in retainAvailableTab()}
+            .onChange(of:s.tab){_,_ in retainAvailableTab()}
     }
 }
