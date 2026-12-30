@@ -59,6 +59,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var blendPoints:[FilletStation]?
     var extraEdges:[ExtraEdge]?
     var shellFaces:[ShellFace]?
+    var mirrorSpec:MirrorDefinition?
     var revolveRefs:[String:RotationReference]?
     var guides:GuideLinks?
     var sketchID:String?
@@ -133,6 +134,9 @@ struct Feature: Codable, Identifiable, Equatable {
     var summary:String {
         if kind=="sketch",let convertInner{return convertInner ? "在边线上 · 所有环":"在边线上 · 外环"}
         if kind=="sketch",let net{return "\(net.edges.count) 条曲线 · \(net.relationCount) 项关系"}
+        if let spec=mirrorSpec{
+            return spec.group.title+" "+String(spec.selectedCount)+" · "+String(spec.instances)+" 个镜向位置"
+        }
         if kind=="shell",shellFaces != nil{
             let mode=shellOpenings.isEmpty ? "封闭":String(shellOpenings.count)+" 个开口"
             return mode+" · "+fmt(p["t"] ?? 1)+" mm"+(p["outward"]==1 ? " 向外":"")

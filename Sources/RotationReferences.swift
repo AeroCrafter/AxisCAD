@@ -218,9 +218,9 @@ extension Project {
 }
 
 extension Studio {
-    func priorReference(_ hit:Pick,for op:Feature)throws->(Pick,[Double]){
+    func priorReference(_ hit:Pick,for op:Feature,featureFace:Bool=false)throws->(Pick,[Double]){
         let position=doc.activeFeatures.firstIndex(where:{$0.id==op.id}) ?? doc.activeCount
-        let result=kernel.request(["action":"referencePick","before":position,"id":hit.id,"face":hit.face,
+        let result=kernel.request(["action":"referencePick","before":position,"featureFace":featureFace,"id":hit.id,"face":hit.face,
                                    "vertex":hit.vertex,"edge":hit.edge,"point":hit.point])
         if let error=result["error"] as? String{throw StatusError(error)}
         var revised=hit

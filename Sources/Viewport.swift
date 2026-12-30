@@ -234,9 +234,9 @@ final class OrbitView:MouseViewport {
                     previewOutline.geometry=surface(lines,nil,rgb("24384C"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
                 }
-            }else if s.draft?.kind=="shell"{
-                preview.opacity=0.78
-                preview.geometry?.firstMaterial?.isDoubleSided=true
+            }else if s.draft?.kind=="shell" || (s.draft?.mirrorSpec != nil && (data["newFaces"] as? [Int] ?? []).isEmpty){
+                preview.opacity=s.draft?.mirrorReplaces==true ? 1:0.78
+                preview.geometry?.firstMaterial?.isDoubleSided = !replacing
                 if let lines=data["lines"] as? Data,!lines.isEmpty{
                     previewOutline.geometry=surface(lines,nil,rgb("6F5830"))
                     previewOutline.geometry?.firstMaterial?.writesToDepthBuffer=false
@@ -405,8 +405,18 @@ final class OrbitView:MouseViewport {
         floorGrid.isHidden = !s.grid || s.sketching
         let key="\(s.doc.documentProperties.shading)\(s.meshLines)\(s.sketching)\(s.draft?.id ?? "")\(s.wireframe)\(s.boxIDs)\(String(describing:s.focus))\(String(describing:s.second))\(s.morePicks)\(s.drawEdges)\(s.ghost)\(s.info["edge"] ?? "")"
         let painting = s.draft?.kind=="paint"
-        if key + (draftFocus ?? "") != lastShow || changedDisplay || isNew || s.exploded != lastExp || painting {
-            lastShow=key + (draftFocus ?? "");lastExp=s.exploded
+        var mirrorPreview=Set<String>()
+        if let op=s.draft,let spec=op.mirrorSpec,preview.geometry != nil{
+            if spec.replaces{
+                mirrorPreview=spec.group == .bodies ? Set(spec.bodies):[op.target]
+            }
+            if let edited=s.editing{
+                for body in s.parts where body.id==edited || body.id.hasPrefix(edited+"_"){mirrorPreview.insert(body.id)}
+            }
+        }
+        let previewKey=key+(draftFocus ?? "")+mirrorPreview.sorted().joined(separator:"/")
+        if previewKey != lastShow || changedDisplay || isNew || s.exploded != lastExp || painting {
+            lastShow=previewKey;lastExp=s.exploded
             arrow.geometry=nil;marker.isHidden=true
             selectedOutlines.forEach{$0.removeFromParentNode()};selectedOutlines.removeAll(keepingCapacity:true)
             let selections=BodySelection.collect(s)
@@ -421,7 +431,7 @@ final class OrbitView:MouseViewport {
             }
             for (id,n) in partNodes{
                 guard let p=renderMemo[id] else{continue}
-                n.isHidden=id==replacedPreviewID || downstream.contains(id)
+                n.isHidden=id==replacedPreviewID || downstream.contains(id) || mirrorPreview.contains(id)
                 let on = !s.sketching && s.focus?.id==id && s.draft?.usesCutter != true && !painting
                 let lo=p.lo,hi=p.hi
                 var off=zip(zip(lo,hi),focusPoint.array).map{($0.0+$0.1)*0.5-$1}

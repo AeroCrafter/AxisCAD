@@ -12,6 +12,7 @@ extension Feature {
     // including linked sketches, when rebuilding or previewing a pattern.
     func buildRecord(in project:Project,file:String="",previewTarget:Piece?=nil)throws->Dict{
         var record=try modelingRecord(file)
+        record["mirrorSpec"]=try mirrorRecord(project)
         try mergeGuideInputs(&record,project:project)
         if let previewTarget,cutter{record["previewBounds"]=[previewTarget.lo,previewTarget.hi]}
         if usesCutter {
@@ -154,6 +155,8 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        if revision>=24 || features.contains(where:{$0.mirrorSpec != nil}) ||
+            (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.mirrorSpec != nil})}){return 24}
         if revision>=23 || features.contains(where:{$0.shellFaces != nil}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.shellFaces != nil})}){return 23}
         if revision>=22 || features.contains(where:{$0.usesBoundaryGeometry}) ||

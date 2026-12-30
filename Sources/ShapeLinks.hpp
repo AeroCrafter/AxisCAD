@@ -106,6 +106,30 @@ struct Description {
         return best;
     }
 };
+// A mirror feature can copy a curved wall, although the mirror *plane*
+// must always be planar. Prefer topological identity over geometric matching
+// when editing an existing feature from a downstream view.
+static int priorFace(const Shape &shown,const Shape &prior,int index){
+    auto face=at(shown,TopAbs_FACE,index);
+    if(shown.IsSame(prior))return index;
+    int i=0;
+    for(TopExp_Explorer ex(prior,TopAbs_FACE);ex.More();ex.Next(),i++)
+        if(face.IsSame(ex.Current()))return i;
+    const Bounds bounds(prior);
+    const Description selected(face,Face,Bounds(shown));
+    int best=0,found=-1;
+    bool ambiguous=false;
+    i=0;
+    for(TopExp_Explorer ex(prior,TopAbs_FACE);ex.More();ex.Next(),i++){
+        const auto &candidate=ex.Current();
+        const Description field(candidate,Face,bounds);
+        int score=selected.match(field,candidate);
+        if(score>best){best=score;found=i;ambiguous=false;}
+        else if(score && score==best)ambiguous=true;
+    }
+    need(found>=0 && !ambiguous,"无法唯一确定上游特征面，请先回退再选取。");
+    return found;
+}
 struct Resolver {
     const Model &model;
     D stored;
@@ -224,6 +248,25 @@ static D bind(const Model &m,D f){
             }
             out[@"draftFaces"]=faces;
         }
+    }else if([kind isEqual:@"mirror"] && f[@"mirrorSpec"]){
+        NSMutableDictionary *spec=[f[@"mirrorSpec"] mutableCopy];
+        for(NSString *slot in @[@"planes",@"faces"]){
+            NSArray *refs=spec[slot];
+            bool plane=[slot isEqual:@"planes"];
+            need(refs.count<=(plane?2:256),"镜向参考面数量无效。");
+            NSMutableArray *bound=[NSMutableArray array];
+            for(D ref in refs){
+                if(plane && !ref[@"body"]){[bound addObject:ref];continue;}
+                NSString *key=[(plane?@"mirrorPlane.":@"mirrorFace.") stringByAppendingString:ref[@"id"] ?: @""];
+                double face=val(ref,@"face",-1);
+                need([ref[@"id"] length] && !r.next[key] && face>=0 && floor(face)==face,"镜向参考面标识无效。");
+                NSMutableDictionary *entry=[ref mutableCopy];
+                entry[@"face"]=@(r.resolve(key,plane?ref[@"body"]:target,Face,int(face)));
+                [bound addObject:entry];
+            }
+            if(refs)spec[slot]=bound;
+        }
+        out[@"mirrorSpec"]=spec;
     }else if([kind isEqual:@"shell"] && f[@"shellFaces"]){
         NSArray *rows=f[@"shellFaces"];
         need(rows.count<=512,"抽壳参考面过多。");

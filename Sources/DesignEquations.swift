@@ -82,6 +82,10 @@ extension Feature {
             let label=k=="pitch" && kind=="helix" ? "螺距":(labels[k] ?? dimNames[k] ?? k)
             add(k,label,EquationValue(n,a || scalar ? 0:1,a ? 1:0),integer:countKeys.contains(k))
         }
+        if let spec=mirrorSpec{
+            add("mirrorOffset","镜向面等距",EquationValue(p["mirrorOffset"] ?? 0,1))
+            if spec.planes.count==2{add("mirrorOffset2","第二镜向面等距",EquationValue(p["mirrorOffset2"] ?? 0,1))}
+        }
         for item in shellOverrides{
             if let t=item.thickness{add(item.dimension,item.title+" 厚度",EquationValue(t,1))}
         }

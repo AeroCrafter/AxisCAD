@@ -64,11 +64,14 @@ extension Project {
     func look(_ piece:Piece,editing:String?=nil,draft:Feature?=nil)->Look {
         // The kernel has already composited whole-body color changes. Start
         // from the generating feature so cancel and suppression restore it.
-        let base=features.first{$0.id==piece.id}?.color ?? piece.color
-        var result=Look(baseColor:shading(base))
-        for op in activeFeatures where op.kind=="paint" && op.target==piece.id {
-            result.apply(op.id==editing ? draft ?? op : op)
+        var owner=piece.id,chain=[Feature]()
+        for op in activeFeatures.reversed() where !op.skip{
+            if op.kind=="paint" && op.target==owner{chain.append(op)}
+            if let original=op.mirrorSpec?.sourceBody(of:owner,owner:op.id){owner=original}
         }
+        let base=features.first{$0.id==owner}?.color ?? piece.color
+        var result=Look(baseColor:shading(base))
+        for op in chain.reversed(){result.apply(op.id==editing ? draft ?? op : op)}
         if editing==nil,let op=draft,op.kind=="paint",op.target==piece.id,op.finish != nil{result.apply(op)}
         return result
     }

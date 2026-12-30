@@ -788,6 +788,7 @@ static Shape terminatedShape(const Model &model,D f){
     return makeShape(f[@"kind"],endReference(model,f),Shape(),&model);
 }
 #include "PatternKernel.hpp"
+#include "MirrorFeatures.hpp"
 static Shape placed(const Shape&shape,NSArray*values){
         if(!values.count)return shape;
         need(values.count==12,"固定位置数据不完整");
@@ -1130,6 +1131,7 @@ struct BoundaryStage {
 };
 @implementation AxisKernel {
     BoundaryStage _stage;
+    NSArray *_records;
     Model _current;
     std::atomic_bool _stopFlow;
     vector<string> _keys;
@@ -1148,6 +1150,8 @@ struct BoundaryStage {
                 const int before=int(val(args,@"before"));
                 need(before>0 && before<=int(_steps.size()),"当前特征之前没有可用的参考。");
                 auto id=str(args[@"id"]);
+                if([args[@"featureFace"] boolValue])
+                    return @{@"face":@(linkedShape::priorFace(get(_current,id).s,get(_steps[before-1],id).s,int(val(args,@"face",-1))))};
                 return referencePick(get(_current,id).s,get(_steps[before-1],id).s,args);
             }
             if([action isEqual:@"endPreview"]){
@@ -1177,6 +1181,20 @@ struct BoundaryStage {
                 }
                 mesh[@"selectedEdges"]=stream(lines);
                 return @{@"mesh":mesh};
+            }
+            if([action isEqual:@"mirrorPreview"]){
+                const int before=int(val(args,@"before"));
+                need(before>0 && before<=int(_steps.size()),"镜向之前没有可用实体。");
+                Model trial=_steps[before-1];
+                D f=linkedShape::bind(trial,args[@"feature"]);
+                auto changed=mirrorFeature::apply(trial,f,_steps,_records,before);
+                Shape preview=compound(changed);
+                NSMutableDictionary *mesh=[tessellate(preview) mutableCopy];
+                if(![f[@"mirrorSpec"][@"type"] isEqual:@"bodies"]){
+                    auto base=get(_steps[before-1],str(f[@"target"])).s;
+                    mesh[@"newFaces"]=mirrorFeature::previewFaces(base,preview);
+                }
+                return @{@"mesh":mesh,@"count":@(changed.size())};
             }
             if([action isEqual:@"shellPreview"]){
                 D f=args[@"feature"];
@@ -1231,6 +1249,7 @@ struct BoundaryStage {
                 swap(prior,_stage);
                 bool staged=true;
                 NSArray*fs=args[@"features"];
+                NSMutableArray *resolved=[NSMutableArray arrayWithCapacity:fs.count];
                 vector<string> k;vector<Model> steps;size_t i=0;
                 bool same=true,capture=[args[@"trackSelections"] boolValue];
                 NSMutableDictionary *links=[NSMutableDictionary dictionary];
@@ -1260,10 +1279,12 @@ struct BoundaryStage {
                             }
                             if(f!=submitted)code=serialized(f);
                         }
-                        if(![f[@"kind"] isEqual:@"mate"])build(m,f);
+                        if(f[@"mirrorSpec"])mirrorFeature::apply(m,f,steps,resolved,i);
+                        else if(![f[@"kind"] isEqual:@"mate"])build(m,f);
                         steps.push_back(std::move(m));
                     }
                     if(derive)partial.resolved.push_back(f);
+                    [resolved addObject:f];
                     sketchSupport::remember(f,frames);
                     if(f[@"shapeLinks"] && f[@"id"])links[f[@"id"]]=f[@"shapeLinks"];
                     k.push_back(std::move(code));i++;
@@ -1305,6 +1326,7 @@ struct BoundaryStage {
                     next[id]={entry.s,surf};
                     [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
                 }
+                _records=resolved;
                 _steps.swap(steps);_keys.swap(k);_mesh.swap(next);_current.swap(adjusted);
                 return @{@"shapeLinks":links,@"resolvedBases":frames,@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
             }

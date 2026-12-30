@@ -94,6 +94,8 @@ final class Studio:ObservableObject {
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
     @Published var edgeError:String?
+    @Published var mirrorSelection=MirrorSelection.plane(0)
+    @Published var showMirrorPreview=true
     @Published var shellEdit=ShellEdit()
     @Published var edgeSetSnapshot:Feature?
     @Published var blendFaceSlot:String?
@@ -287,7 +289,8 @@ final class Studio:ObservableObject {
         ("半圆头耳板","fillet",Project.roundLug),
         ("导向凸台板","sketch",Project.guideBush),
         ("带孔导向条","convertAll",Project.linkedStrip),
-        ("多厚度壳体","shell",Project.shellCase)
+        ("多厚度壳体","shell",Project.shellCase),
+        ("双向镜向安装板","mirror",Project.mirrorPlate)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -396,6 +399,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if draft?.mirrorSpec != nil{pickMirror(pick);return}
         if draft?.kind=="shell"{pickShell(pick);return}
         if planeEdit != nil{pickSketchSupport(pick);return}
         if pickBodyReference(pick) || selectMachining(pick){return}
@@ -462,6 +466,7 @@ final class Studio:ObservableObject {
         guard !hasCommand,!busy else{return}
         cancel()
         var editable=f
+        editable.migrateMirror()
         if editable.kind=="shell"{
             editable.startWallEdit()
             shellEdit=ShellEdit(preview:true)
@@ -623,7 +628,7 @@ final class Studio:ObservableObject {
         case "drawing","step","assembly","stl","iges","brep","bom":export(k);return
         default:break
         }
-        let selected=focus?.id ?? (parts.count==1 ? parts[0].id:"")
+        let selected=focus?.id ?? (parts.count==1 ? parts[0].id:(k=="mirror" ? showing.first?.id ?? "":""))
         if k=="mate", (focus?.face ?? -1)<0 || (second?.face ?? -1)<0 || second?.id==selected {
             guard showing.count>1 else{notice("请先插入第二个零部件。");return}
             if (focus?.face ?? -1)<0 {clearSelection()}
@@ -691,6 +696,7 @@ final class Studio:ObservableObject {
         case "strip":q.points=[[90,2,18],[-90,2,22]];add(["w":50,"h":30,"t":1.5,"k":0.4])
         case "sheet":add(["w":68,"h":42,"t":1.5,"r":3,"leg":18,"angle":90,"k":0.40,"bends":2])
         case "hole":add(["d":4,"px":37,"py":17,"depth":5,"through":1,"head":0,"recess":2])
+        case "mirror":prepareMirror(&q)
         case "shell":
             do{try prepareShell(&q)}catch{notice(error.localizedDescription);return}
         case "offset":add(["t":1])

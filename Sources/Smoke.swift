@@ -172,6 +172,7 @@ func smoke(_ s:Studio,folder:String){
     verifyStartup(dir)
     if ProcessInfo.processInfo.environment["AXIS_FLOW_TEST"]==folder{partFlowSmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_PLANEREGION_TEST"]==folder{planeRegionSmoke(s,dir,capture:record);return}
+    if ProcessInfo.processInfo.environment["AXIS_MIRROR_TEST"]==folder{mirrorSmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_SHELL_TEST"]==folder{shellSmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_BOUNDARY_TEST"]==folder{boundarySmoke(s,dir,capture:record);return}
     if ProcessInfo.processInfo.environment["AXIS_PARTUI_TEST"]==folder{partToolsSmoke(s,dir,capture:record);return}
