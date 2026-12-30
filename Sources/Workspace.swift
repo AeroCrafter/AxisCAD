@@ -83,6 +83,9 @@ struct Tree:View {
                     if f.kind=="helix" || f.kind=="curve" {
                         Button("扫描"){s.selectFeature(f);s.trigger("sweep")}
                     }
+                    if f.kind=="reference"{
+                        Button(s.referenceVisible(f.id) ? "隐藏":"显示"){s.setReference(f.id,!s.referenceVisible(f.id))}
+                    }
                     Button("重新命名…"){renameID=f.id;name=f.name}
                     Divider()
                     Button("回退到此特征之前"){s.roll(to:i)}.disabled(!s.canRoll)
@@ -97,7 +100,7 @@ struct Tree:View {
                     Button(f.skip ? "解除压缩":"压缩"){s.change(i)}
                     Button("删除",role:.destructive){s.change(i,delete:true)}
                 }
-            if canFold && isOpen && f.usesGuideEditor {
+            if canFold && isOpen && (f.usesGuideEditor || f.extraSketchIDs != nil) {
                 ForEach(f.linkedIDs,id:\.self){ id in
                     if let input=s.doc.features.first(where:{$0.id==id}){
                         row(input.name,input.kind,level:2,selected:s.selectedFeature==input.id)
@@ -206,11 +209,17 @@ struct Tree:View {
                         }
                         ForEach(ReferencePlane.allCases){plane in
                             if matches(plane.title){
-                                row(plane.title,"plane",selected:s.selectedPlane==plane)
+                                row(plane.title,"plane",selected:(s.sketching ? s.sketchDatum:s.selectedPlane)==plane)
                                     .onTapGesture{s.choosePlane(plane)}
+                                    .onHover{inside in
+                                        s.orbit?.planeHover=inside ? plane:nil;s.orbit?.guides.needsDisplay=true
+                                    }
                                     .contextMenu{
-                                        Button("草图绘制"){s.choosePlane(plane);if !s.sketching{s.trigger("sketch")}}
-                                        Button("正视于"){s.choosePlane(plane);s.goView(8)}
+                                        if !s.hasCommand{
+                                            Button("草图绘制"){s.choosePlane(plane);s.trigger("sketch")}
+                                            Button("正视于"){s.choosePlane(plane);s.goView(8)}
+                                        }else if s.sketchDatum==plane{Button("正视于草图"){s.goView(8)}}
+                                        Button(s.planeVisible(plane) ? "隐藏":"显示"){s.setPlane(plane,!s.planeVisible(plane))}
                                     }
                             }
                         }
@@ -303,6 +312,7 @@ struct DisplayManager:View {
             Toggle("显示边线",isOn:$s.drawEdges)
             Toggle("线框图",isOn:$s.wireframe)
             Toggle("透明显示未选中实体",isOn:$s.ghost)
+            Menu("隐藏/显示基准面"){PlaneCommands(s:s)}
             Toggle("参考网格",isOn:$s.grid)
             Divider()
             Button("显示全部"){s.showAll()}
@@ -337,7 +347,8 @@ struct HeadsUp:View{
                 Button("线架图"){s.wireframe=true}
             }label:{drop(s.wireframe ? "wireframe":s.drawEdges ? "shadedEdges":"shaded","cube.fill")}.help("显示样式")
             Menu{
-                Toggle("基准面",isOn:$s.showPlanes)
+                PlaneCommands(s:s)
+                Divider()
                 Toggle("网格",isOn:$s.grid)
                 Toggle("透明显示未选中实体",isOn:$s.ghost)
                 Button("显示所有实体"){s.showAll()}
@@ -592,7 +603,7 @@ struct LayoutBody:View{
 }
 private struct ShortcutGuide:View{
     let rows=[("旋转","中键"),("平移","⌘ 或 ⌃ + 中键"),("缩放","⇧ + 中键"),("滚转","⌥ + 中键"),("框选","左键拖动"),("手势","右键拖动"),
-              ("快捷栏 / 视图","S / 空格"),("尺寸 / 测量","⇧D / M"),("矩形 / 圆","S → 矩形 / C"),
+              ("快捷栏 / 视图","S / 空格"),("尺寸 / 测量","⇧D / M"),("矩形 / 圆","S → 矩形 / C"),("临时显示基准面","Q"),("绘制正方形","按住 ⇧"),
               ("直线 / 样条","L / B"),("拉伸 / 切除","E / X"),("适合窗口","F"),
               ("等轴测 / 正视于","⌘7 / ⌘8"),("重建","⌘B / ⇧⌘B"),("切换文档","⇧⌘[ / ⇧⌘]"),("撤销 / 重做","⌘Z / ⇧⌘Z")]
     var body:some View{

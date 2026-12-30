@@ -37,7 +37,9 @@ let toolset:[[Tool]] = [
     [Tool("group","SOLIDWORKS","shippingbox"),Tool("step","STEP","cube"),Tool("assembly","装配 STEP","square.stack.3d.up"),Tool("iges","IGES","point.3.connected.trianglepath.dotted"),Tool("stl","STL","triangle"),Tool("brep","BREP","cube.transparent"),Tool("drawing","工程图","doc.text"),Tool("flatDXF","展开 DXF","ruler"),Tool("bom","清单","list.bullet")],
     [Tool("sketch","草图绘制","pencil.and.outline"),Tool("smart","智能尺寸","ruler"),
      Tool("line","直线","line.diagonal","L"),Tool("rect","边角矩形","rectangle"),
-     Tool("centerRect","中心矩形","rectangle.dashed"),Tool("circle","圆","circle","C"),
+     Tool("centerRect","中心矩形","rectangle.dashed"),
+     Tool("corner3","3 点边角矩形","rectangle"),Tool("center3","3 点中心矩形","rectangle.dashed"),
+     Tool("parallelogram","平行四边形","skew"),Tool("circle","圆","circle","C"),
      Tool("ellipse","椭圆","oval"),Tool("arc","三点圆弧","circle.bottomhalf.filled","A"),
      Tool("spline","样条曲线","scribble.variable","B"),Tool("slot","直槽口","capsule"),Tool("centerSlot","中心直槽口","capsule.inset.filled"),
      Tool("polygon","多边形","hexagon"),Tool("trim","剪裁实体","scissors"),Tool("extend","延伸实体","arrow.up.right"),Tool("addRelation","添加几何关系","link.badge.plus"),Tool("autoRelations","自动几何关系","point.3.connected.trianglepath.dotted"),Tool("convert","转换实体引用","square.on.circle"),Tool("convertAll","转换全部环","circle.square"),Tool("sketchOffset","等距实体","square.on.square"),Tool("sketchFillet","草图圆角","angle"),Tool("construction","构造线","line.diagonal"),Tool("relations","显示/删除几何关系","link"),
@@ -63,6 +65,8 @@ struct Feature: Codable, Identifiable, Equatable {
     var supportID:String?
     var sketchPins:[UV]?
     var contours:[SketchContour]?
+    var selectedRegions:[String]?
+    var extraSketchIDs:[String]?
     var detail:SketchDetail?
     var openings:[[Double]]?
     var relations:[Relation]?
@@ -72,8 +76,15 @@ struct Feature: Codable, Identifiable, Equatable {
         p=params;target=base;if !key.isEmpty{id=key}
     }
     func request(_ file:String)throws->Dict {
-        var loops=try wireRecords(sketch:kind=="sketch")
-        for loop in contours ?? []{loops += try loop.feature(basis).wireRecords(sketch:kind=="sketch")}
+        var loops=[Dict]()
+        for (i,loop) in ([self]+(contours ?? []).map{$0.feature(basis)}).enumerated(){
+            var records=try loop.wireRecords(sketch:kind=="sketch")
+            if supportsRegions {
+                let tag=loop.detail?.id.uuidString ?? "#"+String(i)
+                for j in records.indices{records[j]["boundaryKey"]=tag+"/"+String(j)}
+            }
+            loops+=records
+        }
         guard !loops.isEmpty else{throw StatusError("构造几何体不能生成实体。")}
         var out=loops.removeFirst()
         // A guide-only first loop can disappear when making a solid. Retain
@@ -107,6 +118,10 @@ struct Feature: Codable, Identifiable, Equatable {
         }
         if hasRotationRefs{out["revolveRefs"]=try turnRecord()}
         out["file"]=file;out["openings"]=openings ?? []
+        if let selectedRegions,!skip {
+            guard supportsRegions,p["thin"] != 1 else{throw StatusError("请先恢复整个草图，再开启薄壁特征。")}
+            out["selectedRegions"]=selectedRegions
+        }
         out["contours"]=loops
         return out
     }

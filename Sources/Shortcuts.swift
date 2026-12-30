@@ -32,7 +32,7 @@ extension Studio {
     func goView(_ id:Int) {
         orbit?.selector?.finish(nil)
         if id==8 && planeNormal==nil {orbit?.alignNormal(nil);return}
-        orient(id)
+        animateViewRequest=true;orient(id)
     }
     func rebuildCurrent(){
         if sketching{finishSketch()}
@@ -220,6 +220,10 @@ extension Studio {
             switch key {
             case "r":presentHome(1)
             case "f":goView(5)
+            case "q":
+                guard draft==nil || sketching else{return false}
+                peekPlanes.toggle()
+                show(peekPlanes ? "临时显示基准面 · Q 或 Esc 收起":"已恢复基准面显示")
             case "l":drawProfile(3)
             case "c":drawProfile(1)
             case "a":drawProfile(5)

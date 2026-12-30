@@ -49,6 +49,7 @@ struct PatternSource:View {
     }
 }
 struct ExtrudeDirections:View {
+    @State private var offset=false
     @ObservedObject var s:Studio
     @Binding var f:Feature
     var endCondition:Binding<Int>{
@@ -72,13 +73,25 @@ struct ExtrudeDirections:View {
             else{s.show("编辑拉伸终止条件")}
         })
     }
+    private func step(_ delta:Double){
+        let depth=f.p["depth"] ?? 10
+        f.p["depth"]=(depth<0 ? -1:1)*max(0.1,abs(depth)+delta)
+    }
     func field(_ key:String,_ title:String,_ fallback:Double=0)->some View{
         Scalar(title:title,value:Binding(get:{f.p[key] ?? fallback},set:{f.p[key]=$0}))
     }
     var body:some View{
-        Caption("从")
-        field("startOffset","起始等距")
-        Caption("方向 1")
+        PropertySection("从"){
+            Picker("起始条件",selection:Binding(get:{offset || (f.p["startOffset"] ?? 0) != 0},set:{on in
+                offset=on
+                if !on{f.p["startOffset"]=nil}
+            })){
+                Text("草图基准面").tag(false)
+                Text("等距").tag(true)
+            }.labelsHidden().frame(maxWidth:.infinity)
+            if offset || (f.p["startOffset"] ?? 0) != 0{field("startOffset","起始等距")}
+        }
+        PropertySection("方向 1"){
         HStack{
             Button{f.p["depth"] = -(f.p["depth"] ?? 10)}label:{
                 Image(systemName:(f.p["depth"] ?? 10)<0 ? "arrow.down":"arrow.up")
@@ -116,8 +129,19 @@ struct ExtrudeDirections:View {
                 Toggle("沿拉伸方向平移",isOn:Binding(get:{f.p["translateGap"]==1},set:{f.p["translateGap"]=$0 ? 1:0})).toggleStyle(.checkbox)
                 Toggle("反向等距",isOn:Binding(get:{f.p["flipGap"]==1},set:{f.p["flipGap"]=$0 ? 1:0})).toggleStyle(.checkbox)
             }
-        }else if f.p["through"] != 1 {field("depth",f.p["midplane"]==1 ? "总深度":"深度",10)}
+        }else if f.p["through"] != 1 {
+            HStack(spacing:4){
+                Scalar(title:f.p["midplane"]==1 ? "总深度":"深度",value:Binding(get:{abs(f.p["depth"] ?? 10)},set:{v in
+                    guard v>0 else{return}
+                    f.p["depth"]=(f.p["depth"] ?? 10)<0 ? -v:v
+                }))
+                Text("mm").foregroundStyle(.secondary)
+                Stepper("深度",onIncrement:{step(1)},onDecrement:{step(-1)}).labelsHidden()
+            }
+        }
+        }
         if endCondition.wrappedValue==0{
+            Divider()
             Toggle("方向 2",isOn:Binding(get:{f.p["secondDir"]==1},set:{enabled in
                 f.p["secondDir"]=enabled ? 1:0
                 if enabled && f.p["depth2"]==nil{f.p["depth2"]=5}
@@ -130,6 +154,9 @@ struct ExtrudeDirections:View {
 extension Project {
     // Prevent earlier readers from interpreting a cutter pattern as a body array.
     var fileRevision:Int{
+        func usesRegions(_ f:Feature)->Bool{f.selectedRegions != nil || f.extraSketchIDs != nil}
+        if revision>=21 || features.contains(where:usesRegions) ||
+           (configurations ?? [:]).values.contains(where:{$0.features.contains(where:usesRegions)}) {return 21}
         if revision>=19 || marks?.isEmpty==false || views3D?.isEmpty==false ||
             features.contains(where:{$0.usesNewCurves}) ||
             (configurations ?? [:]).values.contains(where:{$0.features.contains(where:{$0.usesNewCurves})}){return 19}

@@ -74,10 +74,11 @@ struct SketchProjection: Equatable {
 /// matrix, including during a drag before SwiftUI's next layout pass.
 final class SketchCamera: ObservableObject {
     private(set) var projection = SketchProjection()
+    private(set) var frameNumber=0
     private var queued = false
     func update(_ value: SketchProjection) {
         guard projection != value else { return }
-        projection = value
+        projection = value;frameNumber &+= 1
         guard !queued else { return }
         queued = true
         DispatchQueue.main.async { [weak self] in
@@ -136,6 +137,8 @@ extension OrbitView {
         // Maintain the familiar 144 × 118 mm minimum working area. Include
         // distant and oversized geometry when editing an existing document.
         fitSheet(plane,initial:true)
+        let span=cameraNode.camera?.orthographicScale ?? 59
+        sketchPlaneUnit=span*min(1.52,bounds.width/max(1,bounds.height))
     }
 
     func fitSheet(_ plane: SketchPlane,initial: Bool) {
@@ -159,7 +162,11 @@ extension OrbitView {
         for loop in loops {
             let box = loop.sheetBounds
             for x in [box.minX,box.maxX] {
-                for y in [box.minY,box.maxY] { include(plane.world(CGPoint(x:x,y:y))) }
+                for y in [box.minY,box.maxY] {
+                    let base=plane.world(CGPoint(x:x,y:y))
+                    include(base)
+                    if f.extruded{include(base+plane.normal*((f.p["depth"] ?? 10)+(f.p["startOffset"] ?? 0)))}
+                }
             }
         }
         if let anchor = studio.sketchAnchor { include(plane.world(anchor)) }

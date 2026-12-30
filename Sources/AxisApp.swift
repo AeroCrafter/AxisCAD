@@ -182,6 +182,7 @@ struct AxisApp:App{
             CommandMenu("Agent"){AgentCommands(s:studio,agent:studio.agent)}
             CommandMenu("文档"){Button("下一个文档"){book.advance(1)};Button("上一个文档"){book.advance(-1)};Divider();ForEach(book.tabs,id:\.tabID){tab in Button(tab.tabTitle){book.activate(tab)}}}
             CommandMenu("视图"){Button("适合窗口"){if let v=studio.native?.mouseView{v.fitMouseView()}else{studio.orient(5)}}.keyboardShortcut("f")
+                Menu("隐藏/显示"){PlaneCommands(s:studio)}
                 Button("线框叠加"){studio.drawEdges.toggle()}
                 Button("爆炸 / 还原"){studio.trigger("explode")}}
             CommandGroup(replacing:.help){Button("欢迎使用 AxisCAD"){studio.presentHome()};Button("使用手册"){if let u=Bundle.main.url(forResource:"Guide",withExtension:"txt"){NSWorkspace.shared.open(u)}}}

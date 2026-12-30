@@ -27,10 +27,16 @@ final class OrbitView:MouseViewport {
     weak var studio:Studio?
     var stateID = -1, fitID = -1
     var activeSheet:SketchPlane?
+    var sketchPlaneUnit=86.0
     var beforeSketch:SketchViewpoint?
     var restoreAfterSketch=false
+    var motionTimer:Timer?
+    var motionTarget:SketchViewpoint?
+    var inMotionFrame=false
     private var showingChoice=false
     var planeHover:ReferencePlane?
+    private var extrusionID:String?
+    var regionHover:Int?{didSet{if regionHover != oldValue{guides.needsDisplay=true}}}
     private var secondaryFaces=[SCNNode]()
     var componentDrag:ComponentMouseDrag?
     private var controlClick=false
@@ -119,7 +125,7 @@ final class OrbitView:MouseViewport {
             (eye,lift)=views[min(views.count-1,max(0,i))]
         }
         if let plane=activeSheet {
-            if i==5{fitSheet(plane,initial:false)}else{locate()}
+            if i==5 || i==8{fitSheet(plane,initial:i==8)}else{locate()}
             return
         }
         let pieces=Array(renderMemo.values)+(studio?.visibleSketches ?? [])
@@ -178,6 +184,7 @@ final class OrbitView:MouseViewport {
     }
     func centerOrigin(){focusPoint=SCNVector3();locate()}
     override func locate(){
+        if !inMotionFrame && motionTimer != nil{endMotion()}
         super.locate()
         updateSheet()
         refreshEdges()
@@ -274,6 +281,9 @@ final class OrbitView:MouseViewport {
         if s.exploded>0 || s.ghost{ground.isHidden=true}
         let sheet=s.sketching ? s.draft.map(SketchPlane.init):nil
         let changed=activeSheet != sheet
+        let newExtrusion = !s.sketching && s.draft?.extruded==true ? s.draft?.id:nil
+        let enteringExtrusion=extrusionID != newExtrusion && newExtrusion != nil
+        extrusionID=newExtrusion
         let enteringChoice=s.choosingPlane && !showingChoice
         showingChoice=s.choosingPlane
         if (enteringChoice || (sheet != nil && activeSheet==nil)) && beforeSketch==nil{beforeSketch=SketchViewpoint(self)}
@@ -282,17 +292,32 @@ final class OrbitView:MouseViewport {
             planeHover=nil;hover=nil;hoverNode.geometry=nil
             guides.rect=nil
             fitID=s.fitRequest
-            enterSheet(sheet)
+            sketchPlaneUnit=radius*(renderMemo.isEmpty ? 1:1.15)
+            if UserDefaults.standard.object(forKey:"AxisAutoNormal") as? Bool == false{
+                endMotion();updateSheet()
+            }else{transition{enterSheet(sheet)}}
         }else if enteringChoice && renderMemo.isEmpty && s.outlines.isEmpty{
-            fitID=s.fitRequest;preparePlanes()
+            fitID=s.fitRequest;transition{preparePlanes()}
         }else if restoreAfterSketch && !s.sketching{
-            beforeSketch?.restore(self);restoreAfterSketch=false;beforeSketch=nil
+            if let saved=beforeSketch{transition{saved.restore(self)}};restoreAfterSketch=false;beforeSketch=nil
         }else if fitID != s.fitRequest || stateID==0 && isNew || lastExp==0 && s.exploded>0 || lastExp>0 && s.exploded==0 {
-            fitID=s.fitRequest;orient(s.orientation)
-        }else if changed {
-            // Bring the depth arrow into view after drawing a profile head-on.
-            orient(s.draft?.extruded==true ? 0:5)
+            fitID=s.fitRequest
+            if s.animateViewRequest{transition{orient(s.orientation)}}else{orient(s.orientation)}
+        }else if enteringExtrusion,let op=s.draft {
+            let headOn=abs(simd_dot(op.supportNormal,projection.normal))>0.99999
+            let showDepth=changed || (s.editing==nil && headOn)
+            // An edit can expose contours far outside the last solid (for
+            // example, reopening an inner-only boss). Fit the full sketch.
+            let safe=bounds.insetBy(dx:24,dy:48)
+            let cropped=s.regions.contains{$0.path.contains{!safe.contains(projection.project($0))}}
+            if showDepth || cropped{
+                transition{
+                    if showDepth{orient(0)}
+                    fitSheet(SketchPlane(op),initial:false)
+                }
+            }
         }
+        s.animateViewRequest=false
         if !s.sketching && !s.choosingPlane{beforeSketch=nil;restoreAfterSketch=false}
         let sketches=s.visibleSketches.filter{!s.sketching || $0.id != s.editing}
         let newKey="\(s.viewID)"+sketches.map(\.id).joined()+String(describing:s.selectedFeature)
@@ -410,6 +435,8 @@ final class OrbitView:MouseViewport {
     }
     override func mouseMoved(with e:NSEvent){
         guard studio?.busy==false else{return}
+        regionHover=regionAt(local(e))
+        if regionHover != nil{hover=nil;hoverNode.geometry=nil;return}
         let plane=planeAt(local(e))
         if plane != planeHover{planeHover=plane;guides.needsDisplay=true}
         if studio?.sourceEdgeMode==true{hover=nil;hoverNode.geometry=nil;return}
@@ -418,7 +445,7 @@ final class OrbitView:MouseViewport {
             hover=pick;tintFace(pick,node:hoverNode,color:"FF9B2D")
         }
     }
-    override func mouseExited(with e:NSEvent){hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true}
+    override func mouseExited(with e:NSEvent){regionHover=nil;hover=nil;hoverNode.geometry=nil;planeHover=nil;guides.needsDisplay=true}
     override func mouseDown(with e:NSEvent){
         guard studio?.busy==false else{return}
         window?.makeFirstResponder(self)
@@ -447,6 +474,7 @@ final class OrbitView:MouseViewport {
             completeWindow(adding:adding);return
         }
         if selectTriad(local(e),flags:e.modifierFlags){return}
+        if let i=regionAt(local(e)){s.pickRegion(i,adding:adding);return}
         if let plane=planeAt(local(e)){s.choosePlane(plane);return}
         let tolerance=9/projection.scale
         let p=s.filtered(hit(local(e)),tolerance:tolerance)
@@ -548,6 +576,9 @@ final class OrbitView:MouseViewport {
     override func contextClick(_ e:NSEvent){
         guard let s=studio,!s.busy else{return}
         if s.sketching{s.sketchContextMenu().popUp(positioning:nil,at:local(e),in:self);return}
+        if !s.hasCommand,let plane=planeAt(local(e)){
+            s.planeMenu(plane).popUp(positioning:nil,at:local(e),in:self);return
+        }
         if !s.hasCommand{
             let p=s.filtered(hit(local(e)),tolerance:9/projection.scale)
             if let p {

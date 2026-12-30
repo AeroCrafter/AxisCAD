@@ -13,7 +13,7 @@ struct GuideLinks: Codable, Equatable {
 extension Feature {
     var hasGuides: Bool { kind == "helix" || guides != nil }
     var linkedIDs: [String] {
-        [sketchID, guides?.profile, guides?.path].compactMap { $0 } + (guides?.sections ?? [])
+        [sketchID, guides?.profile, guides?.path].compactMap { $0 } + (guides?.sections ?? []) + (extraSketchIDs ?? [])
     }
     var usesGuideEditor: Bool { ["helix", "sweep", "loft"].contains(kind) }
     var manualPath: Bool { kind == "curve" || (kind == "sweep" && guides?.path == nil) }

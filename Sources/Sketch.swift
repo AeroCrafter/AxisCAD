@@ -58,6 +58,10 @@ struct SketchView:View {
             return [((q.x-mid.x)/scale/grid).rounded()*grid,((mid.y-q.y)/scale/grid).rounded()*grid]
         }
         var a=coord(start),b=coord(p)
+        if mode==0 && s.squareModifier{
+            let edge=max(abs(b[0]-a[0]),abs(b[1]-a[1]))
+            for i in 0...1{b[i]=a[i]+(b[i]<a[i] ? -edge:edge)}
+        }
         if s.slotSizing && mode==6{
             let local=f.localXY(b[0]-f.sketchOffset.x,b[1]-f.sketchOffset.y)
             let radius=hypot(max(abs(local.x)-f.slotHalfLength,0),local.y)
@@ -108,7 +112,7 @@ struct SketchView:View {
         for contour in f.contours ?? []{
             sheet(&g,size,contour.feature(f.basis),scale:scale,mid:mid,inactive:true)
         }
-        guard !s.sketchBlank else{return}
+        guard !s.sketchBlank else{drawRectangleStart(&g);return}
         }
         for pin in f.sketchPins ?? []{
             let pos=projected(CGPoint(x:pin.x*scale,y:-pin.y*scale))
@@ -116,6 +120,7 @@ struct SketchView:View {
             g.fill(symbol,with:.color(blueInk))
         }
         if mode==9{return}
+        drawRectangleDetails(f,inactive,&g)
         if let net=f.net{drawNetwork(net,&g,inactive:inactive);return}
         let w=(mode==1 ? f.p["d"] ?? 20:f.p["w"] ?? 45)*scale,h=mode==1 ? w:(f.p["h"] ?? 28)*scale
         let rect=CGRect(x:x-w/2,y:y-h/2,width:w,height:h)
@@ -127,7 +132,7 @@ struct SketchView:View {
             drawProfile(f,inactive,CGPoint(x:x,y:y),scale,&path,&g)
         }else if mode<3{
             if mode==0{path.addRect(rect)}else{path.addEllipse(in:rect)}
-            if inactive{strokeContour(f,projected(path),inactive,&g);return}
+            if inactive || (mode==0 && f.p["rectDim"]==0){strokeContour(f,projected(path),inactive,&g);return}
             segment(CGPoint(x:rect.minX,y:rect.minY-20),CGPoint(x:rect.maxX,y:rect.minY-20),teal)
             for q in [rect.minX,rect.maxX]{segment(CGPoint(x:q,y:rect.minY-26),CGPoint(x:q,y:rect.minY-4),teal)}
             let txt=(mode==1 ? "Ø ":"")+fmt(w/scale)
@@ -154,7 +159,7 @@ struct SketchView:View {
                     }
                 }else{for p in pts.dropFirst(){path.addLine(to:p)}}
                 if pts.count>=3{path.closeSubpath()}
-                for (i,p) in pts.enumerated(){
+                for (i,p) in pts.enumerated() where !f.drawnRectangle{
                     let pt=projected(p)
                     g.fill(Path(ellipseIn:CGRect(x:pt.x-4,y:pt.y-4,width:8,height:8)),with:.color(teal))
                     g.draw(Text("\(i+1)").font(.system(size:11)).foregroundColor(infoGray),at:CGPoint(x:pt.x+10,y:pt.y-11))
@@ -269,6 +274,7 @@ struct SketchView:View {
             do {s.sketchFreedom=try f.solveSketch()}catch{s.notice(error.localizedDescription);return}
         }else{f.p[dimensionKey]=d}
         do{try f.resolveOffsets()}catch{s.notice(error.localizedDescription);return}
+        if f.drawnRectangle{f.p["rectDim"]=1}
         s.rememberSketch();s.draft=f
         dimensionKey="";s.show("尺寸已更新")
     }
@@ -281,6 +287,7 @@ struct SketchView:View {
         if !dimensionKey.isEmpty{return}
         if s.trimming{s.trimInput(UV(startUV),UV(nowUV),end:end);return}
         if s.pickingLinks{if end{s.linkPick(UV(nowUV))};return}
+        if s.drawingAngledRectangle{s.angledRectangle(UV(startUV),UV(nowUV),end:end);return}
         if s.drawingCurve{s.placeCurve(UV(startUV),UV(nowUV),end:end);return}
         if s.adjustment.active{if end{s.pickCorner(current,scale,mid)};return}
         if s.slotSizing {
@@ -339,13 +346,15 @@ struct SketchView:View {
                 Canvas{ctx,sz in
                     if let f=s.displaySketch{sheet(&ctx,sz,f,scale:projection.scale,mid:.zero);overlayCurves(&ctx)}
                 }
+                .id(camera.frameNumber)
                 .onChange(of:s.sketchTool){_,_ in dimensionKey="";pointDrag=nil;contourDrag=nil;started=false}
                 .onChange(of:s.smartDimension){_,v in if !v{dimensionKey=""}}
                 .allowsHitTesting(false)
                 SketchPointer(s:s,point:inputEvent,hover:{point in
                     let scale=projection.scale
                     let q=CGPoint(x:point.x*scale,y:-point.y*scale)
-                    if s.drawingCurve && !s.curves.placing.isEmpty{s.curves.cursor=UV(point)}
+                    if s.drawingAngledRectangle,let anchor=s.sketchAnchor{s.angledRectangle(UV(anchor),UV(point),end:false)}
+                    else if s.drawingCurve && !s.curves.placing.isEmpty{s.curves.cursor=UV(point)}
                     else if s.slotSizing{update(q,q,false,scale,.zero)}
                     else if let a=s.sketchAnchor,!started{update(q,CGPoint(x:a.x*scale,y:-a.y*scale),false,scale,.zero)}
                 }).frame(width:g.size.width,height:g.size.height)

@@ -34,6 +34,19 @@ struct CommandIcon:View{
         Group{
             if let img=CommandImages.lookup(id=="reference" ? "plane":id=="duplicate" ? "componentPattern":id=="fix" ? "pin":id=="paint" ? "appearance":id,size){
                 Image(nsImage:img).resizable().interpolation(.high).scaledToFit()
+            }else if rectangleTools.dropFirst(2).contains(id){
+                Canvas{g,sz in
+                    g.scaleBy(x:sz.width/32,y:sz.height/32)
+                    let points:[CGPoint]=id=="parallelogram" ? [.init(x:10,y:7),.init(x:30,y:7),.init(x:22,y:25),.init(x:2,y:25)]:
+                        [.init(x:2,y:14),.init(x:23,y:4),.init(x:30,y:18),.init(x:9,y:28)]
+                    var box=Path();box.addLines(points);box.closeSubpath()
+                    g.stroke(box,with:.color(Color(nsColor:rgb("3F79A6"))),lineWidth:2.3)
+                    let marks=id=="center3" ? [CGPoint(x:16,y:16),CGPoint(x:26.5,y:11),points[2]]:Array(points.prefix(3))
+                    for p in marks{
+                        let dot=Path(CGRect(x:p.x-2,y:p.y-2,width:4,height:4))
+                        g.fill(dot,with:.color(.white));g.stroke(dot,with:.color(ink),lineWidth:1.05)
+                    }
+                }.frame(width:size,height:size)
             }else if id=="helix"{HelixGlyph().frame(width:size,height:size)}
             else if ["construction","sketchFillet","convert","convertAll","slot","centerSlot","sketchOffset","polygon","pad","cut","hole","plane","sketch","revolve","fillet","chamfer","surface","smart","rect","centerRect","line","circle","arc","ellipse","loft","shell","sweep","mirror","linear","radial","rebuild"].contains(id){
                 Canvas{g,sz in

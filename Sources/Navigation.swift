@@ -21,6 +21,7 @@ final class ViewGuides:NSView {
         }
         if let model=view as? OrbitView{
             model.drawPlanes()
+            model.drawRegionChoices()
             model.drawPartAnnotations()
             model.drawPropertyMarker()
             model.drawFilletMarkers()

@@ -8,7 +8,7 @@ struct SketchRibbon:View {
     let available:CGFloat
     @State private var recent=[String:String]()
     private let columns=[
-        [["line","construction"],["rect","centerRect"],["slot","centerSlot"]],
+        [["line","construction"],rectangleTools,["slot","centerSlot"]],
         [["circle","ellipse"],["arc"],["polygon"]],
         [["spline"],["ellipse"],["sketchFillet"]],
         [["construction","addRelation"],["sketchText"],["sketchPoint"]]

@@ -39,6 +39,34 @@ int main(int argc,char**argv){@autoreleasepool{
     check(build(@[plate,pocket,pattern]).count==1 && fabs(volume()-(1600-16*M_PI))<1e-5,"linear feature pattern cuts the same body");
     pattern[@"p"]=@{@"patternFeature":@1,@"count":@4,@"dx":@50};
     check([engine request:@{@"action":@"build",@"features":@[plate,pocket,pattern]}][@"error"] && fabs(volume()-(1600-16*M_PI))<1e-5,"missed cut cancels entire pattern");
+    // Three levels of nesting, deliberately not in size order.
+    NSMutableDictionary *regions=[plate mutableCopy];
+    regions[@"boundaryKey"]=@"frame";
+    auto ring=@{@"p":@{@"profile":@1,@"d":@12},@"boundaryKey":@"ring"};
+    auto disc=@{@"p":@{@"profile":@1,@"d":@6},@"boundaryKey":@"disc"};
+    regions[@"contours"]=@[disc,ring];
+    NSArray *cells=R(@{@"action":@"sketchRegions",@"feature":regions})[@"regions"];
+    check(cells.count==3 && [cells[1][@"parent"] intValue]==2 && [cells[2][@"parent"] intValue]==0 &&
+          fabs([cells[2][@"area"] doubleValue]-27*M_PI)<1e-6,"nested regions classify the nearest enclosing loop and exact area");
+    regions[@"selectedRegions"]=@[@"ring"];
+    build(@[regions]);
+    check(fabs(volume()-54*M_PI)<1e-5,"selected inner annulus preserves island");
+    regions[@"selectedRegions"]=@[@"frame",@"ring"];
+    build(@[regions]);
+    check(fabs(volume()-(1600-18*M_PI))<1e-5,"selected adjacent cells remove shared boundary but retain inner hole");
+    regions[@"selectedRegions"]=@[@"frame",@"ring",@"disc"];
+    NSDictionary *full=build(@[regions])[0][@"mesh"];
+    check(fabs(volume()-1600)<1e-5 && [full[@"solids"] intValue]==1 && [full[@"ends"] count]==6,
+          "all regions form one six-face prism without internal walls");
+    for(NSArray *bad in @[@[@"absent"],@[@"ring",@"ring"],@[]]){
+        regions[@"selectedRegions"]=bad;
+        check([engine request:@{@"action":@"build",@"features":@[regions]}][@"error"] && fabs(volume()-1600)<1e-5,
+              "invalid region selection preserves the preceding model");
+    }
+    regions[@"kind"]=@"cut";regions[@"id"]=@"pocket";
+    regions[@"selectedRegions"]=@[@"disc"];
+    build(@[plate,regions]);
+    check(fabs(volume()-(1600-18*M_PI))<1e-5,"cut only the selected inner disk");
     NSMutableDictionary *multi=[plate mutableCopy];
     auto c1=op(@"one",@"sketch",@{@"profile":@1,@"d":@4,@"x":@-8});
     auto c2=op(@"two",@"sketch",@{@"profile":@1,@"d":@4,@"x":@8});

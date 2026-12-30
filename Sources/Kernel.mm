@@ -294,7 +294,9 @@ static Shape edgeOf(const Shape&s,int k){
     auto es=allEdges(s);need(k>=1&&k<=es.Extent(),"请在边附近单击选择一条边");return es(k);
 }
 #include "RevolveLimits.hpp"
-static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model *history=nullptr){
+static vector<P> samples(const TopoDS_Edge&e);
+static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model *history=nullptr,
+                       NSMutableArray *outline=nil){
     string type=str(kind);D p=f[@"p"];Plane pl(f);
     double depth=val(p,@"depth",5);
     if(type=="rib")return direct::rib(f);
@@ -338,6 +340,7 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
     // The first contour can itself be construction geometry. Retain the
     // original sketch frame for the feature's axis and depth in that case.
     vector<Shape> wires,refs;
+    NSMutableArray<NSString *> *keys=[NSMutableArray array];
     if(type=="sketch" && [f[@"layoutPoints"] count]){
         need([f[@"layoutPoints"] count]<=512,"草图点数量超限");
         Plane base(@{@"basis":f[@"basis"] ?: @[],@"p":@{@"axis":@(val(p,@"axis"))}});
@@ -368,6 +371,7 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
                 need(gap.IsDone() && gap.Value()>1e-6,"轮廓相交或相切，请分开绘制");
             }
             wires.push_back(next);
+            [keys addObject:loop[@"boundaryKey"] ?: @""];
     }
     if(wires.empty()){
         need(type=="sketch" && !refs.empty(),"只有构造几何体，无法生成特征。请保留至少一个普通闭合轮廓。");
@@ -375,7 +379,8 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
     }
     Shape wire=wires.size()==1?wires.front():Shape(compound(wires));
     Shape face;
-    if(wires.size()>1){
+    NSArray *chosen=f[@"selectedRegions"];
+    if(wires.size()>1 || chosen || outline){
         // Disjoint boundaries form a containment forest. Use one common plane
         // to normalize winding. Even depths are filled, odd depths are holes.
         const gp_Pln support(pl.o,pl.n);
@@ -397,13 +402,48 @@ static Shape makeShape(NSString *kind,D f,const Shape &limit=Shape(),const Model
                 if(test.State()==TopAbs_IN)parent[i]=j;
             }
         }
+        // A region is the interior of a boundary minus its immediate children.
+        // Only transitions between selected and unselected material make edges.
+        // Adjacent selected cells thus form one prism without coincident walls.
+        if(outline){
+            for(int i=0;i<n;i++){
+                NSMutableArray *poly=[NSMutableArray array];
+                for(BRepTools_WireExplorer it(TopoDS::Wire(wires[i]));it.More();it.Next()){
+                    const auto &edge=it.Current();
+                    auto pts=samples(edge);
+                    if(edge.Orientation()==TopAbs_REVERSED)std::reverse(pts.begin(),pts.end());
+                    for(auto &p:pts)[poly addObject:vec(p)];
+                }
+                double net=sizes[i];
+                for(int j=0;j<n;j++)if(parent[j]==i)net-=sizes[j];
+                [outline addObject:@{@"key":keys[i],@"parent":@(parent[i]),@"area":@(net),@"path":poly}];
+            }
+            return wire;
+        }
+        vector<bool> keep(n,false);
+        if(chosen){
+            need((type=="pad" || type=="cut") && chosen.count && chosen.count<=keys.count,
+                 "请至少选择一个拉伸区域。");
+            for(NSString *key in chosen){
+                auto i=[keys indexOfObject:key];
+                need(i!=NSNotFound && !keep[i],"所选轮廓已更改，请重新选择拉伸区域。");
+                keep[i]=true;
+            }
+        }else{
+            for(int i=0;i<n;i++){
+                int depth=0;
+                for(int j=parent[i];j>=0;j=parent[j])++depth;
+                keep[i]=depth%2==0;
+            }
+        }
         vector<Shape> filled;
         for(int i=0;i<n;i++){
-            int depth=0;
-            for(int j=parent[i];j>=0;j=parent[j])++depth;
-            if(depth%2)continue;
+            if(!keep[i] || (parent[i]>=0 && keep[parent[i]]))continue;
             BRepBuilderAPI_MakeFace builder(regions[i]);
-            for(int j=0;j<n;j++)if(parent[j]==i){
+            for(int j=0;j<n;j++)if(!keep[j] && parent[j]>=0 && keep[parent[j]]){
+                int owner=parent[j];
+                while(parent[owner]>=0 && keep[parent[owner]])owner=parent[owner];
+                if(owner!=i)continue;
                 auto hole=TopoDS::Wire(at(regions[j],TopAbs_WIRE,0));
                 hole.Reverse();builder.Add(hole);
             }
@@ -1160,6 +1200,12 @@ static D flow(const Shape&body,D args){
                 return @{@"mesh":tessellate(machining::draft(shape,f))};
             }
             // Tessellate the tool alone. Never touch the committed shape or rebuild cache.
+            if([action isEqual:@"sketchRegions"]){
+                D f=args[@"feature"];
+                NSMutableArray *regions=[NSMutableArray array];
+                makeShape(f[@"kind"],f,Shape(),nullptr,regions);
+                return @{@"regions":regions};
+            }
             if([action isEqual:@"preview"]){
                 D f=args[@"feature"];
                 Shape shape=f[@"seed"] ? Shape(compound(patternTools(f))) : makeShape(f[@"kind"],f);

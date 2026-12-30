@@ -14,7 +14,7 @@ extension Studio {
     var entityTitle:String{
         if smartDimension{return "智能尺寸"}
         switch sketchCommand {
-        case "rect","centerRect":return "矩形"
+        case "rect","centerRect","corner3","center3","parallelogram":return "矩形"
         case "slot","centerSlot":return "槽口"
         case "line":return curves.placing.isEmpty ? "插入直线":"直线属性"
         case "":return "编辑草图"
@@ -29,7 +29,7 @@ extension Studio {
     func confirmOperation(){
         guard editingEntity,!trimming,!adjustment.active,floatingBar != "relations" else{apply();return}
         if sketchAnchor != nil || slotSizing{
-            show(slotSizing ? "请先指定槽宽，或按 Esc 取消当前槽口。":"请先指定第二点，或按 Esc 取消当前轮廓。")
+            show(slotSizing ? "请先指定槽宽，或按 Esc 取消当前槽口。":(rectangleSecond==nil ? "请先指定第二点，或按 Esc 取消当前轮廓。":"请先指定第三点。"))
             return
         }
         if !sketchBlank && !checkSketch(){return}
@@ -39,6 +39,7 @@ extension Studio {
         if sketchAnchor != nil || slotSizing{undoSketch(false)}
         if sketchBlank,let i=draft?.contours?.indices.last{activateContour(i)}
         curves.clear();repeatSketchTool="";sketchTool="";sketchAnchor=nil;slotSizing=false
+        rectangleSecond=nil;rectangleCursor=nil
         smartDimension=false;quick=false;manager=0
         show("编辑草图 · 按 S 选择工具")
         orbit?.window?.makeFirstResponder(orbit)
@@ -107,7 +108,7 @@ struct SketchPlaneTree:View{
 extension Studio {
     var sketchToolGroup:[String]{
         switch sketchCommand{
-        case "rect","centerRect":return ["rect","centerRect"]
+        case "rect","centerRect","corner3","center3","parallelogram":return rectangleTools
         case "slot","centerSlot":return ["slot","centerSlot"]
         case "line","arc":return ["line","arc"]
         case "circle","ellipse":return ["circle","ellipse"]

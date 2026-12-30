@@ -18,6 +18,11 @@ extension Studio {
     }
     func sketchContextMenu()->NSMenu{
         let menu=NSMenu()
+        menu.add((supportVisible ? "隐藏":"显示")+supportTitle){[weak self] in
+            guard let self else{return}
+            self.setSupportVisible(!self.supportVisible)
+        }
+        menu.addItem(.separator())
         if drawingCurve && !curves.placing.isEmpty{
             menu.add("结束链"){[weak self] in self?.endChain()}
             menu.addItem(.separator())

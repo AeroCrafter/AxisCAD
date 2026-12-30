@@ -9,9 +9,9 @@ enum ReferencePlane: Int, CaseIterable, Identifiable {
     var normal: SIMD3<Double> { [SIMD3(0,0,1), SIMD3(0,-1,0), SIMD3(1,0,0)][rawValue] }
 }
 
-let sketchTools = ["rect":0,"centerRect":0,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5,"slot":6,"centerSlot":6,"polygon":7]
+let sketchTools = ["rect":0,"centerRect":0,"corner3":3,"center3":3,"parallelogram":3,"circle":1,"ellipse":2,"line":3,"spline":4,"arc":5,"slot":6,"centerSlot":6,"polygon":7]
 let profileCommands = ["pad","cut","revolve","surface"]
-let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","rotation","span","sides"]
+let profileKeys = ["axis","x","y","z","du","dv","w","h","profile","d","center","rotation","span","sides","rectType","rectGuides","rectDim"]
 
 extension Feature {
     var planeTitle:String {
@@ -45,7 +45,10 @@ extension Project {
                   let sketch=features[..<index].first(where:{$0.id==source && $0.kind=="sketch" && !$0.skip}) else {
                 throw StatusError("缺少驱动草图或草图已被压缩，未更改模型。")
             }
-            features[index].useSketch(sketch)
+            if features[index].extraSketchIDs != nil{
+                let prior=Array(features[..<index])
+                try features[index].gatherSketches(sketch,prior:prior)
+            }else{features[index].useSketch(sketch)}
         } else {
             _=try features[index].solveSketch()
             try features[index].resolveOffsets()
@@ -64,7 +67,11 @@ extension Studio {
     }
     var visibleSketches:[Piece]{
         var hidden=doc.absorbed.union(doc.hidden)
-        if !showPlanes{hidden.formUnion(doc.features.filter{$0.kind=="reference"}.map(\.id))}
+        for item in doc.activeFeatures where item.kind=="reference"{
+            if sketching && draft?.planeID==item.id{hidden.insert(item.id)}
+            else if referenceVisible(item.id) || peekPlanes{hidden.remove(item.id)}
+            else{hidden.insert(item.id)}
+        }
         return outlines.filter{(!hidden.contains($0.id) || $0.id==selectedFeature) && solo.isEmpty}
     }
     var startingAssembly:Bool{!atStart && doc.assembly==true && parts.isEmpty && doc.features.isEmpty && !hasCommand && manager==1}
@@ -106,9 +113,14 @@ extension Studio {
     }
     func choosePlane(_ plane:ReferencePlane) {
         if planeEdit != nil{setSupportDatum(plane);return}
+        if sketching{
+            if sketchDatum==plane{setPlane(plane,true)}
+            else{setPlane(plane,!planeVisible(plane))}
+            return
+        }
         guard !busy,draft==nil else{return}
         clearSelection()
-        selectedPlane=plane
+        peekPlanes=false;selectedPlane=plane
         if choosingPlane { beginSketch() }
         else { show(plane.title+" 已选中") }
     }
@@ -139,7 +151,7 @@ extension Studio {
         f.basis=info["basis"] as? [Double] ?? []
         if activeFeature?.kind=="reference"{f.planeID=activeFeature?.id}
         else if doc.assembly != true,let hit=focus,hit.face>=0 {f.mount(on:hit)}
-        choosingPlane=false
+        choosingPlane=false;peekPlanes=false
         zoomBox=false
         draft=f
         editing=nil
@@ -184,8 +196,10 @@ extension Studio {
             f.contours=contours
             f.setPlaneOrigin()
         }
+        let repeatConstruction=f.construction && f.p["rectType"]==rectangleTools.firstIndex(of:id).map(Double.init) && rectangleTools.contains(id)
+        prepareRectangle(id,feature:&f)
         f.points=[]
-        f.detail=nil;f.relations=nil;f.net=nil
+        f.detail=repeatConstruction ? SketchDetail(construction:true):nil;f.relations=nil;f.net=nil
         sketchFreedom=nil
         sketchBlank=true
         f.p["profile"]=Double(mode)
@@ -199,6 +213,7 @@ extension Studio {
         smartDimension=false
         sketchAnchor=nil
         quick=false
+        if drawingAngledRectangle{show(id=="center3" ? "指定中心、边的中点和角点。":"指定第一条边的两个点，再指定第三点。");return}
         if mode==6{show(id=="slot" ? "单击两个圆心，再指定槽宽。":"单击中心和一端的圆心，再指定槽宽。");return}
         if mode==7{show("指定中心和第一个顶点，在左侧调整边数。");return}
         if id=="line"{show("点选或拖动绘制直线，按 Esc 结束直线链。");return}
@@ -224,7 +239,7 @@ extension Studio {
             curves.preview=try? item.0.unifiedNetwork()
             curves.trim.limits=[];curves.trim.stroke=[];curves.picks=[]
         }else{curves.clear()}
-        sketchAnchor=nil
+        sketchAnchor=nil;rectangleSecond=nil;rectangleCursor=nil
         sketchFreedom=nil
         sketchTool="";repeatSketchTool=""
     }
@@ -297,7 +312,8 @@ extension Studio {
         }
     }
     func resetCommand() {
-        planeEdit=nil;transformEdit=nil
+        planeEdit=nil;peekPlanes=false;hideSketchSupport=false
+        transformEdit=nil
         curves.clear()
         edgeSetSnapshot=nil;blendFaceSlot=nil;edgePreviewMode=0
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
@@ -315,7 +331,7 @@ extension Studio {
         sketchBlank=false
         sketchTool=""
         smartDimension=false
-        sketchAnchor=nil
+        sketchAnchor=nil;rectangleSecond=nil;rectangleCursor=nil
         slotSizing=false;adjustment=SketchAdjustment();sketchUndo=[];sketchRedo=[]
         sketchFreedom=nil
         quick=false
@@ -329,6 +345,7 @@ extension Studio {
         show(zoomBox ? "拖动方框放大局部，Esc 取消。":"就绪")
     }
     func escapeCommand() {
+        if peekPlanes{peekPlanes=false;return}
         if transformEdit != nil{endTransform(cancel:true);return}
         if startingAssembly{manager=0;return}
         if sectionView{endSection();return}

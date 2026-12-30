@@ -40,7 +40,7 @@ final class CADShortcutBar:NSView,NSSearchFieldDelegate {
     }
     private var query:String{search.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()}
     private func variants(_ key:String)->[String]{
-        for group in [["rect","centerRect"],["slot","centerSlot"],["circle","ellipse"],["trim","extend"],["convert","convertAll"],["fillet","chamfer"]] where group.contains(key){return group}
+        for group in [rectangleTools,["slot","centerSlot"],["circle","ellipse"],["trim","extend"],["convert","convertAll"],["fillet","chamfer"]] where group.contains(key){return group}
         return []
     }
     override var isFlipped:Bool{true}

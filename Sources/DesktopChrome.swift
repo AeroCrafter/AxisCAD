@@ -118,6 +118,7 @@ struct DesktopMenu:View{
                 }
                 Menu("视图"){
                     ViewCommands(s:s);Divider()
+                    Menu("隐藏/显示"){PlaneCommands(s:s);Toggle("网格",isOn:$s.grid)}
                     Toggle("设计树   F9",isOn:$s.treeVisible)
                     Toggle("工具栏   F10",isOn:$s.ribbonVisible)
                     Toggle("选择过滤器   F5",isOn:$s.showFilters)
@@ -169,6 +170,8 @@ struct DesktopOptions:View{
     @AppStorage("AxisMenuPinned") private var pinned=true
     @AppStorage("AxisCompactCommands",store:CommandLayout.preferences) private var compact=false
     @AppStorage("AxisDirectD") private var direct=false
+    @AppStorage("AxisViewAnimation") private var motion=true
+    @AppStorage("AxisAutoNormal") private var autoNormal=true
     var body:some View{
         VStack(alignment:.leading,spacing:8){
             Text("系统选项").font(.headline);Divider()
@@ -183,6 +186,8 @@ struct DesktopOptions:View{
             Toggle("显示启动画面",isOn:Binding(get:{!hideLogo},set:{hideLogo = !$0}))
             Toggle("取消新建后显示欢迎对话框",isOn:Binding(get:{!skip},set:{skip = !$0}))
             Toggle("固定菜单栏",isOn:$pinned)
+            Toggle("视图切换动画",isOn:$motion)
+            Toggle("创建或编辑草图时自动正视基准面",isOn:$autoNormal)
             Toggle("紧凑工具栏",isOn:$compact)
             Toggle("D 直接打开快捷尺寸",isOn:$direct)
             Toggle("带边线上色",isOn:$s.drawEdges)

@@ -58,6 +58,7 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
         add(key,empty,"窗口落点并退出草图，检查内核轮廓",prepare:freshSketch,run:{
             s.trigger(key)
             switch mode{
+            case 3 where rectangleTools.contains(key):click(-18,-12);click(14,0);click(10,12)
             case 3:click(-20,0);click(20,0);s.escapeCommand()
             case 4:click(-16,-6);click(14,-12);click(16,13);click(-17,15);s.escapeCommand()
             case 5:click(-20,0);click(0,20);click(20,0)
@@ -67,6 +68,13 @@ func commandAudit(_ s:Studio,dir:URL,input:@escaping (NSView)->SketchPointerView
             s.apply()
         },verify:{
             guard let f=s.doc.features.last,let bytes=s.outlines.first?.surf["lines"] as? Data,!bytes.isEmpty else{return false}
+            if mode==3 && rectangleTools.contains(key){
+                guard f.points.count==4 else{return false}
+                let p=f.points.map{UV($0[0],$0[1])}
+                let u=p[1]-p[0],v=p[2]-p[1]
+                return (p[0]+p[2]-p[1]-p[3]).mag<0.0001 && abs(u.cross2(v))>1 &&
+                    (key=="parallelogram" || abs(u.x*v.x+u.y*v.y)<0.0001)
+            }
             if mode==3 || mode==5{return f.net?.edges.count==1 && (f.net?.edges.first?.center != nil)==(mode==5)}
             return f.profileIndex==mode
         })

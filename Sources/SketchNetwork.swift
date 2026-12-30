@@ -236,7 +236,16 @@ extension Feature {
     }
     func wireRecords(sketch:Bool)throws->[Dict]{
         if profileIndex==9 && !sketch{return []}
-        guard let g=net else{return [try contourRecord()]}
+        guard let g=net else{
+            var records=[try contourRecord()]
+            if sketch && drawnRectangle{
+                var parameters=p;parameters["profile"]=8
+                for (a,b) in rectangleLines where (a-b).mag>1e-7{
+                    records.append(["p":parameters,"basis":basis,"chain":[[a.x,a.y,b.x,b.y]],"construction":true])
+                }
+            }
+            return records
+        }
         return try g.paths(allowOpen:sketch).map{ path in
             ["p":p,"basis":basis,"chain":path.chain,"construction":path.guide] as Dict
         }
@@ -312,6 +321,9 @@ extension Feature {
                 network.append(try .arc(pts[0],pts[1],pts[2]),guide:f.construction)
                 line(pts[2],pts[0])
             }else{throw StatusError("请先完成绘制，再选择要修改的曲线。")}
+            for (a,b) in f.rectangleLines where (a-b).mag>1e-7{
+                network.append(PlanarCurve(a:o+a,b:o+b),guide:true)
+            }
         }
         try network.validate()
         return network

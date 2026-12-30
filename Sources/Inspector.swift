@@ -57,10 +57,15 @@ struct Inspector:View{
     }
     var body:some View{
         VStack(alignment:.leading,spacing:0){
-            HStack{CommandIcon(id:s.sketching ? "sketch":f.kind,size:19);Text(s.sketching ? s.entityTitle:tool(f.kind+(f.p["subtract"]==1 ? "Cut":"")).title).font(.headline);Spacer()}.padding(9).background(barColor)
+            HStack{CommandIcon(id:s.sketching ? (s.sketchCommand.isEmpty ? "sketch":s.sketchCommand):f.kind,size:20);Text(s.sketching ? s.entityTitle:tool(f.kind+(f.p["subtract"]==1 ? "Cut":"")).title).font(.headline);Spacer()}.padding(9).background(barColor)
             HStack{AcceptCancel(s:s);Spacer();Text(s.sketching ? f.planeTitle:"mm").font(.caption).foregroundStyle(.secondary)}.padding(.horizontal,9).frame(height:32)
             Divider()
             ScrollView{
+                if s.sketching && rectangleTools.contains(s.sketchCommand){
+                    VStack(alignment:.leading,spacing:2){RectangleManager(s:s,f:$f)}.padding(8)
+                }else if f.supportsRegions && !s.sketching{
+                    ExtrusionManager(s:s,f:$f)
+                }else{
                 VStack(alignment:.leading,spacing:8){
                     if !s.sketching{TextField("特征名",text:$f.name).textFieldStyle(.roundedBorder)}
                     if !f.target.isEmpty,let target=s.parts.first(where:{$0.id==f.target}){Text("对象   "+target.name).lineLimit(1).font(.caption).foregroundStyle(teal)}
@@ -180,7 +185,8 @@ struct Inspector:View{
                     if f.kind=="resize"{Text("仅改当前实体的完整圆柱面。").font(.caption).foregroundColor(infoGray)}
                     if f.kind=="delete"{Text("移除所选实体，可撤销。").foregroundStyle(.secondary)}
                 }.padding(13)
-            }
+                }
+            }.background(Color(nsColor:rgb("F7F7F7")))
             Divider()
             if !s.problem.isEmpty{Text(s.problem).foregroundColor(.orange).font(.caption).padding(9)}
         }

@@ -52,10 +52,17 @@ final class Studio:ObservableObject {
     @Published var sectionFlip=false
     @Published var sceneStyle=0
     @Published var showPlanes=false
+    @Published var planeOverrides=[ReferencePlane:Bool]()
+    @Published var referenceOverrides=[String:Bool]()
+    @Published var hideSketchSupport=false
+    @Published var peekPlanes=false
+    var animateViewRequest=false
     @Published var zoomBox=false
     @Published var instant3D=true
     @Published var parts=[Piece]()
-    @Published var draft:Feature? { didSet { if curves.selection != nil{clearSketchSelection()};refreshPreview() } }
+    @Published var regions=[ExtrudeRegion]()
+    @Published var regionProblem=""
+    @Published var draft:Feature? { didSet { if curves.selection != nil{clearSketchSelection()};updateRegions(previous:oldValue);refreshPreview() } }
     @Published var manager=0
     @Published var taskPane=""
     @Published var floatingBar=""
@@ -82,6 +89,9 @@ final class Studio:ObservableObject {
     @Published var snap=true
     @Published var shadeProfiles=true
     @Published var sketchAnchor:CGPoint?
+    @Published var rectangleSecond:UV?
+    @Published var rectangleCursor:UV?
+    var squareModifier=false
     @Published var slotSizing=false
     @Published var adjustment=SketchAdjustment()
     @Published var previewMesh:Dict?
@@ -188,7 +198,10 @@ final class Studio:ObservableObject {
                 if mode==0 {history.append(doc);future=[]}
                 if mode==1 {future.append(doc);_ = history.popLast()}
                 if mode==2 {history.append(doc);_ = future.popLast()}
-                if mode==3 {history=[];future=[];agent.reset()}
+                if mode==3 {
+                    history=[];future=[];agent.reset()
+                    showPlanes=false;planeOverrides=[:];referenceOverrides=[:];hideSketchSupport=false
+                }
                 if history.count>60{history.removeFirst()}
                 if mode != 4{dirty=mode != 3}
                 mateInfo=res["mates"] as? Dict ?? [:];sketchFreedom=nil
@@ -452,6 +465,7 @@ final class Studio:ObservableObject {
             if let stagedSketch{next.insertFeature(stagedSketch)}
             next.insertFeature(f)
         }
+        if f.selectedRegions != nil,let index=next.features.firstIndex(where:{$0.id==f.id}){next.bindRegions(at:index)}
         rebuild(next,success:success)
     }
     func visibility(_ key:String){

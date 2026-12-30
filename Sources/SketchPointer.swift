@@ -31,6 +31,7 @@ final class SketchPointerView:NSView {
     }
     func local(_ e:NSEvent)->CGPoint{convert(e.locationInWindow,from:nil)}
     private func modifiers(_ e:NSEvent){
+        studio?.squareModifier=e.modifierFlags.contains(.shift)
         let suppress=controlClick || e.modifierFlags.cadModifier
         if studio?.curves.suppressRelations != suppress{studio?.curves.suppressRelations=suppress}
     }
@@ -45,6 +46,7 @@ final class SketchPointerView:NSView {
         if e.clickCount==2 && studio.drawingCurve{
             studio.endChain();return
         }
+        camera.endMotion(finish:true)
         moving=false;start=local(e);anchor=pointOnSheet(e)
         camera.last=camera.local(e)
         if studio.zoomBox{mode = .zoom;return}
@@ -107,7 +109,7 @@ final class SketchPointerView:NSView {
         point?(anchor,pointOnSheet(e) ?? anchor,true)
     }
     override func mouseMoved(with e:NSEvent){
-        if start==nil,!middleDown,let p=pointOnSheet(e){if studio?.drawingCurve==true{modifiers(e)};hover?(p)}
+        if start==nil,!middleDown,let p=pointOnSheet(e){modifiers(e);hover?(p)}
     }
     override func magnify(with e:NSEvent){camera?.magnify(with:e)}
     override func scrollWheel(with e:NSEvent){camera?.scrollWheel(with:e)}
