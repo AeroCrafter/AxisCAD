@@ -58,6 +58,7 @@ struct Feature: Codable, Identifiable, Equatable {
     var sketchID:String?
     var net:SketchNetwork?
     var planeID:String?
+    var supportID:String?
     var contours:[SketchContour]?
     var detail:SketchDetail?
     var openings:[[Double]]?
@@ -81,6 +82,14 @@ struct Feature: Codable, Identifiable, Equatable {
         }
         out["id"]=id;out["kind"]=kind;out["name"]=name;out["target"]=target
         out["other"]=other;out["skip"]=skip;out["color"]=color
+        if let supportID,!skip {
+            guard planeID==nil,sketchID==nil,basis.count==9,!supportID.isEmpty,
+                  let face=p["supportFace"],face>=0,face.rounded()==face else {
+                throw StatusError(name+" · 缺少支撑面，请重新选择草图平面。")
+            }
+            out["supportID"]=supportID
+        }
+        out["sketchSource"]=sketchID
         out["sourcePose"]=sourcePose
         out["draftFaces"]=draftFaces
         out["shapeLinks"]=try shapeLinkRecords()

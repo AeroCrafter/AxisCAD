@@ -84,6 +84,11 @@ extension Studio {
     }
     func selectFeature(_ feature:Feature) {
         guard doc.rollbackBefore==nil || doc.activeFeatures.contains(where:{$0.id==feature.id}) else{return}
+        if planeEdit != nil{
+            if feature.kind=="reference"{setSupportDatum(feature)}
+            else{notice("请选择基准面或模型平面。")}
+            return
+        }
         if selectGuide(feature) { return }
         if feature.kind=="reference" && !feature.skip && draft==nil{
             clearSelection();selectedFeature=feature.id;info=["basis":feature.offsetBasis]
@@ -100,6 +105,7 @@ extension Studio {
         show(feature.name + "    " + feature.summary)
     }
     func choosePlane(_ plane:ReferencePlane) {
+        if planeEdit != nil{setSupportDatum(plane);return}
         guard !busy,draft==nil else{return}
         clearSelection()
         selectedPlane=plane
@@ -132,6 +138,7 @@ extension Studio {
         var f=Feature("sketch",nextName("草图"),["axis":axis,"x":0,"y":0,"z":0,"w":45,"h":28,"d":20,"profile":0],id)
         f.basis=info["basis"] as? [Double] ?? []
         if activeFeature?.kind=="reference"{f.planeID=activeFeature?.id}
+        else if doc.assembly != true,let hit=focus,hit.face>=0 {f.mount(on:hit)}
         choosingPlane=false
         zoomBox=false
         draft=f
@@ -289,6 +296,7 @@ extension Studio {
         }
     }
     func resetCommand() {
+        planeEdit=nil
         curves.clear()
         edgeSetSnapshot=nil;blendFaceSlot=nil;edgePreviewMode=0
         if sketching || tab==6 && draft?.kind=="sketch" {tab=0}
@@ -342,7 +350,7 @@ extension Studio {
     func refreshPreview() {
         previewJob?.cancel()
         if edgeError != nil{edgeError=nil}
-        guard !sketching,let f=draft,profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
+        guard !sketching,let f=draft,(planeEdit != nil && planeEdit?.cleared==false) || profileCommands.contains(f.kind) || f.usesCutter || f.kind=="hole" || f.edgeTreatment || f.kind=="draft" || f.bodyOperation || f.usesGuideEditor || f.kind=="curve",
               let record=try? f.buildRecord(in:doc,previewTarget:parts.first(where:{$0.id==f.target}))
         else{previewMesh=nil;return}
         let choosingEdges=sourceEdgeMode,previewStyle=edgePreviewMode
@@ -361,7 +369,7 @@ extension Studio {
                 r=baseKernel.request(["action":f.kind=="draft" ? "draftPreview":"directPreview","feature":record,"before":before])
             }else{r=AxisKernel().request(["action":"preview","feature":record])}
             DispatchQueue.main.async {
-                guard let self,self.draft==f,!self.sketching,self.sourceEdgeMode==choosingEdges,self.edgePreviewMode==previewStyle else{return}
+                guard let self,self.draft==f,!self.sketching,self.planeEdit?.cleared != true,self.sourceEdgeMode==choosingEdges,self.edgePreviewMode==previewStyle else{return}
                 if f.edgeTreatment{self.edgeError=r["error"] as? String}
                 self.previewMesh=r["mesh"] as? Dict
                 self.previewID += 1

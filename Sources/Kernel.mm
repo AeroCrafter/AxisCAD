@@ -1072,6 +1072,7 @@ static D flow(const Shape&body,D args){
 }
 #include "PhysicalProperties.hpp"
 #include "ShapeLinks.hpp"
+#include "SketchSupport.hpp"
 #include "Constraints.hpp"
 #include "VolumeFlow.hpp"
 @implementation AxisKernel {
@@ -1159,19 +1160,20 @@ static D flow(const Shape&body,D args){
                 vector<string> k;vector<Model> steps;size_t i=0;
                 bool same=true,capture=[args[@"trackSelections"] boolValue];
                 NSMutableDictionary *links=[NSMutableDictionary dictionary];
+                NSMutableDictionary *frames=[NSMutableDictionary dictionary];
                 auto serialized=[&](D feature){
                     NSData *js=[NSJSONSerialization dataWithJSONObject:feature options:NSJSONWritingSortedKeys error:nullptr];
                     need(js!=nil,"特征参数无效");
                     return string(capture ? "L":"U")+string((const char*)js.bytes,js.length);
                 };
                 for(D submitted in fs){
-                    D f=submitted;
+                    D f=sketchSupport::follow(submitted,frames);
                     auto code=serialized(f);
                     same=same&&i<_keys.size()&&_keys[i]==code;
                     if(same)steps.push_back(_steps[i]);else{
                         Model m=i?steps.back():Model{};
-                        if(capture || f[@"shapeLinks"]){
-                            try{f=linkedShape::bind(m,submitted);}
+                        if(capture || f[@"shapeLinks"] || f[@"supportID"]){
+                            try{f=sketchSupport::mount(linkedShape::bind(m,f),f);}
                             catch(const runtime_error &error){
                                 throw runtime_error(str(submitted[@"name"])+" · "+error.what());
                             }
@@ -1180,6 +1182,7 @@ static D flow(const Shape&body,D args){
                         if(![f[@"kind"] isEqual:@"mate"])build(m,f);
                         steps.push_back(std::move(m));
                     }
+                    sketchSupport::remember(f,frames);
                     if(f[@"shapeLinks"] && f[@"id"])links[f[@"id"]]=f[@"shapeLinks"];
                     k.push_back(std::move(code));i++;
                 }
@@ -1208,7 +1211,7 @@ static D flow(const Shape&body,D args){
                     [bodies addObject:@{@"key":ns(id),@"name":ns(entry.name),@"color":ns(entry.color),@"mesh":surf}];
                 }
                 _steps.swap(steps);_keys.swap(k);_mesh.swap(next);_current.swap(adjusted);
-                return @{@"shapeLinks":links,@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
+                return @{@"shapeLinks":links,@"resolvedBases":frames,@"bodies":bodies,@"mates":report,@"placements":placements,@"importedAssembly":@(importedAssembly)};
             }
             need(!_steps.empty(),"请先创建或打开模型");auto &m=_current;
             if([action isEqual:@"export"])return writeOut(m,args);

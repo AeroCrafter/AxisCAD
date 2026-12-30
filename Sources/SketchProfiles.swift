@@ -60,7 +60,9 @@ extension Studio {
         if draft==nil{startProfile("sketch")}
         guard sketching,var f=draft else{return}
         rememberSketch()
+        let face=f.p["supportFace"]
         f.p=outer["p"] as? Params ?? [:]
+        if f.supportID != nil{f.p["supportFace"]=face}
         f.points=outer["points"] as? [[Double]] ?? []
         f.contours=records.count==1 ? nil:records.dropFirst().map { loop in
             var other=Feature("sketch","",loop["p"] as? Params ?? [:])
@@ -68,6 +70,6 @@ extension Studio {
             return SketchContour(other)
         }
         draft=f;sketchBlank=false;sketchTool="";smartDimension=false;sketchFreedom=nil
-        show("已转换 \(records.count) 个独立轮廓，不随源面更新。")
+        show("已转换 \(records.count) 个独立轮廓，轮廓尺寸独立。")
     }
 }

@@ -53,6 +53,11 @@ extension Feature {
 
 extension Project {
     mutating func acceptLinks(_ result:Dict)->Int{
+        if let frames=result["resolvedBases"] as? [String:[Double]],!frames.isEmpty {
+            for i in features.indices where !features[i].skip {
+                if let frame=frames[features[i].id],frame.count==9 {features[i].basis=frame}
+            }
+        }
         guard let links=result["shapeLinks"] as? [String:[String:Dict]],!links.isEmpty else{return 0}
         var changed=0
         for index in features.indices {

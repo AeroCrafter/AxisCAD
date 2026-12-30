@@ -160,7 +160,7 @@ struct Inspector:View{
                         Divider();Caption("位置与基准")
                         if !(f.contours ?? []).isEmpty {Text(f.planeTitle).font(.caption)}
                         else if f.basis.isEmpty{options("axis",["上视基准面 (XY)","前视基准面 (XZ)","右视基准面 (YZ)"])}
-                        else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.basis=[];f.p["du"]=0;f.p["dv"]=0}.controlSize(.small)};param("du");param("dv")}
+                        else {HStack{Text("选中面的中心").font(.caption);Spacer();Button("改用基准面"){f.useDatum(ReferencePlane(rawValue:Int(f.p["axis"] ?? 0)) ?? .top)}.controlSize(.small)};param("du");param("dv")}
                         ForEach(["x","y","z"],id:\.self){param($0)}
                     }
                     if s.sketching && !s.sketchBlank && f.net==nil && !f.linkedOffset{

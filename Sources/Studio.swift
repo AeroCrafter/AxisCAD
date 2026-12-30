@@ -65,6 +65,7 @@ final class Studio:ObservableObject {
     @Published var selectedFeature:String?
     @Published var selectedPlane:ReferencePlane?
     @Published var choosingPlane=false
+    @Published var planeEdit:SketchPlaneEdit?
     @Published var outlines=[Piece]()
     @Published var boxIDs=Set<String>()
     @Published var curves=CurveEditing()
@@ -236,7 +237,8 @@ final class Studio:ObservableObject {
         ("变半径握柄","fillet",Project.variableGrip),
         ("定位夹板","fillet",Project.locatingPlate),
         ("多半径导向板","fillet",Project.edgeGuide),
-        ("半圆头耳板","fillet",Project.roundLug)
+        ("半圆头耳板","fillet",Project.roundLug),
+        ("导向凸台板","sketch",Project.guideBush)
     ]
     func openSample(_ i:Int){
         if let book{book.sample(i);return}
@@ -345,6 +347,7 @@ final class Studio:ObservableObject {
     }
     func select(_ pick:Pick?,pair:Bool=false){
         guard !busy else{return}
+        if planeEdit != nil{pickSketchSupport(pick);return}
         if pickBodyReference(pick) || selectMachining(pick){return}
         if draft?.faceBlend==true{setBlendSide(pick);return}
         if pickingBlendEdge{pickBlendEdge(pick);return}
@@ -413,6 +416,7 @@ final class Studio:ObservableObject {
         rebuild(next)
     }
     func apply(){
+        if planeEdit != nil{confirmSketchPlane();return}
         if trimming{finishTrim(cancel:false);return}
         if floatingBar=="relations"{curves.clear();floatingBar="";show("编辑草图 · "+planeName);return}
         if adjustment.active{commitAdjustment();return}
@@ -559,7 +563,10 @@ final class Studio:ObservableObject {
         q.other=second?.id ?? ""
         q.p=["axis":0,"x":0,"y":0,"z":0,"face":Double(focus?.face ?? -1),"ref":Double(second?.face ?? -1),"edge":info["edge"] as? Double ?? 0]
         func add(_ p:Params){q.p.merge(p){_,b in b}}
-        if ["pad","sketch","surface","cut","hole"].contains(k),let basis=info["basis"] as? [Double]{q.basis=basis}
+        if ["pad","sketch","surface","cut","hole"].contains(k),let basis=info["basis"] as? [Double]{
+            q.basis=basis
+            if k=="hole",doc.assembly != true,let hit=focus,hit.face>=0{q.mount(on:hit)}
+        }
         switch k{
         case "push":
             if let d=info["diameter"] as? Double,info["type"] as? String=="圆柱面"{

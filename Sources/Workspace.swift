@@ -71,6 +71,9 @@ struct Tree:View {
                 .contextMenu{
                     Button(f.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(f)}.disabled(f.kind=="import")
                     if f.isProfile && f.kind != "sketch"{Button("编辑草图"){s.editSketch(f)}}
+                    if f.kind=="sketch" || child != nil{
+                        Button("编辑草图平面"){s.editSketchPlane(child ?? f)}.disabled((child ?? f).skip || s.hasCommand)
+                    }
                     if f.kind=="sketch"{
                         Button("拉伸凸台/基体"){s.selectFeature(f);s.trigger("pad")}
                         Button("拉伸切除"){s.selectFeature(f);s.trigger("cut")}
@@ -99,7 +102,10 @@ struct Tree:View {
                     if let input=s.doc.features.first(where:{$0.id==id}){
                         row(input.name,input.kind,level:2,selected:s.selectedFeature==input.id)
                             .onTapGesture(count:2){s.edit(input)}.onTapGesture{s.selectFeature(input)}
-                            .contextMenu{Button(input.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(input)}}
+                            .contextMenu{
+                                Button(input.kind=="sketch" ? "编辑草图":"编辑特征"){s.edit(input)}
+                                if input.kind=="sketch"{Button("编辑草图平面"){s.editSketchPlane(input)}.disabled(input.skip || s.hasCommand)}
+                            }
                         if let cid=input.guides?.profile,let base=s.doc.features.first(where:{$0.id==cid}){
                             row(base.name,base.kind,level:3,selected:s.selectedFeature==cid)
                                 .onTapGesture(count:2){s.edit(base)}.onTapGesture{s.selectFeature(base)}
@@ -109,7 +115,10 @@ struct Tree:View {
             } else if canFold && isOpen {
                 row(linked,"sketch",level:2,selected:child != nil && s.selectedFeature==child?.id)
                     .onTapGesture(count:2){s.editSketch(f)}.onTapGesture{s.selectFeature(child ?? f)}
-                    .contextMenu{Button("编辑草图"){s.editSketch(f)}}
+                    .contextMenu{
+                        Button("编辑草图"){s.editSketch(f)}
+                        if let child{Button("编辑草图平面"){s.editSketchPlane(child)}.disabled(child.skip || s.hasCommand)}
+                    }
             }
         }
     }
@@ -261,7 +270,13 @@ struct Manager:View {
             else if s.choosingPlane{SketchPlaneMessage(s:s)}
             else if s.startingAssembly {StartAssembly(s:s)}
             else if s.draft != nil {
-                if s.trimming{TrimPanel(s:s)}
+                if let plane=s.planeEdit{
+                    // SwiftUI may read a disappearing inspector after cancel.
+                    SketchPlaneManager(s:s,edit:Binding(get:{s.planeEdit ?? plane},set:{
+                        if s.planeEdit != nil{s.planeEdit=$0}
+                    }))
+                }
+                else if s.trimming{TrimPanel(s:s)}
                 else if s.adjustment.active{SketchAdjustPanel(s:s)}
                 else if s.sketching && s.floatingBar=="relations"{SketchRelationsManager(s:s,f:bound)}
                 else if s.quick{

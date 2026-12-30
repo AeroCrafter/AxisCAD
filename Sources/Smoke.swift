@@ -299,6 +299,9 @@ func smoke(_ s:Studio,folder:String){
         }
         return
     }
+    if ProcessInfo.processInfo.environment["AXIS_SUPPORT_TEST"]==folder{
+        supportSmoke(s,dir,capture:record);return
+    }
     let rotationOnly=ProcessInfo.processInfo.environment["AXIS_REVOLVE_TEST"]==folder
     let filletOnly=ProcessInfo.processInfo.environment["AXIS_FILLET_TEST"]==folder
     let referencesOnly=ProcessInfo.processInfo.environment["AXIS_LINKS_TEST"]==folder
@@ -766,6 +769,7 @@ func smoke(_ s:Studio,folder:String){
                 precondition(s.sketching && s.draft?.p["w"]==80 && s.draft?.contours==nil)
                 s.historyStep(false);precondition(s.sketchBlank)
                 s.trigger("convertAll")
+                precondition(s.draft?.supportID==part.id && s.draft?.p["supportFace"] != nil)
                 precondition(s.draft?.contours?.count==2 && s.draft?.contours?.allSatisfy{abs(($0.p["d"] ?? 0)-10)<0.001}==true)
                 s.trigger("pad");s.draft?.p["depth"]=3;s.apply()
                 i=59;proceed();return
@@ -1054,7 +1058,12 @@ func smoke(_ s:Studio,folder:String){
                 s.url=dir.appendingPathComponent("HolePositions.axis")
                 s.archive();s.open(s.url)
             case 98:
-                precondition(s.doc.revision==7 && s.doc.features.last?.points.count==2)
+                let savedHole=s.doc.features.last!
+                precondition(s.doc.revision==18 && savedHole.points==[[10,-7],[-10,7]])
+                precondition(savedHole.supportID=="stock" && savedHole.shapeLinks?["supportFace"]?.owner=="stock")
+                var legacy=s.doc
+                legacy.features[1].clearMount();legacy.revision=7
+                precondition(legacy.fileRevision==7)
                 print("PASS selected planar face, multi-location hole wizard, draft plate and file round trip")
                 s.dirty=false;s.openSample(14)
                 i=101;proceed();return
@@ -1721,6 +1730,9 @@ func smoke(_ s:Studio,folder:String){
             case 196:
                 precondition(s.doc.features[1].fullRound)
                 print("PASS full and adjacent face blends, window face groups, three preview modes, saved references and resize")
+                if !faceOnly && !edgeOnly && !filletOnly && !referencesOnly && !rotationOnly{
+                    supportSmoke(s,dir,capture:record);return
+                }
                 print("SMOKE PASS");fflush(stdout);try? FileManager.default.removeItem(at:s.temp);exit(0)
             default:exit(21)
             }

@@ -55,6 +55,7 @@ extension Feature {
             }
             var record = try shape.wireRecords(sketch:false)[0]
             record["kind"] = "sketch"
+            record["sketchSource"] = id
             return record
         }
         if kind == "helix" {

@@ -167,6 +167,14 @@ static D bind(const Model &m,D f){
         int n=int(val(input,name,type==Face ? -1:0));
         if(n>=(type==Face ? 0:1))p[name]=@(r.resolve(name,owner,type,n));
     };
+    if(NSString *support=f[@"supportID"]){
+        need([support isKindOfClass:NSString.class] && support.length>0 &&
+             !f[@"sketchSource"] && ([kind isEqual:@"sketch"] || [kind isEqual:@"hole"]),
+             "无效的支撑面引用。");
+        double index=val(input,@"supportFace",-1);
+        need(isfinite(index) && index>=0 && index<10000000 && floor(index)==index,"支撑面编号无效。");
+        param(@"supportFace",support,Face);
+    }
     if([kind isEqual:@"fillet"] && val(input,@"blendStyle")){
         param(@"sideA",target,Face);param(@"sideB",target,Face);
         if(val(input,@"blendStyle")==2)param(@"middleFace",target,Face);
